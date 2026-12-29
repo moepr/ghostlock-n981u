@@ -1908,3 +1908,34 @@ lock 用了 empty_zero_page ⇒ [5] trylock 需可写；该页很可能在页表
 ⇒ trylock 失败 → cpu_relax(); goto retry → 死循环（无崩溃、无写）
 ⇒ 下一步：换一个**确定可写且为 0**的内核位置作 fake lock（例如 init_stack 页尾）
 ```
+
+## A165 KP1576：换成 init_task.pi_lock 当假锁后，崩溃跑到 remove_waiter→adjust_prio_chain(+0x2d4) 的清理路径
+
+### 原始输出
+```
+Unable to handle kernel paging request at virtual address 0007f38a9f3b9a00
+pc : _raw_spin_trylock+0x1c/0xa0
+lr : rt_mutex_adjust_prio_chain+0x2d4/0x858
+x0 : 2007f38a9f3b9a00      x25: ffffff803a30bce0
+Call trace:
+  _raw_spin_trylock
+  rt_mutex_adjust_prio_chain+0x2d4
+  remove_waiter+0x1a4
+  rt_mutex_cleanup_proxy_lock+0x50
+  futex_lock_pi+0x67c
+```
+### 判读
+```
+· 这次链是从 **remove_waiter → cleanup_proxy_lock** 进来的（不是 H_B 触发的主链），
+  说明我们的 stamp 也影响到了"清理路径"用的 waiter，那条路径拿到的 lock 值被污染
+  （x0=0x2007f38a9f3b9a00 明显是被错位/拼接的垃圾）
+· 上一个实验（empty_zero_page 作锁）是 retry 死循环、无崩溃；
+  这次（init_task.pi_lock 作锁）触发了另一条链并崩 —— 说明"假锁选择"会改变走哪条路径
+```
+### 结论与下一步
+```
+设备上投递已确认正确（A164：buf+0xb8↔waiter+0x38），写语义也已在 QEMU 验证（*(left)=pc）。
+剩下的是**时序/路径选择**问题：必须让主链（H_B 触发的那条）先跑，而不是 remove_waiter 的清理链。
+⇒ 下一步：把触发顺序改成"先 stamp、再用 H_B 阻塞 Bf 触发"，并在 stamp 后禁止任何可能进入
+   futex_lock_pi/cleanup 的操作（W 线程必须 park，不返回）；必要时用 sched_setattr 驱 walk。
+```
