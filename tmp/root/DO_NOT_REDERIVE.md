@@ -3851,3 +3851,19 @@ KP1658: x0 = 0x0000002000000020（= 两个 0x20 ⇒ 内核局部量 nsops=32 之
    —— 需要 tree_entry 非 RB_CLEAR_NODE，即不做 RQ1 回滚；但那样 waiter 仍在 L 的树里合法，
       擦除用的是真实指针 ⇒ 无控制。⇒ 方向B 基本无解。
 ```
+
+## A267（round 1063 末）：32 位（compat）路线的前置条件核查
+```
+设备：/system/lib（32 位库）+ /system/bin/linker 存在 ⇒ **CONFIG_COMPAT 开启** ✓
+186：有 clang-14（可 -target armv7a 出目标文件）但 **没有 arm32 链接器**（ld 只支持 x86/aarch64）
+⇒ 要出 arm32 可执行文件，需要：① 装 binutils-arm-linux-gnueabihf，或 ② 手工拼 ELF32（几条 svc 指令 + 头）
+```
+
+### 为什么值得走 32 位（本轮的结论推导）
+```
+问题本质：MCAST 的 gsr 落在 base+0x3c60，waiter 在 base+0x3ce0 ⇒ waiter = gsr+0x80
+        而 gsr_source.ss_family@gsr+0x88 恰好压在 waiter.rb_right 上 ⇒ 无法清零
+若走 32 位 compat 路径：futex_wait_requeue_pi 的帧更深 ⇒ waiter 下移到 ≈ gsr+0x40~0x60
+        ⇒ family@0x88 落到 waiter+0x28~0x48（pi_tree/prio 区），**不碰 rb_right** ✓✓
+      （这正是参考仓库能成的原因：他们的 waiter 在 gsr+0xa0）
+```
