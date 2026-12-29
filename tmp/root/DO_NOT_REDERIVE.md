@@ -1065,3 +1065,39 @@ B) 用 G12_W_TIMEOUT_MS 式超时：W 的 WAIT_REQUEUE_PI 带长超时，回滚�
    但 pi_blocked_on 已由 start_proxy_lock 设为 proxy waiter，直到超时才清。
    ⇒ 采样窗口 = [rollback, timeout]，容易 attach 到。
 ```
+
+## A143 ★★★★★★★★★★ remove_waiter 内部现场：current≠waiter->task 已实证，树状态已 dump
+
+### 原始输出（QEMU 4.19.113，pw10 拓扑，断点 remove_waiter）
+```
+RMW#1 lock=0xffff80007b10e410 waiter=0xffff00000b703c38 sp=0xffff0000095fbbf0 current=0xffff80007bb88000(PWM)
+  waiter.pi_tree pc=0x1 r=0x0 l=0x0 task=0xffff80007a42a7c0 lock=0xffff80007b10e410 prio=0x78
+  current.pi_waiters node=0x0 leftmost=0x0
+  waiter.task=0xffff80007a42a7c0(PWW) its pi_waiters node=0xffff00000b753c50 leftmost=0xffff00000b753c50
+```
+### 判读（漏洞本体 + 为什么现在"还没写坏东西"）
+```
+· current = PWM（requeuer），waiter->task = PWW ⇒ **remove_waiter 拿错了 task**（CVE 本体实证）
+· remove_waiter 里的 rt_mutex_dequeue_pi(current, waiter)：
+    RB_EMPTY_NODE(waiter->pi_tree)? pc==0x1 ⇒ 不是自身 ⇒ 不空 ⇒ **会真的 rb_erase**
+    rb_erase_cached(&waiter->pi_tree(0x...703c50), &current->pi_waiters)
+    但 **current->pi_waiters 是空的**(node=0,leftmost=0)，节点又是孤立的(pc=0x1,r=0,l=0)
+    ⇒ 退化成 root->rb_node = NULL（写的是 M 的 task_struct 字段，值 NULL）⇒ 无害
+· 随后 RB_CLEAR_NODE(waiter->pi_tree) 把 pc 写成节点自身地址
+  ⇒ proxy waiter 那段**栈内存被标记为"空节点"**，而它位于 M 的栈 +0x3c38（后面会被复用/覆盖）
+```
+### ⇒ 真正的利用点（下一轮实现，判据 A 的正路）
+```
+让 **current(M) 的 pi_waiters 非空**（例如 M 自己也阻塞在另一把 PI 锁上 ⇒ 树里有 M 自己的节点），
+则这次 rb_erase(foreign node) 会走真实的 rebalance 分支：
+  用我们（后续经 pselect / 槽位复用）**可控的节点字段** parent/left/right 去改树指针
+  ⇒ 在"写目的地址 = 树的父子指针字段"上形成**受控写**。
+配合 A141（槽位复用：M 再阻塞一次 ⇒ 同址 +0x3c38 重建 waiter）可让可控字段落在被 erase 的节点上。
+```
+### 下一步（明确、可验证）
+```
+1. pw11：M 先 lock_pi(Mf) 阻塞自己（使其 pi_waiters 非空），再由第三方线程做 requeue 触发回滚
+2. QEMU 在 remove_waiter 打印 current->pi_waiters 的 node/leftmost 与节点字段 ⇒ 确认非空
+3. 然后让 M 在回滚后 pselect(320) 覆盖该槽（A131 已证可覆盖"更浅的" waiter），字段设成只读靶
+4. 断点 rb_erase_cached / __rb_erase_augmented，命中写只读靶 ⇒ **判据 A**
+```
