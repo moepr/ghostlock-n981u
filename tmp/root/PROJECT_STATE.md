@@ -74480,3 +74480,16 @@ SCAN tasks=89
 ### 另：CLI 断点比 python 断点稳
 `gdb -ex "break F" -ex "commands" -ex "silent" -ex 'printf ...' -ex "continue" -ex "end"` 可稳定命中；
 python 断点在第二次命中后失效（A140）。但连续多次命中仍只在早期出现，故关键判定改用 attach+任务链。
+
+## §二六八五（round 1003）：pi_tree pc=0x1 ⇒ 节点在某树里；二次 remove_waiter 不触发（A144）
+
+### 现场
+`RMW#1 waiter=0xffff00000b94bc38 pc=0x1 r=0 l=0`（pw13）
+· pc=0x1 = parent NULL + BLACK ⇒ 该节点是**根节点**，确实挂在 owner(HB) 的 pi_waiters 上
+· remove_waiter 拿 current=M 去 dequeue_pi ⇒ 把别人的根从 M 的空树里 erase ⇒ HB 树留下陈旧根
+
+### 负结果
+pw12 `FUTEX_WAKE(L2)=-22`；pw13 W 超时 `-110` 后正常退出；remove_waiter 始终只有 1 次命中。
+
+### 下一步
+pw14：回滚 → pselect 覆盖该节点 → 触发 HB 的 pi_waiters 变动 → 观察毒地址 fault（判据 A）。

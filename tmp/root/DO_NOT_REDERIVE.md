@@ -1101,3 +1101,36 @@ RMW#1 lock=0xffff80007b10e410 waiter=0xffff00000b703c38 sp=0xffff0000095fbbf0 cu
 3. 然后让 M 在回滚后 pselect(320) 覆盖该槽（A131 已证可覆盖"更浅的" waiter），字段设成只读靶
 4. 断点 rb_erase_cached / __rb_erase_augmented，命中写只读靶 ⇒ **判据 A**
 ```
+
+## A144 ★★★★★★★★ wafer->pi_tree 的 pc=0x1 含义 + 二次 remove_waiter 不触发
+
+### 结构判读（重要纠正）
+```
+RMW#1 waiter=0xffff00000b94bc38 pc(pi_tree.__rb_parent_color)=0x1 r=0 l=0
+pc=0x1 ⇒ rb_set_parent_color(node, NULL, RB_BLACK) ⇒ **该节点是"某棵树"的根**（parent=NULL, 黑色）
+⇒ proxy waiter 的 pi_tree 当时**确实在某棵 pi_waiters 树里**（task_blocks_on_rt_mutex 里
+   rt_mutex_enqueue_pi(owner, waiter) 把它挂进 **owner(HB) 的 pi_waiters**，因为 waiter 是阻塞在 HB 的锁上的）
+⇒ 而 remove_waiter 用 current(=M) 做 rt_mutex_dequeue_pi(M, waiter)
+   ⇒ **把别人的根节点从 M 的空树里 erase**：M->pi_waiters.rb_node=NULL，
+      然后 RB_CLEAR_NODE(waiter) 把 pc 改成节点自身
+   ⇒ **HB 的 pi_waiters 里留下一个"已被清空"的根节点**（rb_node/rb_leftmost 仍指向它，
+      而该内存位于 M 的栈 +0x3c38，后续会被 pselect/槽位复用覆盖）
+```
+
+### 二次 remove_waiter 实测不触发（负结果）
+```
+pw12：M 在回滚后 FUTEX_WAKE(L2) ⇒ 返回 -22(EINVAL)，W 未被唤醒
+pw13：W 的 WAIT_REQUEUE_PI 带 22s 超时 ⇒ 返回 -110(ETIMEDOUT)，W 正常返回并退出
+      断点 remove_waiter 仍**只有 1 次命中**（只有回滚那次）
+⇒ W 的退出路径**不**走 cleanup_proxy_lock（因为 requeue 失败，W 从未被真正 requeue 上 L）
+```
+
+### 下一步（利用点已明确）
+```
+写原语来自"HB 的 pi_waiters 里的陈旧根节点"：
+ 1. M 回滚后立刻 pselect 把该节点内存（M 栈+0x3c38）改成我们的 fake node
+ 2. 再让内核动 **HB 的 pi_waiters**：
+    · HB 阻塞到一把新 PI 锁上 ⇒ task_blocks_on_rt_mutex 会对 HB 做 enqueue_pi/dequeue_pi
+    · 或 HB 释放 L（若 L 的 waiters 非空则 mark_wakeup_next_waiter → dequeue_pi(HB, top)）
+ 3. 观察是否在 rb_erase/rb_insert 内部踩到我们填的毒地址 ⇒ **判据 A**
+pw14 设计：M 回滚 → pselect(payload: pc=0, right=0xdead…beef) → 放行 HB 去 lock_pi(新锁)
