@@ -48,6 +48,7 @@ void _start(void)
     volatile u32 *rdy = (volatile u32*)(p+256);
     *L=*M1=*M2=*L2=0; *rdy=0;
     long w = sc(SYS_fork,0,0,0);
+    { char m[16]; int n=0; long e=w; m[n++]='w';m[n++]='='; if(e<0){m[n++]='-';e=-e;} m[n++]=(char)('0'+(e/100)%10); m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); }
     if (w==0) {   /* W: 先持 M2，再 WAIT_REQUEUE_PI(L2 -> L) */
         sc6(SYS_futex,(long)M2,FUTEX_LOCK_PI,0,0,0,0);
         *rdy |= 1;
@@ -62,26 +63,37 @@ void _start(void)
         for(;;){}
     }
     long t2 = sc(SYS_fork,0,0,0);
+    { char m[16]; int n=0; long e=t2; m[n++]='t';m[n++]='2';m[n++]='='; if(e<0){m[n++]='-';e=-e;} m[n++]=(char)('0'+(e/100)%10); m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); }
     if (t2==0) {  /* T2: 持 M1，再等 M2 */
-        sc6(SYS_futex,(long)M1,FUTEX_LOCK_PI,0,0,0,0);
+        long r1x, r2x;
+        put("T2 in\n",6);
+        r1x = sc6(SYS_futex,(long)M1,FUTEX_LOCK_PI,0,0,0,0);
+        { char m[16]; int n=0; long e=r1x; m[n++]='T';m[n++]='2';m[n++]='m';m[n++]='1';m[n++]='='; if(e<0){m[n++]='-';e=-e;} m[n++]=(char)('0'+(e/100)%10); m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); }
         *rdy |= 2;
-        sc6(SYS_futex,(long)M2,FUTEX_LOCK_PI,0,0,0,0);   /* blocks (W owns M2) */
+        while ((*rdy & 1) == 0) ms(10);         /* 等 W 先持 M2 */
+        r2x = sc6(SYS_futex,(long)M2,FUTEX_LOCK_PI,0,0,0,0);
+        { char m[16]; int n=0; long e=r2x; m[n++]='T';m[n++]='2';m[n++]='m';m[n++]='2';m[n++]='='; if(e<0){m[n++]='-';e=-e;} m[n++]=(char)('0'+(e/100)%10); m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); }
         for(;;){}
     }
     long t1 = sc(SYS_fork,0,0,0);
+    { char m[16]; int n=0; long e=t1; m[n++]='t';m[n++]='1';m[n++]='='; if(e<0){m[n++]='-';e=-e;} m[n++]=(char)('0'+(e/100)%10); m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); }
     if (t1==0) {  /* T1: 持 L，再等 M1 */
         sc6(SYS_futex,(long)L,FUTEX_LOCK_PI,0,0,0,0);
         *rdy |= 4;
+        while ((*rdy & 2) == 0) ms(10);         /* 等 T2 先持 M1 */
         sc6(SYS_futex,(long)M1,FUTEX_LOCK_PI,0,0,0,0);   /* blocks (T2 owns M1) */
         for(;;){}
     }
     { int i; for (i=0;i<200 && (*rdy & 7) != 7;i++) ms(20); }
     ms(300);
+    { char m[32]; int n=0; m[n++]='r';m[n++]='d';m[n++]='y';m[n++]='='; m[n++]=(char)('0'+(*rdy&7)); m[n++]=' ';m[n++]='L';m[n++]='=';m[n++]=(char)('0'+(char)(*L&0xf)); m[n++]='\n'; put(m,n); }
     { long r = sc6(SYS_futex,(long)L2,FUTEX_CMP_REQUEUE_PI,1,1,(long)L,0);
       { char m[16]; int n=0; long e=r; m[n++]='r';m[n++]='1';m[n++]='='; if(e<0){m[n++]='-';e=-e;}
         m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); } }
     *L2 = 0;
+    *L  = 0;      /* A273: 与 64 位 stage 一致 —— 让内核认为 L 空闲，RQ2 才能把锁交给 W */
     ms(80);
+    { char m[32]; int n=0; m[n++]='r';m[n++]='d';m[n++]='y';m[n++]='='; m[n++]=(char)('0'+(*rdy&7)); m[n++]=' ';m[n++]='L';m[n++]='=';m[n++]=(char)('0'+(char)(*L&0xf)); m[n++]='\n'; put(m,n); }
     { long r = sc6(SYS_futex,(long)L2,FUTEX_CMP_REQUEUE_PI,1,1,(long)L,0);
       { char m[16]; int n=0; long e=r; m[n++]='r';m[n++]='2';m[n++]='='; if(e<0){m[n++]='-';e=-e;}
         m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); } }
