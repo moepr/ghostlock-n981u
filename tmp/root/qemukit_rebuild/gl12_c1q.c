@@ -1724,6 +1724,38 @@ static void stamp_waiter(void)
         } else { g_stamp_ret = -1; g_stamp_errno = errno; }
         return;
     }
+    if (getenv("G12_STAMP_CONN")) {   /* A281: connect 载体（128B sockaddr_storage，帧比 sendmsg 浅）*/
+        int sb = socket(AF_INET, SOCK_DGRAM, 0);
+        unsigned char bb[128]; int k; struct sockaddr_in sa;
+        memset(bb, 0, sizeof bb);
+        if (getenv("G12_CONN_MARK"))
+            for (k = 0; k + 8 <= 128; k += 8) *(uint64_t *)(bb + k) = 0x5b5b5b5b5b5b0000ULL | (uint64_t)k;
+        memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET; sa.sin_port = htons(9999);
+        sa.sin_addr.s_addr = htonl(0x7f000001UL);
+        memcpy(bb, &sa, sizeof sa);
+        errno = 0;
+        { long rr = syscall(SYS_connect, sb, (void *)bb, 128);
+          g_stamp_ret = (rr < 0) ? -errno : 0; g_stamp_errno = errno;
+          if (getenv("G12_STAMP_MARK")) { char _b[64]; snprintf(_b, sizeof _b, "conn ret=%ld errno=%d", rr, errno); mark(_b); } }
+        close(sb);
+        return;
+    }
+    if (getenv("G12_STAMP_SMSG")) {   /* A280: sendmsg 载体（msg_name = sockaddr_storage 128B，无字段校验）*/
+        struct iovec iv; struct msghdr mh; unsigned char nm[128]; int i2;
+        memset(nm, 0, sizeof nm);
+        if (getenv("G12_SMSG_MARK"))
+            for (i2 = 0; i2 + 8 <= 128; i2 += 8) *(uint64_t *)(nm + i2) = 0x5b5b5b5b5b5b0000ULL | (uint64_t)i2;
+        *(uint16_t *)(nm + 0) = AF_INET; *(uint16_t *)(nm + 2) = htons(9999);
+        *(uint32_t *)(nm + 4) = htonl(0x7f000001UL);
+        memset(&iv, 0, sizeof iv); iv.iov_base = (void *)"x"; iv.iov_len = 1;
+        memset(&mh, 0, sizeof mh);
+        mh.msg_name = nm; mh.msg_namelen = 128; mh.msg_iov = &iv; mh.msg_iovlen = 1;
+        errno = 0;
+        { long rr = syscall(SYS_sendmsg, g_sock >= 0 ? g_sock : 0, &mh, 0);
+          g_stamp_ret = (rr < 0) ? -errno : (int)rr; g_stamp_errno = errno; }
+        if (getenv("G12_STAMP_MARK")) { char _b[64]; snprintf(_b, sizeof _b, "smsg ret=%d errno=%d", g_stamp_ret, g_stamp_errno); mark(_b); }
+        return;
+    }
     if (getenv("G12_STAMP_BIND")) {   /* A263: bind 载体（128B sockaddr_storage，无字段校验）*/
         int sb = socket(AF_INET, SOCK_DGRAM, 0);
         unsigned char bb[128];

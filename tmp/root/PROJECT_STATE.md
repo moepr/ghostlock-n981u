@@ -74534,3 +74534,10 @@ sp=0xffffff80362a3b30（内核栈）；x19=0xffffffc1b4e58f40（physmap/slab）
 ### 意义
 waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（lock = waiter+0x10，
 其 wait_lock/owner/waiters 全落在 pselect 覆盖区）⇒ [5]/[6]/[7]/[11] 可在完全可控的数据上执行。
+
+
+## round 1071（A280–A282）
+- 设备上第一次执行到 `rb_erase_cached ← rt_mutex_adjust_prio_chain+0x330`（KP1660），node=waiter(0x3ce0)、root=lock+0x10。
+- sendmsg 的 msg_name(128B) 落点实测 = **waiter+0x28**（KP1661：x0/x21 = 标记|0x10）⇒ 覆盖 waiter+0x28..0xa7，且**无字段校验**。
+- 几何缺口收敛为 **waiter+0x00..0x27（tree 三字段）** 40 字节：需再找浅层载体或做双载体并集。
+- 标记前缀从 0xdead 改为 0x5b5b（0xdead 撞内核 LIST_POISON）。

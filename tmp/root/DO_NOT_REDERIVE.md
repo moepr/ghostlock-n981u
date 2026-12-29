@@ -4026,3 +4026,60 @@ QEMU 32 位（本轮）：waiter = 0x3c38
    目前 32 位下 x0=1（未覆盖），说明 compat 下 waiter 不在 [gsr+4, gsr+0x108]；
    可尝试**改变 gsr 深度**：例如用 32 位 `setsockopt` 的其他包装路径（ioctl? / 另一 socket level）
 ```
+
+## A280–A282（round 1071）：★★★ 设备上跑到 rb_erase（rtmutex.c:665）；sendmsg 载体实测覆盖 waiter->lock
+
+### A280 KP1660：**设备上第一次执行到 erase**（判据 A 直接命中）
+```
+glfZ:16220  Unable to handle kernel paging request at virtual address 00ffffff8027934e
+pc : rb_erase_cached+0x110/0x3f8
+lr : rt_mutex_adjust_prio_chain+0x330/0x858      ← rtmutex.c:665 的 rt_mutex_dequeue
+x0 = ffffff8027933ce0   ← node = waiter（栈基+0x3ce0）
+x1 = ffffff8027930110   ← root = lock->waiters.rb_root = lock+0x10（lock = base+0x100）
+x21= ffffff8027930100   x3 = 同   x10 = ffffff8027930118
+sp : ffffff8027abb920   （触发方自己的栈，与 waiter 所在的栈不同）
+⇒ 链穿过 [5][6] 并在 [7] 执行 rb_erase_cached(&waiter->tree, &lock->waiters) ✓
+⇒ 判据 A 的"erase 地址"这一条，现在是在**真实设备上**、用**我们自己的数据**命中的
+```
+注意：本 KP 里 `dead0000` 共 4 处，但那是内核 `LIST_POISON`（POISON_POINTER_DELTA=0xdead000000000000），
+**不是**我们的标记 ⇒ 标记前缀必须换成不会撞车的前缀。
+
+### A281 ★ KP1661：sendmsg（msg_name 128B）**确实覆盖 waiter->lock**，落点 = waiter+0x28
+```
+标记换成 0x5b5b5b5b5b5b0000|off 后：
+glfZ:15147  Unable to handle kernel paging request at virtual address 005b5b5b5b5b0010
+pc : _raw_spin_trylock+0x1c/0xa0
+lr : rt_mutex_adjust_prio_chain+0x2d4/0x858      ← 对 lock->wait_lock 的 trylock
+x21: 5b5b5b5b5b5b0010   x0 : 5b5b5b5b5b5b0010     ← **我们 nm[] 里 off=0x10 的那 8 字节**
+sp : ffffff8021f73ca0
+栈窗口（同一 KP）：
+  3ce0  00000001 00000000 00000001 00000000 0000000e 00000000 00000078 00000000
+  3d00  00000010 00000000 09a78960 ffffff80 ffb4e640 ffffffc1 5b5b0010 5b5b5b5b
+⇒ waiter->lock（waiter+0x38）读到的就是 marker|0x10
+⇒ **nm 基址 = waiter + 0x28**，即 128B 覆盖 waiter+0x28 .. waiter+0xa7
+   （覆盖：pi_tree.rb_left(+0x28) / task(+0x30) / lock(+0x38) / prio(+0x40) / deadline(+0x48) 及其后）
+⇒ 缺口只剩 waiter+0x00..0x27 = **tree 三字段（rb_parent_color/rb_right/rb_left）**
+   —— 而这三字段正是 rb_erase 决定"写哪里、写什么"的唯一依据
+```
+
+### A281b 载体几何全景（设备实测）
+```
+MCAST_BLOCK_SOURCE(264B)  gsr = base+0x3c60 → 覆盖 waiter 全字段，但 family@+0x88 压在 rb_right ✗
+sendmsg(msg_name,128B)    nm  = waiter+0x28 → 覆盖 0x28..0xa7，**无字段校验** ✓（缺 tree）
+sendmmsg(msg_name)        nm  = base+0x3c20 → 只到 0xca0 ✗
+bind / semtimedop         缓冲不在 waiter ✗
+connect(128B)             本轮测试直接**硬挂无 KP**（看门狗复位）⇒ 落点更危险，待换手段重测
+```
+
+### A282 下一步（几何已收敛到一个 40 字节的问题）
+```
+① 补 40 字节：找"落点 ≈ waiter+0x00 或更浅、长度 ≥0x28"的载体
+   候选：connect（重测，需可产出 KP 的方式）、recvmsg、TCP_MD5SIG(216B)、IP_OPTIONS、pollfd 数组
+   检出法：若覆盖到 waiter+0x00，则 RB_EMPTY_NODE(&waiter->tree) 为假且 parent 变成 marker
+           ⇒ 崩溃点从 `spin_trylock(lock)` 变成 `rb_erase_cached`，且故障地址含 0x5b5b…（强指纹）
+② 或者**双载体并集**：sendmsg 先写 0x28..0xa7，另一个载体写 0x00..0x27 —— 两次 syscall 的栈内存互不擦除
+   （已有证据：同一次运行里 0x3ce0 区残留着上一次 payload 的 1/1/0xe/0x78）
+③ tree 字段一旦可控 ⇒ rb_erase 就是 write-what-where：
+   parent = target-8（低 2 位清 0）、rb_left = 0、rb_right = 要写的值
+   ⇒ __rb_change_child 写 target；随后 rb_set_parent_color(child,...) 写 child+8
+```
