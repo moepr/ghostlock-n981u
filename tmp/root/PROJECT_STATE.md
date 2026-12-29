@@ -74611,3 +74611,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★★★ 第一次「写落地 + 内核不崩」：RED + leftmost=waiter + owner=0 + LK_OFF=0x50 + TRIG_N=1 + PARK_SPIN（comm_self 空、无新 KP）。
 - 机制：leftmost==waiter 让 top_waiter 恒一致；[9] prerequeue==top ⇒ 不 wake ⇒ 干净退出。
 - cred 第一版（child≠0）崩在 top_waiter/audit 路径；推断换 cred 后 main 不能再 syscall，需由 W 负责 getuid+写文件。
+
+
+## round 1083（A327–A329）
+- cred 骨架（main 只 getuid、W 补喷+写文件）已实现，但连崩；崩因显示 waiter->lock 读到 stack canary ⇒ 喷涂位置错。
+- 把 g_w_stamped 移到循环结束后仍无效 ⇒ **可靠性根因 = perf 栈泄漏偶尔给错 base**。
+- 下轮：泄漏加交叉校验（两次独立采样一致才用）+ 触发前把 g_stack_base 打进 mark 对照。

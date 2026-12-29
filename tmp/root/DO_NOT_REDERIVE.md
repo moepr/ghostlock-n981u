@@ -4542,3 +4542,32 @@ G12_FX1_TASKREL=0x7f8（task->cred）+ G12_FX1_CHILD_OFF=0xc0（fake cred 在全
 3) W：先补喷一次（把 pc clobber 掉的 uid 清零）→ getuid() → 写 /data/local/tmp/fx2_uid.txt → 自旋
 4) adb 读该文件：0 ⇒ 判据 B 达成
 ```
+
+## A327–A329（round 1083）：cred 路径的两次尝试与**可靠性根因**（栈泄漏不稳定）
+
+### A327 main「只 getuid()、其余交 W」的骨架已实现
+```
+W 侧：等 g_fx2_go → pselect 补喷 3 次（把 pc clobber 的 uid 清零）→ g_fx2_ok=1
+      → 等 main 写回 uid → 写 /data/local/tmp/fx2_uid.txt → 自旋
+main 侧：触发 → g_fx2_go=1 → 等 g_fx2_ok → getuid() → 写共享内存 → **之后永不再 syscall**（纯自旋）
+```
+
+### A328 实测却连崩两次，且崩因换了：
+```
+KP（cred 版）：rt_mutex_adjust_prio_chain+0x838（top_waiter 断言）
+KP（clean 基线重复）：_raw_spin_trylock，x0 = 0x5a064513d24a7800 / 0xd707cab91a1d0600
+   ← 典型的 **stack canary** 值 ⇒ waiter->lock 读到的不是我们喷涂的值
+```
+把 `g_w_stamped` 从"第一轮喷涂后"改成"**整个循环结束后**"（A328），仍然读到 canary
+⇒ 不是"主线程抢跑"，而是 **`g_stack_base`（perf 栈泄漏）这次指到了别的栈**
+   ⇒ 喷涂写到了错误位置（我们的 lk 值仍然算得对，所以 x3 看着正常，但真实 waiter 没被覆盖）
+
+### A329 结论与下一步
+```
+可靠性根因 = **perf 栈泄漏偶尔给出错误的 stack base**（A301 已改成 tid 级采样，仍不稳）
+下轮：
+ 1) 泄漏做**交叉校验**：连续两次独立采样，要求两次给出同一 base；否则重试（最多 N 次）
+ 2) 把泄漏结果 g_stack_base 通过 mark 打出来（触发前打，安全），与 crash 里 x0/x3 对照
+ 3) 通过校验后再触发 → 期望复现 A323 的「写落地 + 不崩」
+ 4) 之后立刻跑 A327 的 cred 版（main 只 getuid()）
+```
