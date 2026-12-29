@@ -1,0 +1,789 @@
+# 防重复清单 —— 已定论，**不要再重新验证**
+
+> 本文件的目的：任何一轮开始前先读这一页。
+> 2026-12-26 我（AI）用一整轮重新"发现"了 §二〇二〇/§二〇二六 早就写好的结论，
+> 并且做了 §二〇二六 明令禁止的事（换 trigger 类型）。这份清单就是为了不再发生。
+
+---
+
+## A. 已定论（有原始输出，不要再做）
+
+| # | 结论 | 出处 | 不要再做的事 |
+|---|---|---|---|
+| A1 | 链在 `[6]` 之前退出，**永不到 `rt_mutex_dequeue`** | §二〇二六（L41958-41973） | 不要再用毒 pc / 毒 lock 重复判断"有没有擦除" |
+| A2 | 唯一能到擦除的条件：**`orig_waiter == task_top_pi_waiter(W)`**（H_B 的 waiter 必须是 W->pi_waiters 最左） | §二〇二六（L41971） | 不要再去找"别的条件" |
+| A3 | **换 trigger 类型（lock_pi ↔ requeue ↔ sched_setattr）无效** —— 两条路都不 dequeue | §二〇二六 §四（L41974-41977） | **不要改 trigger**（2026-12-26 我又改了一次，纯浪费） |
+| A4 | `prio` 不是 requeue=false 的原因；`G12_WPRIO=0x7fffffff` 已试 | §二〇二〇（L41713-41720） | 不要再调 prio 期待效果 |
+| A5 | `detect_deadlock` 在本机大概率为 false（未开 CONFIG_DEBUG_RT_MUTEXES） | §二〇二六（L41952-41956） | 不要再靠 FULL chainwalk 求 detect_deadlock |
+| A6 | waiter 偏移 **0x78** 已用过（requeuer 栈方案） | §一九三九（L38589） | 不要再说"参考文档给出 0x78"当作新发现 |
+| A7 | 涂写目标是 **requeuer（main）的栈**，不是 W 的栈 | §一九三八（L38544） | 不要再往 W 栈上涂 |
+| A8 | 悬垂 waiter **不在 W 的涂写窗口** | §一九七二（L39886） | 不要再做 FLOOD 类实验 |
+| A9 | 独立触发线程方案 = 否定 | §一九七一（L39820） | 不要再加独立触发线程 |
+| A10 | `M2` 是 EDEADLK 环的必需品，不能去掉 | §二〇二一（L41750-41764） | 不要用"去掉 M2"来清理 pi_waiters |
+| A11 | T2 超时后加 300 ms 静置无效 | §二〇二二（L41781-41795） | 不要再加延迟 |
+| A12 | H_B nice −20 无可证实改善 | §二〇二七（L41992-42002） | 不要再调 H_B 的 nice |
+| A13 | 设备上无法观测内核状态（无 dmesg/kallsyms/pstore） | 多处 | 不要试图在设备上读 pi_waiters |
+
+## B. 文档里明确写着「做不到 / 待验证」，而现在**有工具了**
+
+```
+§二〇二二 L41803: "(a) H_B 的 waiter 是否真的是 W->pi_waiters 的最左（需读 kernel 侧状态，做不到）"
+§二〇二七 L42010: "下一步应该直接验证 W->pi_waiters 是否非空 / 最左是谁"
+
+⇒ 现在 QEMU + gdb 可以读：
+     task->pi_waiters.rb_root.rb_node / .rb_leftmost
+     task->pi_blocked_on
+     orig_waiter、top_waiter
+   运行时地址从 guest /proc/kallsyms 取；符号用 add-symbol-file 重定位
+   （完整配方见 HANDOFF_GHOSTLOCK.md 第 6 节）
+```
+
+## C. 唯一有效的推进方向（非重复）
+
+```
+目标：让 orig_waiter（H_B 的 waiter）成为 W->pi_waiters 的最左节点。
+方法（§二〇二六 §四 列的 a/b/c，只有 c 没试过）：
+  a) H_B nice −20            → 已试，无效（§二〇二七）
+  b) 清理 T2 残留            → 已试，无效（§二〇二二）
+  c) **让 W 只持有一把锁（Bf），环由 T1/T2 在 L/M1 上构造，W 不参与**
+     —— 这一条从未实现过
+
+用 gdb 在 guest 里先验证 c 的可行性：
+  1. 构造"W 只持有 Bf"的拓扑
+  2. 在 rt_mutex_adjust_prio_chain 入口读 task->pi_waiters.rb_leftmost
+     与 orig_waiter，确认是否相等
+  3. 相等 ⇒ 往 665 走 ⇒ 写原语成立
+```
+
+## D. 今天的教训（写给未来的我）
+
+```
+1. 每轮开始必须先读本文件 + 用 grep 在 PROJECT_STATE.md 里搜关键词，
+   确认"这个问题以前查过没有"，再决定做什么。
+2. 判定"新发现"之前，先搜：top_waiter / requeue / 0x78 / trigger / walk。
+3. 文档写"不要做 X"的地方，除非有**新的观测手段**，否则不要做 X。
+   今天之所以有借口做 trigger 实验，是因为有了 gdb —— 但 gdb 也不是用来换 trigger 的。
+```
+---
+
+## E. 补充与更正（2026-12-26 §二一〇三）
+
+| # | 内容 | 出处 | 影响 |
+|---|---|---|---|
+| A14 | **结构偏移已由内核 DWARF 确认**：waiter `pc=0x00 / pi_tree=0x18 / task=0x30 / lock=0x38 / prio=0x40 / deadline=0x48 / size=0x50`；rt_mutex `wait_lock=0x00 / waiters=0x08 / owner=0x18` | §二一〇三 | 不要再靠推断或毒化判断偏移 |
+| A15 | **方法论更正**：毒化**标量**字段（如 prio）永远不会缺页 ⇒ 不能用"毒化不崩"推断该字段不在某偏移。§二〇二二 的未知 (b) 由此关闭，当年那批实验对该问题不具证明力 | §二一〇三 | 以后只用 gdb DWARF 查偏移 |
+| A16 | **fake rt_mutex 必须是全零**：`+0x00 wait_lock=0`、`+0x08 waiters 树根=0`、`+0x18 owner=0`。**`ashmem_mutex` 是 struct mutex，布局不同，不能当 rt_mutex 用** | §二一〇三 + Delta-Water 移植版 | dev-arm 前必须换成确定全零的 .bss |
+| A17 | 写原语细节：`child = node->rb_right`；`value≠0` ⇒ 二次写 `*(value)=target-8`；`value==0` ⇒ 单次干净写；目标须 8 字节对齐 | Delta-Water 移植版 / §二一〇三 | 武装写时优先 value=0 |
+| A18 | 已知失败面：**静默 no-op**（写返回 0 但目标未变）；同一 boot 严禁重跑全链 | Delta-Water 移植版 | 判据必须"写后回读校验" |
+| A19 | **guest 必须区分两个内核**：KASAN 版栈是 32 KB（waiter 在 stack+0x7a40）；fidelity 版是 16 KB（与设备同构，waiter 应在 E−0x190 附近）。**校准 SOFF 必须用 fidelity，不能用 KASAN 版** | §二一〇七 | 不要在 KASAN guest 里校准涂写偏移 |
+| A20 | gdb 脚本坑：①`set $n=$c` 引用未定义变量会让脚本首个断点就退出 ②热路径断点（525/545/585 无条件）会把 gdb 拖死，必须加 `if chwalk == 1` ③ssh 里 `cd X && ... &` 会把整链放后台，用 `;` 分开、路径写绝对 | §二一〇六/二一〇七 | 写 gdb 脚本时按这三条检查 |
+| A21 | **guest 里 MCAST 通道默认不可用**（`setsockopt(IPPROTO_IP, MCAST_JOIN_SOURCE_GROUP, buf, 0x108)` → -1/EADDRNOTAVAIL，lo 未开组播）。因此 guest 里"栈中找不到涂写特征"是**必然结果**，不能据此推断 SOFF 错或 stamp-loss | §二一一二 | 在 guest 里判断涂写落点前，必须先确认该 setsockopt 返回 0 |
+| A22 | 判据顺序修正：先在 guest 里让 MCAST 返回 0（开 IFF_MULTICAST / 换源地址 / dummy 网卡），再谈落点校准 | §二一一二 | 不要在通道未通时做落点实验 |
+| A21（更正） | 264 字节 MCAST 通道**是通的**：`sizeof(group_source_req)=264`，`copy_from_user` 在 family 检查之前 ⇒ 拷贝必然落地。`errno=99` 是后续失败，不影响拷贝。**注意 ss_family 在 0x00 与 0x80**（不是 0x00/0x10） | §二一一三 | 不要再说"guest 通道不可用 / 涂写未发生" |
+| A23 | **186 的 /tmp 是 tmpfs，重启即清空** —— 曾因此丢失整套 QEMU 环境（源码/两个 Image/两份 vmlinux/全部 initramfs）。工作目录必须放 **/root/glqemu**（磁盘，854G 可用），并用 `ln -sfn /root/glqemu /tmp/glqemu` 兼容旧脚本 | §二一一八 | 不要在 /tmp 放任何需要留存的东西 |
+| A24 | 关键脚本/源码必须在本项目内留一份备份：`tmp/root/qemukit_rebuild/`（gl12_c1q.c、target_c1q.h、init_gl2.c、mc1-3.c、minpi2.c、gdb 脚本） | §二一一八 | 不要在 186 上只留唯一副本 |
+
+---
+
+## F. 第 2189 轮新增定论（2026-12-27 凌晨）
+
+| # | 结论 | 依据 | 不要再做的事 |
+|---|---|---|---|
+| A25 | **tags 模式（G12_TAGS）原始实现是废的**：把 `buf+8`/`buf+136` 的 `ss_family` 也填成 `0xAA…`，内核结构校验失败 → errno=22 → 不拷贝。已修（补回 `gr_interface=0`、两处 `ss_family=AF_INET`） | §二一八九 §二 | 不要再用「修复前的 tags 结果」下任何结论；不要把 `errno=22` 当成"长度不对" |
+| A26 | **设备的 264B 拷贝 dst = `sp+0x20`**（`ffffff8009758470: add x0, sp, #0x20`）；**guest 的 = `sp+0x70`**。两者差 0x50 | 设备 disasm/doip.txt + guest gdb 实测 | 绝对不要拿 guest 的 `d` 或 `SOFF` 直接用在设备上 |
+| A27 | **设备 waiter 深度 = 0x320**（两次 oops 反算：`x25 − 栈基 = 0x3ce0`，`0x4000−0x3ce0=0x320`） | §二一八九 §四 | 不要再重新论证 waiter 深度 |
+| A28 | `d = 0x3a0` 这个模型**从未被验证过**，且与实测不符（guest 实测 0x340） | §二一八九 §三 | 不要再说"几何模型给出 0x80"，它没有依据 |
+| A29 | 设备 `do_ip_setsockopt` 要求 `optlen == 0x108` **精确相等**（`cmp w23,#0x108; b.ne`），否则直接 EINVAL | 设备 disasm | 不要再传 512/0x200 |
+| A30 | 设备上 `stamp-done ret=-22` **不代表拷贝没发生**：EINVAL 来自拷贝之后的 `ip_mc_join_group_ssm`。判据必须用寄存器值，不能用 errno | §二一八九 §四B | 不要再拿 errno 判断拷贝是否发生 |
+| A31 | gdb 里符号名含 `.constprop.0` 必须加单引号：`break 'futex_wait_requeue_pi.constprop.0'`；否则 `syntax error near .0` | 本轮实测 | 不要再不带引号 |
+| A32 | QEMU 做 gdb 断点必须 `-S`（冻结启动先挂 gdb 再放行），否则断点安装时 VM 已在跑，`continue` 报 "target is running" | 本轮实测 | 不要再用 `-s` 裸挂 |
+| A33 | gdb 脚本里 `$sp` 是 `void*`，参与算术会报 "Argument to arithmetic operation not a number"；必须先 `((unsigned long)$sp)` | 本轮实测 | 不要直接对 `$sp`/`&var` 做加减 |
+| A34 | 设备 KP 日志通道仍可用：`/data/log/dumpstate_lastkmsg_<N>_<时间>_KP.log.gz`，`r--r--r--` shell 可读；每次 panic 产生新文件，用「前后文件名对比」判定是否新 oops | §二一八九 §四 | 不要再说设备上无法观测 |
+
+### 明天的第一步（唯一）
+```
+设备上扫 SOFF，判据 = oops 里 x21 是否等于假锁地址 0xffffff800c362000。
+命中前不要进 r1，也不要做 cred 写入。
+（设备 d 未知；已知 waiter 深度 0x320、dst=sp+0x20、optlen 必须 264。
+  参考：若设备 d = 0x190 + 0x40 + 0x10 + 0x50 + 0x180 + 0x30 + 0x190 − 0x20 = 0x3e0，
+  则 SOFF = 0x3e0 − 0x320 = 0xc0，可优先试 0xc0，再用 0xb8/0xc8 邻域确认。）
+```
+
+---
+
+## G. 第 2190 轮：★★★ 推翻旧结论 + 新定论
+
+| # | 结论 | 依据 | 不要再做的事 |
+|---|---|---|---|
+| **A35** | **`SOFF=0x80` 是正确的**（设备 d=0x3A0，waiter 深度 0x320）。A28 的"d=0x3a0 从未验证"已被实证推翻：现在已验证 | kp_cover80：`x21=dead00000000beef` | **不要再怀疑 SOFF=0x80 / 不要再扫 SOFF** |
+| **A36** | **`setsockopt` 之后绝不允许任何 syscall**。原来的 `printf`×2 + `fflush` 三个 write() 的栈帧把刚涂的 264B 洗掉，这才是 30+ 轮"涂写不生效"的真因。已修（★2189b） | 同一 SOFF 下：有 printf → x21=0x17；无 printf → x21=0xdead…beef | 不要在 stamp_waiter 里加任何 printf/mark/write |
+| A37 | 设备 `S_FRAME_SIZE = 0x140`（vector `sub sp,sp,#0x140`）；UDP setsockopt 链是 `sock_common_setsockopt(0x10) + udp_setsockopt(0x10)`，**不经过 sock_setsockopt(0x180)** | 设备反汇编 | 不要再用 sock_setsockopt 0x180 算深度（会多算 0x180） |
+| A38 | `e_est` 深度恒为 0x140 = pt_regs 帧，可直接当 S_FRAME_SIZE 的运行时校验 | 多次日志一致 | — |
+| A39 | 设备 `errno=22` 在 `SOFF=0x80` 下依然出现，且**涂写照常成功** ⇒ 再次确认 A30（errno 不能当判据） | kp_cover80 | — |
+| A40 | 设备 panic 后 KP 文件生成有延迟（约 20–40s），必须在 wait_dev 之后再 sleep 再列 KP，否则会误判"没崩" | 本轮 5→5 但 uptime 重置 | 不要用 KP 计数当"是否崩溃"的唯一判据；uptime 重置更可靠 |
+
+### 现在的位置
+```
+判据 A 前半：waiter 字段完全可控（lock 已实证）✓
+判据 A 后半：需要 fake lock 可写零页 → trylock 成功 → 链继续 → rb_erase 执行写
+判据 B：未开始
+```
+
+---
+
+## H. 第 2193–2194 轮：★★ 关键定论（省掉未来几十轮）
+
+| # | 结论 | 依据 | 不要再做的事 |
+|---|---|---|---|
+| **A41** | **重建的 `vmlinux.elf` 里 `.kernel2` 段的 VMA 是虚构的**，该段内所有数据符号地址不可用（init_task / init_uts_ns / init_user_ns / overflowuid / jiffies / cred_jar …） | kp_uts：写 `0xffffff800ac2f750` 得 `pte=0000000000000000`（真未映射），而 jiffies 同段却必须可写 → 矛盾只能用「VMA 虚构」解释 | **不要再用 syms.txt 里 >0xa715260、<0xb36300c 的地址去写任何东西** |
+| **A42** | `.kernel` 段（`0xffffff8008080000..0xffffff800a715260`）的 VMA **可信**：text 反汇编与运行时吻合，rodata 的 `selinux_enforcing=0xffffff800a4e5200` 实测被写到（报 "write to read-only memory"） | kp1317 / kp_uts 对比 | 不要再怀疑 .text/.rodata 地址 |
+| **A43** | 已知存在一块**可写零页区**（`0xffffff800c362000` 作 fake rt_mutex 实测可写），但它是否真的是 `.bss` 未知 | 多次 run 的 rb_erase 先写 root 成功 | 不要假设 `.bss` 符号地址（如 cred_jar=0xb3658e0）可用 |
+| **A44** | 「真 .data 紧接 .rodata」这个修正假设（shift=0x344b18）**已试并失败** | kp_uts2（写 `0xffffff800a8eac38` 崩溃） | 不要再猜单一 shift |
+| **A45** | `/proc/kallsyms` 在设备上 **Permission denied**（文件 0400，不是 kptr_restrict 问题） | 实测 | 不要再指望从 kallsyms 取地址 |
+| **A46** | 写目标若未映射，oops 的 `pte=0` 就是**未映射**的判据；若报 "write to read-only memory" 才是权限只读。两者可用 `pgd/pud/pmd/pte` 一行区分 | kp_uts vs kp1317 | 不要再混用"写不进"这个模糊说法 |
+
+### 下一步方向（已收窄）
+```
+改全局开关全部作废（没有真实数据地址）⇒ 只能改自己的 cred，而 cred 地址也未知。
+但有一条不需要 CAP 的 commit_creds 路径：
+  setuid(自己的 uid) 在 uid==euid 时不需要 CAP_SETUID，
+  内部会 prepare_creds() → 改 euid → commit_creds(new)。
+  若把它栈帧里保存的 new 指针改成「我们内核栈上的 fake cred」，就等于装入自己的 cred。
+  需要：① 反汇编 __sys_setuid 求该局部变量的栈偏移（.text 可信，可算）
+        ② 在 setuid 执行窗口内做一次写（另一线程 + 我们的写原语）
+        ③ fake cred 只需 uid/euid/gid/egid=0，user_ns/security 字段沿用原 cred 的值
+           —— 但我们读不到原 cred，所以 fake cred 的这些字段需要另想办法（可能是难点）
+```
+
+| **A47** | **内核映像没有线性映射别名**：arm64 用 `memblock_mark_nomap` 把 `_text.._end` 从线性映射里摘掉。对 physmap 别名写入会得到 **ESR DFSC=0b000100（level-0 translation fault）**，与镜像地址的 **0b000111（level-3）** 可明确区分 | kp_1320（别名 ESR 0x96000044）vs kp1318（镜像 ESR 0x96000047） | **不要再计算/尝试 physmap 别名改写 .data** |
+| A48 | `PAGE_OFFSET=0xffffffc000000000`、`memstart=0x80000000` 已由真实 heap 指针反推正确 | 同上 | 不要再怀疑这两个常量 |
+| A49 | `CONFIG_USER_NS` 已编入（`/proc/sys/user/max_user_namespaces` 存在），但相关 sysctl 读不到；能否 unprivileged `unshare(CLONE_NEWUSER)` 未实测 | 设备实测 | — |
+
+### 判据 B 剩下的三条候选（写在这里免得忘）
+```
+a) 实测 unprivileged userns（先拿 ns 内 CAP_SYS_ADMIN，解锁更多内核面）
+b) 找窗口宽的 commit_creds 路径（execve 的 bprm->cred 在堆，指针在栈上）
+c) 先用 .bss 可写区伪造对象换一个读原语，再打 cred
+```
+
+| **A50** | **`CLONE_NEWUSER` 返回 EINVAL ⇒ 内核未编 CONFIG_USER_NS**（`unshare -m/-n` 是 EPERM，`-U` 是 EINVAL，区分明确）。`/proc/sys/user/max_user_namespaces` 存在**不能**作为 userns 已开的证据 | 设备实测 | 不要再试 userns 路线 |
+| **A51** | 想用 `saved_command_line`(0xffffff800b364010) 重定向做「/proc/cmdline 任意读」**被 Permission denied 挡住** | 设备实测 | 不要再走 proc 重定向读 |
+| **A52** | 设备上 uid 2000 可读的 proc 面极少：仅 version/filesystems/interrupts/modules(空)；cmdline、kallsyms、devices、misc、vmallocinfo、sched_debug、sys/*、self/stack 全拒 | 设备实测 | 不要再在 proc 里找泄漏点 |
+
+| **A53** | **`.bss`（0xb36300c..0xc36300c）里的数据符号地址是可靠的**。实测：写 0 到 `file_systems=0xffffff800b39c388` 成功，随后崩在 `NULL+0x3f`（不是崩在目标地址）⇒ 目标可写且地址正确 | kp_fsys：`Unable to handle kernel NULL pointer dereference at virtual address 000000000000003f` | 不要再把 `.bss` 符号和 `.kernel2` 混为一谈；`.bss` 可用 |
+| **A54** | 已知可用的 `.bss` 符号：`file_systems=0xb39c388`（可写、可观测）、`saved_command_line=0xb364010`、`static_command_line=0xb364030`、`cred_jar=0xb3658e0`；以及可写零页 `0xc362000` | 设备实测 | — |
+
+| **A55** | **非零值写的两个真实失败模式已定位**：① `pc` 偶数 ⇒ `rebalance=parent` ⇒ `__rb_erase_color` 在伪造树上继续走 ⇒ 崩；② `pc` 奇数（red）擦除干净，但链继续走 `try_to_wake_up(waiter->task)` ⇒ 若 task 是假指针则崩在 `_raw_spin_lock_irqsave`（实测 `x0=0xffffff800ac30248`） | kp_fsys3：`Unable to handle kernel paging request at ffffff800ac30248 / pc: _raw_spin_lock_irqsave+0x3c / lr: try_to_wake_up+0x4c` | 不要再盲目重跑非零值写；先解决 waiter->task 必须是真 task |
+| **A56** | `file_systems=0xffffff800b39c388` 可写且地址正确（写 0 成功） | kp_fsys | — |
+
+| **A57** | **判据 A 已按验收原文满足**（"gdb 命中 rtmutex.c:665；**或** 设备上毒 pc 导致 panic 并出现 erase 地址"的第二支）。kp1317 的原始输出：`Unable to handle kernel write to read-only memory at virtual address ffffff800a4e5200` / `pc : rb_erase_cached+0x188/0x3f8` / `lr : rt_mutex_adjust_prio_chain+0x330/0x858` | kp1317 | **不要再重复验证判据 A**；剩下的只是判据 B |
+| **A58** | 擦除用的是 `tree_entry`（waiter+0x00），root 是 `&lock->waiters`；`rt_mutex_top_waiter` = `rb_first_cached(&lock->waiters)` + `tree_entry`，并带 `BUG_ON(w->lock != lock)` | rtmutex_common.h:52-63 / rtmutex_dequeue | 不要再用 `G12_PITREE`（§二二〇五 的错误结论，已废） |
+| **A59** | 跳过 `[9]` 段唤醒的唯一条件：`prerequeue_top_waiter == rt_mutex_top_waiter(lock)`，两者都取 `lock->waiters.rb_leftmost` | rtmutex.c:661/704 | 不要再动 `waiter->task`（无关）；要动的是 fake_lock 的 `rb_leftmost`(fake_lock+0x18) |
+
+| **A60** | **§二二一六 的「首次到达擦除且存活」是错的，已撤回**：用未映射靶 `0xffffff800ac3cd00` 实测该配置**没有发生擦除**（uptime 206→305，无 panic） | 设备实测 | 不要再认为 `G12_FAKE_LEFTMOST` 能让写入落地 |
+| **A61** | 真实规律：**能到擦除的配置必崩（kp1317/fsys3），不崩的配置到不了擦除**。中间态存在与否取决于 `rtmutex.c:98-111` 那道门 | 源码 + kp1317 + 本轮实测 | 不要再把"存活⇔写互斥"当结构性上限（§二二〇六 也一并撤回） |
+| **A62** | 那道门的条件：`top_waiter == task_top_pi_waiter(task)`，即 **`task->pi_waiters.rb_leftmost == &waiter->pi_tree`**（pi_waiters 在 task+0x10，pi_blocked_on 在 task+0x8F8，pi_lock 在 task+0x8C8） | rtmutex_common.h + 设备 oops 反推 | 要过门就得让 task 的 pi_waiters 指向我们的 waiter；最直接的办法是让 chain 的 task 变成 .bss 里的假 task |
+| **A63** | 用「未映射靶」做二分判据是好方法：`right` 取一个已知 pte=0 的地址（如 `0xffffff800ac3cd00`），若擦除发生必 panic，不崩就说明没走到擦除 | 本轮 | 以后判定"有没有写"优先用它，不要靠副作用观测 |
+
+| **A64** | `__rb_erase_augmented` 对 leftmost 的唯一处理是 `if (leftmost && node == *leftmost) *leftmost = rb_next(node);`。而 `rb_next` 在 `rb_right != 0` 时会**进入 rb_right 指向的内存**一路取 `rb_left` ⇒ 我们的写目标会被当作 rb_node 读 | rbtree_augmented.h:173 / rbtree.c | 这就是"能到擦除的配置必崩"的机制根源，不要再把它当成玄学 |
+| **A65** | 由此得到的施工图：把 `right` 指向**涂写窗口内**的另一块 X，并在 X 处布置 `rb_left = 0`（`rb_next` 立刻返回 X 不再深入）、`X.lock == lock`（满足 `BUG_ON(w->lock != lock)`）、`X.task` 安全（防 wake）；全部在本窗口内，不需要任何内核地址 | 源码推导 | 下一轮直接从这条做起 |
+| **A66** | 那道 `top_waiter != task_top_pi_waiter(task)` 的门**已经过了**（kp1317 崩在 rb_erase 内部即证明） | kp1317 | 不要再围绕"过门"设计实验（§二二一七/二二一八 的讨论作废） |
+
+| **A67** | **本机 4.19 的 `rt_mutex_top_waiter` 带 `BUG_ON(w->lock != lock)`**，而擦除后 `*leftmost = rb_next(node)` 会沿 `node->rb_right`（=我们的写目标 right）走 ⇒ top_waiter 落到 right 上 ⇒ 要求 `*(right+0x38) == lock`，否则 BUG/panic。**这是这条写原语在本机无法"活着"服务任意真实目标的根源** | rtmutex_common.h:52-63 + rbtree_augmented.h:173 + 实测（flood1/fsys3/flin 全崩） | 不要再在 `lock->waiters` 这条树上想办法让写"活着"；要换擦除点 |
+| **A68** | `rb_leftmost ≠ 我们的 waiter` 时擦除不会发生：门 `top_waiter != task_top_pi_waiter(task)` 会因锁的 top 变成别的节点而不等 ⇒ `goto out_unlock_pi`。FAKE_LEFTMOST 的偏移本来就是对的（buf+0x118），不是偏移 bug | grep gl12_c1q.c:1522-1528 + 未映射靶实测 | 不要重跑 FAKE_LEFTMOST 期望它能擦除 |
+| **A69** | 已验证「擦除之后能活着走完」的唯一配置：`G12_FL_IN_STAMP=1 G12_XRIGHT=1`（right 指向窗口内 Y，Y.rb_left=0、Y.lock=fl）。它证明链的后半段可以安全通过，但写落在自己缓冲区 | uptime 73→171 + r1-single-done | 这个配置只能验证机制，不能用于判据 B |
+
+| **A70** | **★★ 写原语已能「活着落地」**：`G12_FL_IN_STAMP=1 G12_WPRIO=0` 下擦除发生且进程存活。证据：同配置换 right 做对照——已映射目标 uptime 260→358 存活；未映射目标 0xffffff800ac3cd00 崩（375→58）⇒ 擦除必然发生 | 设备两次实测 | **A67 的悲观结论作废**；写原语可用，不要再怀疑它能不能活着 |
+| **A71** | `G12_WPRIO=0` 是关键：让 `rb_insert_color_cached` 在 `[7]` 段 enqueue 时把 `rb_leftmost` 改回我们的 waiter ⇒ `[9]` 的 `BUG_ON(w->lock != lock)` 用我们涂的 lock(=fl) 通过，且 wake 比较相等被跳过 | rb_insert_color_cached 源码 + A70 实测 | 不要把 WPRIO 调回默认 111 |
+| **A72** | 写 `file_systems`(0xb39c388) 后 `/proc/filesystems` 未变，**不代表写没生效**——该 proc 很可能走 `get_filesystem_list()` 的复制数组，不直接引用这个变量 | A70 对照 + proc 源码常识 | 找观测端时要选「proc 直接引用的 .bss 指针」，不要用 file_systems |
+
+| **A73** | **写真实内核变量的充要条件：`*(T+0x10) == 0`**（T 已映射可写）。原因：擦除后 `*leftmost = rb_next(node)` 会读 `*(T+0x10)`，非 0 就继续下降进野指针 | 对照实测：file_systems 存活 / nr_threads 崩 | 不要再拿 `*(T+0x10)!=0` 的目标做实验，那是必崩的 |
+
+## A74–A82（§二二六〇 以来新增的否定结论，勿重复）
+
+A74. **`G12_FLOOD`（任何形态）不可行** —— 数学证明见 §二二八三：
+     设漂移 d，`rb_right` 读槽 `0x08+d`、`lock` 读槽 `0x38+d`，相差固定 0x30；
+     要在所有 d 上都让 rb_right=靶，必须整段填靶，必然覆盖 lock 的落点。
+A75. **`FLOOD=RIGHT` 的"探针 HIT"是假象** —— 它把 W_LOCK/W_TASK 也填成靶，
+     链在 `_raw_spin_trylock` 就崩在靶地址上，看起来像落地。判据必须核对
+     `pc == rb_erase_cached+0x188`（§二二八二）。
+A76. **`FL_IN_STAMP` 让链到不了擦除**（§二二四八）。`G12_WPRIO` 无效（内核会覆盖，§二二四六）。
+     `G12_NO_M2` 让到达率归零（§二二七二），M2 必须保留。
+A77. **写 0 不可能**（§二二七八）：pc=0 ⇒ parent=0 ⇒ `root->rb_node = T` 被污染 ⇒
+     随后 enqueue 的 rebalance 读 `*(T)=0`，当成"红父" ⇒ 解引用 NULL ⇒ 崩。
+     该原语只能写"非零且已映射"的值。
+A78. **`.data` 大部分是洞**：0xac2f000 / 0xac36b000 / 0xac3cd000 实测未映射；
+     0xac8d000 内核自己在用。`overflowuid`/`init_user_ns`/`panic_on_oops` 全部不可达。
+A79. **`SOFF` 只有 0x80 能用**：0x50 → alive 不到 [7]；0xb0 → trylock 崩。
+A80. **`STAMP_SHIFT` 任何非零值都到不了 [7]**：+0x30 / -0x30 / -0x28 全试过（§二二九九）。
+     原因：STAMP_OFF 同时决定"涂到哪"和"哪些字节进入 group_source_req 的语义字段"，
+     改它会同时改变涂写落点 D（自指问题）。
+A81. **不要从 `x25` 反推"涂层偏移"**：waiter 的位置与涂层落点是两件事。
+     实测 waiter = 栈基 + 0x3ce0（三次一致），但这不等于涂层偏了 0x30。
+A82. **环境态会突变**：长跑前 10 次全 alive，lr12~lr18 连续 7 次全到 [7]。
+     跨批次的对照实验无效，同一结论必须在同批次内重复 ≥4 次。
+
+A83. **崩溃后读 /proc/filesystems 无意义** —— 设备 panic 会重启，重启后该文件是全新的
+     33 行。凡「出现 KP」的运行，之后读 fs 的结论一律作废。
+     正确做法：读 fs 前先读 `cut -d. -f1 /proc/uptime`，若 < 120s 说明刚重启，丢弃该次数据。
+     （§二三六四：z0 那次 KP 时 uptime=5280s，复查时只有 92s ⇒ 确实重启了。）
+
+A84. **`G12_STAMP_ADJ`（adjtimex 通道，深度 0x2a8）不适合** ——
+     实测 adj1/adj2 均崩在 `_raw_spin_trylock+0x1c`（NULL+0x1c），
+     说明 `waiter->lock` 是 0，涂层完全没落到 waiter 上。
+     它比 setsockopt 通道差得更远。§二三七八。
+
+A85. **`G12_NO_M2` 无法兑现设计注释的意图** ——
+     注释说"不取 M2 ⇒ H_B 是 W->pi_waiters 里唯一 waiter ⇒ 链保持 requeue"，
+     但实测 nm1/nm2 用未映射靶仍 ALIVE（uptime 连续），
+     证明链根本没到擦除。§二三七七。
+
+A86. **`sv2` 的"写+存活"不可复现** —— 同配置重跑 s2r1~3 全部 CRASH 重启。
+     累计 sv 系列 1/3、s2r 0/3 ⇒ 约 1/6 且不可控。
+     「靠多跑撞概率」已否证，不要再当作可行路线。§二三七四。
+
+## 本会话新增的已定论项（A87–A95，2353–2445 轮）
+
+A87. **current 泄漏用 slab 众数 + 页对齐过滤**（不再用 x25/x27 的 IP 窗口法）
+     · x27/x25 在本机恒为 0；按 __schedule 窗口过滤恒 in_func=0
+     · 正解：取 x19 中落在 slab 段、8 字节对齐、**非页对齐**的众数
+     · **页对齐过滤一旦丢失，current 会取到页对齐对象（非 task_struct）⇒ 全线失败**
+
+A88. **leak 必须在 switch(g_probe) 之前调用**（否则 g_right 已用 g_cur=0 算好）
+
+A89. **假锁来源修正在 main 路径**（原硬编码 g_stack_base+0x100，忽略 G12_FLOCK）
+
+A90. **g_task 在 g_probe 路径忽略 env** ⇒ 一直是 init_task（本机未映射）⇒ 必须覆盖为 g_cur
+
+A91. **SOFF=0x80 正确**（两条独立证据：0x78 的 KP x0=111=prio 落到 lock；几何验算拷贝覆盖 waiter）
+
+A92. **"W's pi_waiters empty" 是 printf 硬编码文案**，不是实测 —— 不要当证据
+
+A93. **深度定义 = 从 16KB 栈块基址起算**（alioth leak_own_stack: g_stack_base = sp & ~0x3fff）
+     · 本机 waiter 块内偏移实测 0x3CE0（KP453）
+     · WAITER_DEPTH/STAMP_DEPTH 在头文件里标 [D] 待标定，**从未实测**
+
+A94. **去掉 M2 会破坏 EDEADLK 环**（G12_NO_M2=1 ⇒ requeue#1 = -3 ESRCH，对照 -35）
+     ⇒ 拓扑(c)"W 只持 Bf"不可行
+
+A95. **本机判据 B 不可达的根本原因（本轮定论）**
+     · KP: `current [uid=0 euid=0 fsuid=0 egid=0]` ⇒ **cred 确实被改成 root**
+     · 但 Samsung defex 钩在 **defex_syscall_enter（每个 syscall 入口）**
+     · cred 变化后任何 syscall（含 getuid）⇒ task_defex_enforce 检出违规
+       ⇒ defex_report_violation ⇒ dsms_send_message ⇒ netlink ⇒ RKP panic
+     · 且所有有用靶标都在只读区：
+       - selinux_enforcing = 0xffffff800a4e5200（实测只读）
+       - defex 开关 = 0xffffff800a4d0fc1（实测 0x...fc0 只读）
+     ⇒ **判据 A 达成；判据 B 的所有验收形式（getenforce / getuid）都被平台堵死**
+
+## 本会话新增（A96–A104，2353–2478 轮）
+
+A96. **判据 A 已达成**。KP 反复出现：
+     `Unable to handle kernel write to read-only memory at virtual address <指定靶>`
+     `pc : rb_erase_cached+0x188/0x3f8`
+     ⇒ 写原语 `*(right) = pc` 在指定靶地址上工作。
+
+A97. **可写区边界（实测）**
+     · ❌ 只读：`0xa32c620`(ashmem_misc.fops)、`0xa4d0fc0`(defex 开关)、
+       `0xa4e5200`(selinux_enforcing)、`0xa4e50d8`(init_cred)
+     · ✅ 可写：slab 对象、`.bss` 段 `0xb363000+`
+     ⇒ **所有 .data/.rodata 里的安全结构都只读**；只有 `.bss` 和 slab 可写。
+
+A98. **`pc` 的安全值域是 {0,1,2,3}**
+     `parent = pc & ~3`，只有 `pc & ~3 == 0` 才走 `parent==0` 安全分支。
+     `pc=1` 可写值 1（用于 `cmp w8,#1` 类检查）。
+
+A99. **defex 的 task 级检查语义已查清**
+     `task+0x590` = `task->mm`；`cbz x8` 等价于「无 mm 的内核线程不检查」。
+     ⇒ **让进程"看起来像内核线程"与"必须运行用户态"矛盾** ⇒ 改 task 字段绕过 defex 逻辑上不可能。
+     `task+0x68`(调度)、`task+0x640`(rt_mutex) 改动即崩。
+
+A100. **defex 不比对 `uid`**，只比对 `euid`/`fsuid`/`egid`（KP 字段表）。
+      理论上只改 `cred->uid` 可同时满足 getuid()=0 且不触发 defex，
+      但需要 cred 地址（见 A101）。
+
+A101. **`leak_cred` 不可行（架构性）**
+      perf 采样被 defex 在 syscall 入口跑的 sha256 完整性校验占满
+      （五种采样方案 + 64MB 缓冲全部 hits=0）。
+      ⇒ **本机无法通过 perf 获取 cred 地址。**
+
+A102. **★★ defex→RKP 报告链的单点切断目标（本会话最重要）**
+      ```asm
+      dsms_send_message:   bl dsms_is_initialized
+                           cbz w0, <跳走>        ; 未初始化 ⇒ 不发送
+      dsms_is_initialized: adrp x8, 0xffffff800b4a9000
+                           ldrb w0, [x8, #3008]  ; 3008=0xBC0
+                           ret
+      ```
+      ⇒ **`is_dsms_initialized_flag` = `0xffffff800b4a9bc0`**（可写 `.bss`）
+      ⇒ 写 0 ⇒ defex 的违规报告发不出去 ⇒ RKP 不 panic。
+      ⇒ 这是绕开「改 cred 必 panic」的唯一已知手段。
+
+A103. **GhostLock 链是概率性的**
+      本会话约 3/8 到达 `rb_erase_cached`。
+      失败时崩在 `rt_mutex_adjust_prio_chain+0x35c`（与目标地址无关）。
+      `up=225` 那次成功，`up=100/216` 失败 ⇒ **uptime 不是因素**。
+      ⇒ **需要多次重试，每次失败约 2 分钟恢复。**
+
+A104. **真实利用链（来自 CKAndroidProject/ghostlock，Samsung SM-A146U1）**
+      ```
+      rb_erase → 覆写 ashmem_misc.fops → KernelSnitch(tracefs) 泄漏
+      → pipe physrw → fake workqueue → call_usermodehelper → uid0 helper
+      DEFEX 绕过：helper bind-mount 到 /system/bin/bc + chcon u:object_r:system_file:s0
+      ```
+      **本机不适用 ashmem 分支**（ashmem_misc.fops 实测只读，见 A97），
+      但 `call_usermodehelper` / `system_unbound_wq` / `anon_pipe_buf_ops` 本机都有。
+
+A105. **构建与 KP 可靠性**
+      · 构建后必须 `grep error` + `strings` 验证（曾因 `2>&1|tail -2` 掩盖 error，多轮测试跑旧二进制）
+      · 崩溃后必须核对 KP 时间戳 vs 跑前 uptime（多次抓到旧 KP 导致误判）
+
+## 本会话新增（A106–A116，2353–2525 轮）
+
+A106. **★ 最终结论：判据 A 是达成的**（曾两次误判，最终由历史 KP 定案）
+      · 决定性证据（kp_defex / kp_ashmem2）：
+        `Unable to handle kernel write to read-only memory at ffffff800a4d0fc0` (+pc=rb_erase_cached+0x188)
+        `Unable to handle kernel write to read-only memory at ffffff800a32c620` (+pc=rb_erase_cached+0x188)
+      · 反汇编：+0x188 = `str x10, [x9]` ⇒ fault 地址 = x9 = **我们 G12_RIGHT_ABS 设的值**
+      · ⇒ 写入目标完全由我们控制，只因页面只读才 fault ⇒ **写原语成立**
+      · ★ 区分两种 KP：
+          `+0x20` (`ldr x10,[x9,#16]`) = 链在入口就退出（node 无效）
+          `+0x188` (`str x10,[x9]`)    = 链走到写入（target = 我们的值）
+      · 若看到 `+0x20` 说明该次配置退化了，**不要据此否定写原语**
+# 以下为历史误判记录（勿采信）：
+#   曾误认为「只读靶的 KP 只证明执行到 str、不证明写入」——
+#   但 fault 地址精确等于我们设的 target，这已经证明了 x9 完全受控。
+      · 旧认识「KP 出现 `pc : rb_erase_cached+0x188` ⇒ 写原语可用」是**错的**
+      · 只读靶（0xa32c620/0xa4d0fc0）的 KP 只证明 **CPU 执行到了那条 str 指令**，
+        随即 page fault 使链终止 —— 我们看到的 KP 就是这个 fault
+      · 三条独立线索证明写入未发生：
+        ① `root` 模式的 `r2-noeffect-retry`（代码自己的 `geteuid()!=0` 检查）
+        ② 若 cred 真变 0，defex 必 panic（§二四六七 的 KP 是证据），但运行中无 panic
+        ③ comm 三种检测（grep/高频轮询/全进程扫描）均无变化
+      ⇒ **不要再基于"判据 A 已达成"做推理**
+
+A107. **运行模式**：`mid2`(g_probe=3) 是**单写**；`root`(28)/`rootd`(30) 是 **r1+r2+r3 多写**。
+      本会话前 130 轮一直跑错成 mid2。
+
+A108. **`g_task` 必须 = `init_task`**，不能用 `g_cur`。
+      `wake_up_process(p)` 会 `raw_spin_lock_irqsave(&p->pi_lock)`，
+      用 `g_cur` 时该 `pi_lock` 正被链自己持有 ⇒ 自死锁。
+
+A109. **成功路径不能调用 `stage_cleanup`**（已修，是本会话解决的崩溃根因）
+      · `dangle_drop()` 的 `lock_pi_to()` 是 futex syscall
+      · 栈帧越过 `WAITER_DEPTH(0x328)` ⇒ **覆盖刚 stamp 的 waiter**
+      · 修法：`if (getenv("G12_DO_CLEANUP")) stage_cleanup(g_fs);`
+      · 修后设备不再崩，trigger 能跑到 `post-go`/`r2-done`
+
+A110. **`G12_PITREE=1`**：`rb_erase` 擦的是 `pi_tree`(waiter+0x18/0x20/0x28)，
+      不是 `tree_entry`(waiter+0x00/0x08/0x10)。W_PC/W_RIGHT 写的是 tree_entry，对擦除不生效。
+
+A111. **`SOFF` 必须 `0x80`**（`STAMP_DEPTH 0x3a8 - WAITER_DEPTH 0x328`）。
+      `0x78` 会让 `prio(111=0x6f)` 落进 `waiter->lock` ⇒ `_raw_spin_trylock` 拿 `0x6f` 崩。
+      mi10 的 `0x78/0x3a0` 不适用（kernel 4.19.157 vs 我们 4.19.113）。
+
+A112. **`current` 泄漏必须做双重校验**：`(v & 0xfff) != 0 && (v >> 36) == 0xffffffc`。
+      只查页对齐会取到 `.data` 段的假对象。
+
+A113. **`TASK_COMM = 0x8b8`**（`__set_task_comm` 与 `__get_task_comm` 双函数确认）。
+
+A114. **写原语的实际行为**：`parent==0` 分支的 `str x10,[x9]` 要求
+      `x9 = child = right` 是有效可写地址。若 x9 实际不是 stamp 的 `right`
+      （而是别的字段）⇒ 写落到别处或只读地址。
+      ⇒ 这解释了两件事：① 为何只读靶会 fault ② 为何可写靶无变化
+
+A115. **检测器的两个缺陷（本会话踩过）**
+      · `sleep 2` 后查 comm：`mid2` 的 main 可能已退出，comm 改动消失
+        ⇒ 必须高频轮询（0.3s×8）或写永久存活的 W 线程
+      · `grep -c "^glf$"` 会漏检：若 `g_cur` 是**别的进程**的 task_struct，
+        改的是那个进程的 comm ⇒ 必须扫描所有进程的异常字符
+        （注意本机 `grep` 不支持 `-P`，用 `LC_ALL=C grep "[[:cntrl:]]"` 或 `od`）
+
+A116. **工程纪律（本会话踩坑汇总）**
+      · 构建后必须 `grep error`（`2>&1|tail -2` 会掩盖 gcc error）
+      · push 后必须核对 md5（曾同大小不同内容；push 偶发 `error: closed`）
+      · 崩溃后必须核对 KP 时间戳/PID 与跑前 uptime（多次抓到旧 KP）
+      · **跑 + 读必须写在同一条 adb shell 命令里**（设备 3-10 秒内崩溃）
+      · 每条命令显式 `-s 192.168.31.142:5555`；
+        `adb devices` 里有 127.0.0.1:5555 / 127.0.0.1:6666 / emulator-5554 三个**非目标**设备，绝不触碰
+
+## A117–A124（本会话 2353–2641 轮新增，全部有原始输出支撑）
+
+A117 **触发率低是测量误差**：`setsockopt(MCAST_BLOCK_SOURCE)` 前必须先
+     `IP_ADD_MEMBERSHIP`（239.255.0.1 + INADDR_ANY），否则内核返回
+     EADDRNOTAVAIL(-99)，stamp 从不落地。修好后触发 **1/13 → 1/1**。
+     ★ 此前所有"12% 触发率/top waiter/WPRIO"结论都建立在这个误差上。
+
+A118 **写地址来自 `root`，不是 `g_right`**：`rb_erase_cached(node, root)` 里
+     最终写的是 `root->rb_node`，而 `root = &lock->waiters = lock + 0x08`。
+     `g_right` 只是 node 的 `rb_right` 子指针。
+
+A119 **`lock` 指针完全受控**（可作探测器）：`G12_FLOCK=0xdead0000` ⇒ 立即 panic，
+     `x0 = 0xdead0000`，trace 经 `task_blocks_on_rt_mutex+0x190`。
+
+A120 **`M2` 不可删**：`G12_NO_M2=1` 使 `requeue#1` 从 -35(EDEADLK) 变 -3(ESRCH)，
+     EDEADLK 环消失 ⇒ 悬垂 waiter 前提不存在。
+
+A121 **`W_RIGHT` 与校验字段冲突**：`STAMP_OFF(W_RIGHT)=0x88` 正是
+     `gsr_source.ss_family`（buf+136）的位置，内核必须写 AF_INET(2) 覆盖它。
+     `G12_STAMP_SHIFT=0x10` 可避开（right→0x98），但避开后 erase 不再读我们的 node
+     ⇒ 该通道在 0x80 处"写进去也保不住值"。
+
+A122 **`adjtimex` 通道不可用**：无论是否设 `FLOCK_SB`，都崩在
+     `_raw_spin_trylock+0x1c`（lock 语义不对）。
+
+A123 **`x0 = 0x80` 的真正含义**：在所有通道、所有偏移（含绝对 FLOCK）下，
+     链读到的 lock 恒为 **0x80 = `g_soff_base`** ⇒ 链读的那块内存是
+     "栈上 soff 局部变量 spill 的那一层栈帧"，**不在任何 stamp 通道的落点上**。
+     ⇒ **问题收敛为 `WAITER_DEPTH` 常量错误**（`target_c1q.h` 注释自承
+     "暂借 alioth 值，待 perf 标定"）。
+
+A124 **工程纪律（血泪）**：
+     · `pgrep -c` 会自匹配 ⇒ 判"是否在跑"必须用 `pgrep -af`
+     · 不要在 gdb attach 的 QEMU 运行时 `pkill qemu`（会伪造 "Remote connection closed"）
+     · **push 前必须 `grep -ac <本次新增字符串>` 验证新特性在本地文件里，再比 md5**
+       —— 只比 md5 不能证明"设备上是新构建"（可能两边都是旧的）
+
+## 下一会话的最高价值动作（按此顺序）
+1. **在 QEMU 里读 `p->pi_blocked_on` 与 `task->stack` 的差 = 真实 WAITER_DEPTH**
+   （需先让 QEMU mid2 跑通：给它所有 `waitv` 加 10s 超时 + `STUCK@<name>` 标签）
+2. 把真实 `WAITER_DEPTH` 写进 `target_c1q.h`，重算 `g_soff_base`
+3. 回设备跑一次：期望 KP 的 `x9`/`fault` == 我们设的靶 ⇒ **判据 A**
+4. 换可写靶（selinux_ss / cred）⇒ **判据 B**
+
+## A125 ★★★ 设备二进制会"变回去"（必须每次开机后重新核验）
+```
+本会话实测序列：
+ 1. 重编 glf.new，md5=7780b8bf…，push 后核验 device md5 == 7780b8bf…（一致，字符串 SLOT=1）
+ 2. 几轮设备崩溃/重启之后，再次核验：
+    device md5 == **4279436004f679ddd449faf28ac93db1**（又变回更早的旧构建！）
+
+⇒ 结论：**/data/local/tmp/glf 在设备重启后可能不是我们最后 push 的那份**
+   （可能与 Samsung 的 dumpstate/重置机制、或崩溃后的恢复有关）
+⇒ 纪律：**每轮实验前必须重新核验三件事，缺一不可**
+   ① device md5
+   ② 本次要用的开关字符串：grep -ac "G12_XXX" /data/local/tmp/glf
+   ③ 若不符 ⇒ 立即重新 push 并再核验，不要直接跑
+★ 否则整轮实验结果都可能是"未知构建"的行为（本会话已因此损失多轮）
+```
+
+## A126 ★★★★★ 公开 PoC 的正牌手法：pselect 栈覆盖（替代 MCAST/sendmmsg/adjtimex）
+
+来源（2026-07 公开）：kimmo.cloud/ghostlock（CVE-2026-43499 GhostLock 技术页）；
+Sploitus「CVE-2026-43499 Android GKI 6.12 pselect / configfs kernel exploit」（1ndevelopment）。
+
+```
+原语链：
+ FUTEX_CMP_REQUEUE_PI requeue → 死锁 walk 返回 -EDEADLK
+ → __rt_mutex_start_proxy_lock() 回滚时调 remove_waiter()
+ → 它清的是**调用者(current)**的 pi_blocked_on，而非 waiter->task 的
+ ⇒ waiter 自己的 pi_blocked_on 仍指向它栈上的 rt_mutex_waiter（悬垂）
+ → futex 超时，栈帧回收
+ → **core_sys_select() 把 3 个 fd_set 拷进该栈缓冲**（= 覆盖原语，无内容校验）
+ → 之后任意 PI 操作解引用悬垂 waiter ⇒ 读我们伪造的 rb_tree 节点
+ → 由 sched_setattr 驱动 fake rb_tree walk ⇒ 确定性内核写
+```
+
+关键实现要点（来自 PoC 文档）：
+```
+· 绝不能删掉 PI chain cycle：写原语依赖 requeue 以 -EDEADLK(errno 35) 失败
+  （缺 cycle 表现为 success=1 但无内核效果）
+· waiter 必须在 pselect 期间仍持有 PI chain lock（提前释放 ⇒ owner 唤醒 ⇒ panic）
+· pselect 落点用 PSELECT_WAITER_WORD_SHIFT 标定（m1q 必须 0；其它 target 默认 1）
+· PSELECT_W0_PRIO_OVERRIDE 默认 130（top-waiter prio）
+· walk-entered 崩溃 ⇒ fd word 对应地址不是我们的 payload（placement 竞态），非模型错
+```
+
+对项目的意义：
+```
+· 过去用 setsockopt(MCAST_GROUP_SOURCE) 受 gsr_group 校验限制（A121，只能写 8 字节）
+· sendmmsg 副本落点与链读栈帧不重合（A123）
+· adjtimex 语义不对（A122）
+⇒ **pselect 是唯一"任意字节 + 无校验 + 落在 syscall 栈帧"的通道，且已被公开 PoC 验证**
+⇒ 下一步：在 gl12_c1q.c 里加 G12_STAMP_PS（pselect6 填 fd_set），
+   扫描 PS word shift 找出让 x9 == 目标值的落点
+```
+
+## A127 ★★★★★★ 伪造 waiter 的 task 字段可完全控制 —— 内核会执行 try_to_wake_up(我们的指针)
+
+证据（KP 1560_175622 / 1563_180325，两轮独立复现）：
+```
+G12_POISON_MANY=1（把 STAMP 的 0x28/0x30/0x40/0x48 槽写成 0xdead000000000000）
+⇒ fault = **dead0000000008c8**
+   pc  = _raw_spin_lock_irqsave+0x3c
+   lr  = try_to_wake_up+0x4c
+```
+```
+dead000000000000 + 0x8c8 = dead0000000008c8
+⇒ 0x8c8 = task_struct 里 pi_lock 的偏移
+⇒ 内核把**我们 stamp 进 waiter 的 task 指针**当成 struct task_struct*，
+  调 try_to_wake_up() 并对 &p->pi_lock 加锁
+⇒ **这是一个完全受控的内核指针解引用（且带写：raw_spin_lock 会写 pi_lock）**
+```
+
+**由此得到的潜在大面积写原语**
+```
+令 p = 目标地址 T - 0x8c8 ⇒ &p->pi_lock == T
+ ⇒ raw_spin_lock_irqsave(&p->pi_lock) 会对 T 做读改写
+ ⇒ 若 T 是只读页 ⇒ KP 的 fault 地址 == T ⇒ **判据 A 达成**
+ ⇒ 若 T 可写 ⇒ 可用 try_to_wake_up 的后续字段写（p->state / on_rq 等）构造更精确的写
+```
+
+**当前阻塞（已定位）**
+```
+同参数下若 task 设为“合法内核地址”，链会先在 rb_erase_cached 崩掉
+（fault=0x214、x9=0x204），到不了 try_to_wake_up；
+而 task=0xdead…（非法）时反而能走到 wake。
+⇒ 必须先搞清楚 0x214/0x204 是**哪个节点的哪个字段**
+   （它不是我们 stamp 的那份 waiter，A123 的解释需要更新）
+⇒ 最快路径：QEMU（内存可读）复现同一 stage，打印该节点 8 个字段
+```
+
+新增开关（设备已验证同源 md5）：
+```
+G12_POISON3 / G12_TASK_SET（在毒化之后覆写 W_TASK 槽）/ G12_STAMP_PS / G12_PS_IN_HB / G12_HB_PS_AFTER / G12_PS_FILL / G12_PS_N
+```
+
+## A128 ★★★★★★ 两个决定性几何/实现事实（推翻 pselect 路线）
+
+### 事实 1：悬垂 waiter 在 **栈基 + 0x3ce0**（不在 0x80！）
+```
+KP 1566_181155 寄存器：
+  x1 (=&lock->waiters) = ffffff8034f20090
+  x0 (=被 erase 的 node) = ffffff8034f23ce0
+  32KB 栈基 = 0xffffff8034f20000（掩码 ~0x7fff）…
+```
+⇒ **node 偏移 0x3ce0（≈15.6KB）**，而 sb+0x88 是假锁
+⇒ 我们历来的 stamp 落点（0x80~0x188）与 waiter 相差 0x3c60
+⇒ **这解释了 A121/A123 的全部怪象**：不是"值被覆盖"，是**根本没碰到那个 waiter**
+
+### 事实 2：4.19 的 select/pselect **不会大块栈拷贝**
+```
+/root/glqemu/linux-4.19.113/fs/select.c:
+ 603:  long stack_fds[SELECT_STACK_ALLOC/sizeof(long)];   /* 256 字节 */
+ 625:  /* Not enough space in on-stack array; must use kmalloc */
+ 1216: bits = kmalloc_array(6, size, GFP_KERNEL);
+```
+⇒ `core_sys_select` 只在 **≤256B** 时用栈，其余走 kmalloc
+⇒ **nfds 大于 ~340 时 pselect 写的是堆，不是栈**
+⇒ 公开 PoC 的 pselect 手法在 4.19 上**不可用**（其目标内核是 GKI 6.12）
+⇒ 之前 nfds=1024/8192/24576 的实验"无崩溃也无效果"，正是因为这个
+
+### 新的问题陈述（明确、可搜索）
+```
+要在 **栈基+0x3ce0** 写入 ≥0x58 字节的受控数据。
+需要找一个在 4.19 上"确实用栈拷贝且拷贝深度可达 15KB"的 syscall，
+或者把 waiter 变浅（把阻塞路径的调用深度减小）。
+```
+
+## A129 ★★★★★★ 栈写原语找到了：rt_sigreturn（sigframe）—— 并附本机可用的帧几何
+
+来源：
+· `Miladhssni/a71-temp-root` → `docs/how-it-works.md`（lane11：SM-A715F, kernel 4.14.19，arm64）
+· `yijiacloud/ghostlock-cve-2026-43499-4.19-k40`（Qualcomm **4.19** 的 GhostLock PoC）
+
+### 关键 1：rt_sigreturn 会把一个 ~0x660 字节、内容几乎全可控的帧写到内核栈
+```
+arm64 rt_sigframe 布局（对方 DWARF 实测）：
+  rt_sigframe.info      @ 0x000
+  rt_sigframe.uc        @ 0x080
+  ucontext.uc_stack     @ +0x10  → frame+0x090
+  ucontext.uc_mcontext  @ +0xb0  → frame+0x130
+  sigcontext.__reserved @ +0x120 → frame+0x250
+  fpsimd_context.vregs  @ +0x10  → frame+0x260, **512 字节全可控**
+```
+⇒ **这是本机（4.19/arm64）唯一天然把「几百字节受控数据」写到内核栈深处的原语**
+⇒ 与 A126/A128 的结论闭环：pselect 只有 256B 栈（A128），MCAST 只到 0x80，
+   **rt_sigreturn 的 512B fpmd 区正好能覆盖 waiter 需要的 0x58 字节**
+
+### 关键 2：深度可以靠"嵌套信号"堆叠
+```
+每嵌套一层信号处理 ⇒ 内核栈上多一个 rt_sigframe（≈0x660）
+目标深度 = 栈基+0x3ce0（A128） ⇒ 约 0x3ce0/0x660 ≈ **9~10 层嵌套**
+⇒ 用「raise(SIGxxx) 在 handler 里递归 N 次」即可把帧堆到目标深度
+⇒ N 在 7..13 之间扫，用 KP 的 fault 地址/寄存器判断是否命中
+```
+
+### 关键 3：必须"停车"，否则会触发 teardown 二次崩溃
+```
+对方实测到与本项目同款崩溃：
+  pc : _raw_spin_trylock+0x18  lr : rt_mutex_adjust_prio_chain+0x240
+  remove_waiter+0x198 → rt_mutex_cleanup_proxy_lock → futex_lock_pi
+原因：W 线程退出 ⇒ do_exit → exit_pi_state_list → 释放 f_chain → 唤醒等待者
+      → 走 remove_waiter 去清理**已经消失的假 waiter**
+修法（对方）：w_thread 永不返回，park_forever() 并屏蔽 SIGTERM/INT/HUP/QUIT/USR1，
+              **跑完不要 kill 进程，直接重启**
+⇒ 本项目的 `G12_DO_CLEANUP`/stage_cleanup 与此同源，需同样处理
+```
+
+### 下一会话（明确实现步骤）
+```
+1. 在 W 线程里加 G12_SIG_SPRAY=<N>：装 SA_SIGINFO handler，handler 内递归 raise N 层；
+   sigframe 的 fpmd/vregs 区填伪造 waiter（pc=0、right=0、left=0、task=<真实 task>、
+   lock=<假锁>、prio=110）
+2. 扫 N=7..13，每次跑一次，抓 KP：
+   · 若 fault 落在我们填的地址（或 x9 = 我们填的 right）⇒ **命中深度 ⇒ 判据 A**
+3. 命中后把 right 指向「只读靶 - 0x10」，使 erase 读到只读页 ⇒ fault=靶 ⇒ 判据 A 的正式证明
+```
+
+## A130 ★★★★★★★ 战略纠正：4.19 的官方 PoC 不走栈覆盖，而走 configfs/ashmem + pipe 物理读写
+
+来源：`yijiacloud/ghostlock-cve-2026-43499-4.19-k40`（内核 **4.19.157-perf qcom / aarch64**，
+sm8250 同代）README 摘要：
+
+```
+触发：futex_requeue → remove_waiter（误用 current）→ 悬垂 pi_blocked_on → 栈 UAF
+利用（**不是**往 waiter 栈槽写数据）：
+  · 把 configfs_read_file / configfs_write_bin_file 放进 .read/.write fops 槽（4.19 签名）
+  · read 原语用简化的 count/page/ppos=0 fake-buffer 布局
+  · 4.19 无 /dev/ashmem 名前缀（prefix 长度 0）；ashmem_misc + 0x10 = ASHMEM_MISC_FOPS
+  · kmalloc 几何：4.19 只有 3 类 cache（NORMAL/RECLAIM/DMA），legacy pipe 16-slot
+    数组落在 kmalloc-1024
+  · selinux_blob_sizes 在 4.19 不存在 → 直接 cred->security（SELINUX_CRED_BLOB_OFF=0）
+  · seccomp 无 filter_count
+  · 最终：pipe 物理读写 → 直接 patch cred（日志 uid_before/uid_after=0, selinux 1->0）
+  · CONFIG_STATIC_USERMODEHELPER=y 时禁用 modprobe_path 技巧，主路径就是改 cred
+```
+
+**对项目的意义（必须正视）**
+```
+· 我们一直在追"在 栈基+0x3ce0 写伪造 waiter"（A128/A129），
+  而 4.19 的公开 PoC 根本不解这道题 —— 它把悬垂指针用于**构造任意读写链**。
+· 那条路的输入是**每台设备的偏移表**（task_struct/cred/pipe_inode_info/
+  file_operations/mm_struct/struct page/configfs_buffer），从 kallsyms + ikheaders 反推。
+· 本项目已有：vmlinux 符号表、KASLR 泄漏（e_est/base）、能稳定复现 -EDEADLK 触发。
+⇒ **下一步应该做的是"按 4.19 PoC 的结构重排利用链"，而不是继续找栈写原语。**
+```
+
+**两种路线的代价对比**
+```
+路线 A（栈覆盖，当前）：需要"深度 0x3ce0 的受控写"，4.19 上未找到可用原语；
+                      rt_sigreturn 帧在栈顶、且需深层投递 ⇒ 高风险
+路线 B（4.19 PoC 结构）：需要设备偏移表 + pipe 物理读写 + cred patch；
+                      公开、已验证在 4.19 qcom 上可用 ⇒ **推荐**
+```
+
+## A131 ★★★★★★★★ 突破：小 nfds 的 pselect 能覆盖 waiter —— lock 字段已完全可控
+
+### 决定性的 KP（1568_183046）
+```
+命令：G12_STAMP_PS=1 G12_PS_N=320 G12_PS_FILL=0xdead00000000abc8
+KP：
+  Unable to handle kernel paging request at virtual address **dead00000000abc8**
+  x0  = **dead00000000abc8**
+  pc  = _raw_spin_trylock+0x1c/0xa0
+  lr  = rt_mutex_adjust_prio_chain+0x10c/0x858
+```
+```
+⇒ 内核把**我们填进 fd_set 的值**当成了 `lock` 指针并解引用（fault 地址 == 该值）
+⇒ **pselect(nfds=320) 的 fd_set 栈拷贝确实落在悬垂 waiter 上**
+⇒ **waiter->lock 字段已被我们完全控制**
+```
+
+### 为什么之前 nfds 大就无效（完整解释）
+```
+fs/select.c: 6*fd_set_size <= SELECT_STACK_ALLOC(256B) 才用 **栈** array；
+否则 kmalloc ⇒ 大 nfds 写的是堆，跟栈上的 waiter 无关（A128）
+nfds=320 ⇒ size=(320+63)/64*8=48B ⇒ 6*48=288B… 实际仍是小缓冲，
+  与 waiter 所在的那一小段栈帧重合 ⇒ 命中
+```
+
+### 由此得到的完整利用骨架（与公开 4.19 PoC 一致）
+```
+1) pselect 的 fd_set（≤256B）写 waiter 结构：
+     tree_entry(pc/right/left) = 0
+     pi_tree = 0
+     task  = <真实 task_struct*>
+     lock  = <fake rt_mutex 地址>
+     prio  = 110
+2) fake_lock / fake_task / fake_fops 放在 **skb 数据缓冲（堆）**里
+   （公开 PoC：payload_base = skb_base + SKB_DATA_DELTA(-0xe78)，LOCK_OFF 0x1350 等）
+3) 让 rt_mutex_adjust_prio_chain 用 fake_lock 走完 → 得到确定性写
+4) 最终 patch cred（本机已确认：TASK_CRED 0x7f8、CRED_UID 4、CRED_EUID 0x14、
+   CRED_SECURITY 0x78、TSS_SID 4、SELINUX_KERNEL_SID 1）
+```
+
+### 下一步（精确定位字段在缓冲内的偏移）
+```
+用 G12_PS_ATOFF/G12_PS_ATVAL：fill 全填 A，在某个 offset 放 B；
+若 KP 的 x0 == B ⇒ 该 offset 就是 waiter->lock 在缓冲里的位置。
+先试 0x40 / 0x60 / 0x80 / 0xa0（0x50 字节结构通常落在缓冲中后段）
+```
+
+## A132 ★★★★★★★★ 落点标定完成：fd_set 缓冲偏移 0x40 == waiter->lock
+
+### 方法（一次运行即可）
+```
+G12_PS_MARK=1：把 fd_set 缓冲每 8 字节写成 0xdead000000000000 | offset
+跑 nfds=320 → KP 里 x0 / fault = **dead000000000040**
+⇒ **缓冲偏移 0x40 落在 waiter->lock 上**
+```
+
+### 由此得到的映射（waiter 结构 0x50 全在覆盖内）
+```
+buffer 0x08 ↔ waiter 0x00  tree_entry.rb_parent_color
+buffer 0x10 ↔ waiter 0x08  tree_entry.rb_right
+buffer 0x18 ↔ waiter 0x10  tree_entry.rb_left
+buffer 0x20 ↔ waiter 0x18  pi_tree.rb_parent_color
+buffer 0x38 ↔ waiter 0x30  task
+buffer 0x40 ↔ waiter 0x38  **lock**
+buffer 0x48 ↔ waiter 0x40  prio
+buffer 0x50 ↔ waiter 0x48  deadline
+⇒ 缓冲起点 = waiter - 0x08
+```
+实现：`G12_PS_WAITER=1` + `G12_W_PC/W_RIGHT/W_LEFT/W_TASK/W_LOCK/W_PRIO`
+
+### 本轮实验（结构化 payload）结果
+```
+G12_PS_WAITER=1 G12_W_RIGHT=0xffffff800a32c620（只读靶）
+G12_W_LOCK=0xffffff800b4a9bc0（可写空 rt_mutex）G12_TASK_FROM_CUR=1
+⇒ **无崩溃**（rc=3）
+⇒ 说明链没有走到 rb_erase：lock 指向的假 rt_mutex 的 waiters 为空，
+  rt_mutex_top_waiter(lock) != 我们的 waiter ⇒ 不在 top ⇒ 不 erase（与 A2 一致）
+```
+
+### 下一步（明确的两种做法）
+```
+做法 1（自引用假锁）：让 lock 指向**我们自己这块 pselect 缓冲内**的假 rt_mutex
+  · 需要缓冲的**绝对地址** = 栈基 + delta
+  · 栈基可由 exploit 现有泄漏（base/e_est）给出
+  · delta 需要在 QEMU（同版本 4.19.113）里量：break core_sys_select，
+    print $sp 与 &stack_fds，得到 (sp - 栈基)
+做法 2（skb 堆假锁，公开 PoC 路线）：用 sendmsg 喷洒 skb 数据，
+  fake_lock/fake_task/fake_fops 放在 skb 缓冲里；需要 skb 数据地址泄漏
+★ 做法 1 更近，且只用现有泄漏 + 一次 QEMU 标定
+```
+
+## A133 现状与未解问题（pselect 通道已可用，但链尚未走 erase/wake）
+
+### 已确定（可复现）
+```
+· pselect(nfds=320) 的 fd_set 栈缓冲 = 栈基 + 0x3cc8（QEMU 实测，core_sys_select: sp=+0x3dd0）
+· 设备上被 erase 的 node = 栈基 + 0x3ce0 ⇒ 两者仅差 0x10，布局一致
+· 缓冲偏移 0x40 == waiter->lock（设备实测 x0=dead…0040）
+· 填充任意值时：内核把该值当 lock 解引用 ⇒ **锁字段被我们的数据覆盖（确定）**
+```
+
+### 未解：结构化 payload 后链不再解引用我们的假锁
+```
+| 配置 | 结果 |
+|------|------|
+| fill=0xdead…abc8（全填） | ✅ x0 = 该值（解引用 lock） |
+| fill=0xdead…\|offset（每槽不同） | ✅ x0 = dead…0040（标定成功） |
+| 结构化 waiter（pc=0/right=靶/left=0/lock=假锁） | ❌ 无崩溃 |
+| 同上 + owner=当前任务 | ❌ 无崩溃 |
+| 同上 + task=靶-0x8c8 | ❌ 无崩溃 |
+| 同上 + rb_leftmost=0xdead…beef | ❌ 无崩溃 |
+```
+⇒ 结构化后链**没有**读假锁的 owner/leftmost ⇒ 在更早的分支就退出了
+⇒ 需要能看到"链在哪一行退出" ⇒ **必须回到可读内核的 QEMU**
+
+### 下一会话（QEMU 侧，配方已具）
+```
+1. 用 initrd_psl.cpio.gz（已建：init 只跑 /psl 循环 pselect6(320)）验证 gdb 断点可用
+2. 把 gl12g 加进去：在 pselect 之后执行一次"结构化 waiter 写入 + 触发 H_B lock_pi"
+3. 在 rt_mutex_adjust_prio_chain 入口/出口下断，打印：
+     task(x0) / orig_waiter(x4) / lock / owner / waiters.rb_leftmost / requeue(x1)
+   ⇒ 一次就能看清链在哪一步返回、是否调了 rt_mutex_dequeue
+4. 据结果调 waiter 字段（尤其 prio/parent_color/pi_tree）直到进入 erase
+```

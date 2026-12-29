@@ -1,0 +1,10 @@
+# 大体积内核镜像/证据（不下库）
+tmp/root/kernel_extract/
+tmp/root/kp/
+*.bin
+*.elf
+*.img
+*.img.lz4
+dsh-go/
+dsh-go-full/
+_t/
