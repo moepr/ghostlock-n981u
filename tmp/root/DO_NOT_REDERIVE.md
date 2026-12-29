@@ -2105,3 +2105,44 @@ sendmmsg  : 实为 msg_sys 落地，用户缓冲未覆盖 waiter
    fs+0x18=pi.left(0) fs+0x20=task(真实 task 或 waiter) fs+0x40=lock(waiter+0x10)
 3) 用 G12_WALK_SCHED 驱 walk，观察 KP：若 fault 出现在 pi.pc/pi.right 期望的地址 ⇒ 双控写成立
 ```
+
+## A172 ★★★★★★★★★★★ Samsung 同型机（RKP_KDP）的完整打法：不碰 cred，改用 selinux_enforcing + core_pattern
+
+来源：`Miladhssni/a71-temp-root/docs/EXPLOIT.md`（4.14 Samsung，CONFIG_RKP_KDP=y，与本机 RKP 行为完全一致）
+
+### 写原语（Stage 3/4）
+```
+驱动力：sched_setattr(W, ...) → rt_mutex_adjust_pi(W) → rt_mutex_adjust_prio_chain
+        → rt_mutex_dequeue(lock, waiter) → rb_erase_cached(&waiter->tree_entry, &lock->waiters)
+        = **一次受控 8 字节写**
+关键坑：链在 dequeue 之前会**无保护地**读 `lock->owner`；
+        若假锁放在不可预测内存 ⇒ 遍历到垃圾 ⇒ panic
+        ⇒ 假锁必须放在**喷涂块内部**（地址由泄漏的栈指针推导）
+        ⇒ 试过指向真实 .data 锁：不可行（原文：值得记录）
+```
+
+### ★ cred 不能碰（与本机实测完全吻合）
+```
+CONFIG_RKP_KDP=y ⇒ rkp_cred_enable 是 __kdp_ro 常量，commit_creds() 走 hypervisor
+⇒ 安装手工 cred 必 panic: **"RKP CRED PROTECTION VIOLATION"**（我们 A163 已经实测到这条）
+⇒ 该链**完全不动 cred**，改用两次写：
+   ① selinux_enforcing = 0      ← 注意是**普通 int**（_text+off），不是 selinux_state.enforcing
+   ② core_pattern = "|/data/.../helper" + core_pipe_limit/core_uses_pid/core_name_size
+      ⇒ 下一次崩core ⇒ helper 以 u:r:kernel:s0 / uid 0 运行
+```
+
+### 载体：rt_sigreturn 的 512B FP/SIMD 帧（他们用这个把 waiter 全覆盖）
+```
+sys_rt_sigreturn 把用户 sigframe 里的 512B FP/SIMD 寄存器拷到内核栈（restore_fpsimd_context 的内联局部）
+同一线程两个 syscall 从同一 sp 进入 ⇒ 该拷贝正好落在陈旧 waiter 上
+他们的几何：entry sp = stack+0x3ee0；sigreturn 拷贝落点 = stack+0x3c70；waiter(q) = stack+0x3d50
+⇒ WAITER_IDX = (0x3d50-0x3c70)/8 = **28**（64 个 vregs qword 从 idx 28 起成为伪 waiter）
+```
+### ⇒ 对本机的意义（下一步主线）
+```
+· 我们三条通道（pselect/mcast/sendmmsg）都盖不全 10 个字；sigreturn 的 512B **能盖满**
+· 且 sigreturn 是"用户完全可控内容"，不需要 family 之类的结构约束
+⇒ 下一轮：在 glf 的 W 线程里加 sigreturn 喷涂载体（改 ucontext 的 fpsimd vregs → 返回触发 rt_sigreturn）
+   然后量落点（用标签法：vregs 每 8B 编码偏移，KP 的 x0 直接给出落点）
+   ⇒ 落点确定后：pc/right/left/task/lock/pi.* 全部可控 ⇒ 写原语 + selinux_enforcing/core_pattern
+```
