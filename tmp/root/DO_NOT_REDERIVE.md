@@ -2350,3 +2350,31 @@ AC#3   words[0] = pbo（RB_CLEAR_NODE 后的自身）
 2) W 返回后立刻 raise → park；再用 H 线程 lock chain 触发链
 3) 若 wait 仍不返回，改用信号打断（SIGUSR1 发给 W 自己）作为出口
 ```
+
+## A180 m3 实测：W 的 WAIT_REQUEUE_PI **连 1s 绝对超时也不返回**（与 4.19 专文说法冲突）
+
+### 原始输出（QEMU t125）
+```
+[m3] W lock chain=0            ← W 持有 chain
+[m3] W before WAIT_REQUEUE_PI  ← 进入等待
+（没有 "W WAIT_REQUEUE_PI=" 行）
+[m3] main CMP_REQUEUE_PI=-35   ← ghost 成立
+[m3] main sched_setattr=0
+⇒ 1s 绝对超时没把 W 唤醒回来
+```
+### 同一时刻的链状态（probe29）
+```
+AC#1/#2 task=0xffff80007b3927c0 pbo=0xffff00000bdfbc38
+        words = 1,0,0,1,0,0,<task>,<lock>,0x78,0   ← 仍是"活 waiter"
+```
+### 判读
+```
+专文说 -EDEADLK 后唯一出口是超时/信号且都不清 pbo；
+但我们实测**超时不触发** ⇒ 可能：
+ ① hrtimer 到期后走 handle_early_requeue_pi_wakeup，但它发现 q.key 已变（被 requeue 到 target）
+    ⇒ 返回 1 后走 out_put_keys，仍需真正"醒"；若任务卡在 rt_mutex_wait_proxy_lock 的
+      TASK_UNINTERRUPTIBLE 里且无人 unlock，就可能一直睡着
+ ② 我们的 1s 绝对时间算错（tv_sec+=1 保留 nsec ⇒ 1s 后；应无误）
+⇒ 下一轮：在 QEMU 里 dump W 任务的 state（TASK_*）与 stack，确认它到底卡在哪个函数
+   然后再决定用**信号打断**（kill(W, SIGUSR2) 带专用 handler）还是先 unlock target 让它返回
+```
