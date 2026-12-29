@@ -74593,3 +74593,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 参考实现明确说 z3q 上 pselect 覆盖不到 waiter；我们设备实测相反（bits=waiter-0x08）⇒ 两边帧深度不同。
 - 实现 MCAST springboard（0x20 帧）+ G12_SOFF=0xa0/G12_BUF_OFF=0x3c40；不触发时无崩溃（md5=a94cc03e）。
 - 下轮：MCAST+springboard 单次 264B 拷贝 + W 循环喷涂 + consumer 只触发一次，先做覆盖标记验证。
+
+
+## round 1080（A317–A319）
+- MCAST 264B 拷贝覆盖 waiter->lock 已确认（G12_FILL=0x5b5b… 时 x0=0x5b5b…）。
+- springboard（noinline+0x20 局部数组）**没有净位移**：soff 必须保持 0x80；SOFF=0x80 时 x0 正确回落到 waiter。
+- 旁证：KP 里 x9 = 0xffffff800a4e5200（selinux_enforcing）⇒ slide=0。
