@@ -1707,6 +1707,23 @@ static void stamp_waiter(void)
         (void)tb;
         return;   /* ★2189b：不许 printf —— 见上面注释 */
     }
+    if (getenv("G12_STAMP_BIND")) {   /* A263: bind 载体（128B sockaddr_storage，无字段校验）*/
+        int sb = socket(AF_INET, SOCK_DGRAM, 0);
+        unsigned char bb[128];
+        int k;
+        memset(bb, 0, sizeof bb);
+        if (getenv("G12_BIND_MARK"))
+            for (k = 0; k + 8 <= 128; k += 8) *(uint64_t *)(bb + k) = 0xdead000000000000ULL | (uint64_t)k;
+        *(uint16_t *)(bb + 0) = AF_INET;
+        *(uint16_t *)(bb + 2) = htons(9999);
+        *(uint32_t *)(bb + 4) = htonl(0x7f000001UL);
+        errno = 0;
+        { long rr = syscall(SYS_bind, sb, (void *)bb, 128);
+          g_stamp_ret = (rr < 0) ? -errno : 0; g_stamp_errno = errno;
+          if (getenv("G12_STAMP_MARK")) { char _b[64]; snprintf(_b, sizeof _b, "bind ret=%ld errno=%d", rr, errno); mark(_b); } }
+        close(sb);
+        return;
+    }
     if (getenv("G12_STAMP_ADJ")) {          /* 2173: adjtimex 通道（0xd0B @ sp+8，深度 0x2a8） */
         unsigned char tb[208];
         long n = 1, i2; int rr = -1;

@@ -3790,3 +3790,35 @@ KP1656: x0(node)=base+0x3ce0 ; 故障地址 = deadbeef0ac20002 = (src<<32)|(mid<
    要么找"无字段校验且覆盖 0x3ca0..0x3d18"的载体（bind/semtimedop 等，待测）
    要么改设计，让擦除走 !child 分支（要求 rb_right=0，与 family=2 冲突）
 ```
+
+## A263/A264（round 1063）：载体清单实测汇总 + MCAST 各变体的结构性限制
+
+### 实测过的载体（设备，标记法）
+```
+载体                    落点/覆盖                                  结论
+MCAST_BLOCK_SOURCE      覆盖 waiter（gsr+0x80=waiter）✓            但 family@0x88 必须=2 ⇒ rb_right 恒非零 ✗
+sendmmsg(msg_name)      nm = base+0x3c20（覆盖 0x3c20..0x3ca0）      只盖到 waiter+0x20 ✗
+pselect(640)            x0=0（未覆盖 waiter+0x38）✗
+ppoll(30)               x0=0 ✗
+adjtimex                x0 垃圾 ✗
+sigreturn(pt_regs)      x0=0 ✗（pt_regs 在栈顶，waiter 深 0x320）
+bind(128)               x0=0x0000002000000020（内核自己的局部，不是我们的标记）✗
+```
+
+### MCAST 各 socket option 的拷贝尺寸（4.19 do_ip_setsockopt）
+```
+MCAST_BLOCK_SOURCE(43)/JOIN_SOURCE_GROUP(46): struct group_source_req 264B ✓ 覆盖 waiter
+   · 但强制校验 gsr_source.ss_family == AF_INET(2) @0x88 ⇒ waiter.rb_right 低16位=2 ✗
+MCAST_JOIN_GROUP(42): struct group_req 136B ⇒ 只覆 0x00..0x88 ✗（lock@0xb8 不到）
+MCAST_MSFILTER(48): 只拷 GROUP_FILTER_SIZE(0)=144B ✗
+IP_MSFILTER(40): 走 kmalloc ✗
+⇒ **没有任何 MCAST 变体能同时做到"覆盖 waiter"与"rb_right=0"**
+```
+
+### 结论：需要新载体（264B、无字段校验、落点 ≈ base+0x3c60）
+```
+候选（待测）：semtimedop（32×sembuf=256B，copy_from_user 在校验前）、
+              keyctl/msgctl 的大结构、特定 ioctl 的大 struct
+另一条路（不做载体）：把 CLEAN1 改造成"容忍 rb_right=(src<<32)|(free<<16)|2"的形状
+   —— 已分析：两个写点都只能写 (a) 该受限值 / (b) pc 到受限地址 ⇒ 都不是任意写 ✗
+```
