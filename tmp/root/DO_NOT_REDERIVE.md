@@ -3273,3 +3273,48 @@ KP1635 的那次 boot：oLoop.txt 实测 "kaslr slide=0x0 text=0xffffff800808000
    （值是栈地址 ⇒ 形状(a) 的附带写落在我们自己的缓冲里，安全）
    ⇒ getuid()==0 即判据 B；若 RKP 拦截，退回 sysctl .data → 读窗口 → policydb 路线
 ```
+
+## A234（round 1052）：设备不可达 + **干净退出路径的完整设计**（离线推导）
+
+### 设备状态（原始输出）
+```
+adb connect 192.168.31.142:5555 → "No route to host"（连续 20 次，~5 分钟）
+adb devices → 127.0.0.1:5555 / 127.0.0.1:6666 / emulator-5554（均非目标，按约束不动）
+⇒ 目标机需现场重启；本轮后续改做离线设计
+```
+
+### 为什么 [9] 的 wake 一直是地雷
+```
+反汇编 try_to_wake_up（0xffffff80080f705c）：
+  +0x2c add x19,x0,#0x8c8      ; &p->pi_lock
+  +0x34 bl _raw_spin_lock
+  +0x4c ldr x8,[x22,#88]       ; **p->state @0x58**
+  +0x68 tst x8,x9 ; b.eq → unlock/return
+⇒ state 必须为 0；且 pi_lock 所在页必须可锁。栈区不保证全零 ⇒ 之前 schedule+0x74 崩
+```
+
+### ★ 设计：让链在 [12] 干净结束（**不调 wake、不动 pi_tree**）
+```
+目标：`waiter != rt_mutex_top_waiter(lock)` 且 `prerequeue_top_waiter != waiter`
+      ⇒ [11] 两个分支都不命中 ⇒ [12] next_lock = task_blocked_on_lock(owner)
+      ⇒ owner 选一个**未阻塞**的真实 task（g_cur = main）⇒ next_lock = NULL
+      ⇒ [13] 双 unlock → out_put_task → **干净 return 0**
+
+需要构造（都在 MCAST 264B 缓冲内，buf = 栈基+0x3c60，waiter = buf+0x80）：
+  lock  = buf+0x00（整片我们控制）
+    lock+0x00 wait_lock   = 0                       ← buf+0x00（gr_interface 已写 0）
+    lock+0x10 rb_root     = &X->tree_entry          ← buf+0x10
+    lock+0x18 leftmost    = &X->tree_entry          ← buf+0x18
+    lock+0x20 owner       = g_cur（main 的 task，≠ top_task(W)） ← buf+0x20
+  X（假 waiter，放 buf+0xd0）
+    X+0x00 tree_entry.pc  = X | 1（黑叶，parent 自己 ⇒ RB_EMPTY? 不能自指！用 0 且右/左=0）
+    X+0x40 prio           = 50（< 110 ⇒ 我们的 waiter 插到 X 右侧 ⇒ leftmost 保持 X）
+  waiter（buf+0x80，erase 节点）
+    +0x00 pc   = 目标地址−8（偶数 ⇒ parent≠0、rebalance=NULL）
+    +0x08 right= 写值（0 或指针）
+    +0x10 left = 0
+    +0x30 task = 任意（不会用到，因为不 wake）
+    +0x38 lock = lock（buf+0x00）
+    +0x40 prio = 110
+```
+⇒ 这是"一次干净写"的完整配方；实现时需要把上述字段写进 MCAST 缓冲（新增一个 `G12_CLEAN1` 分支）。
