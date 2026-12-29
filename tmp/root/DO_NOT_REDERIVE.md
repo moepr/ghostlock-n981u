@@ -964,3 +964,38 @@ dangling 指针 W->pi_blocked_on = requeuer 栈上的固定地址（+0x3c38）
 3. QEMU 断 adjust_prio_chain：确认 waiter == 0x...3c38 且 lock == L3
 4. 若成立 ⇒ 把 L3 换成"我们想要的假锁位置"（或直接用 L3 的真实 rt_mutex 做 erase 目标）
 ```
+
+## A140 ★★★★★★★ 两个 waiter 槽同时可见 + gdb python 探针的坑
+
+### TBLK（task_blocks_on_rt_mutex）原始输出（QEMU，pw7）
+```
+TBLK01 lock=0xffff80007aad1790 waiter=0xffff00000bae3c38 task=0xffff80007a84a7c0 chwalk=1 w.lock=0xffff80007bbe5cc0
+TBLK02 lock=0xffff80007aad1790 waiter=0xffff0000095fbc38 task=0xffff80007bb88000 chwalk=1 w.lock=0x0
+```
+⇒ 同一把 lock 上先后挂两个 waiter：
+```
+· proxy waiter（start_proxy_lock 建的）在 **requeuer 栈 +0x3c38**，task=被代理的 W，w.lock 非空
+· W 自己的 waiter（WAIT_REQUEUE_PI 建的）在 **W 栈 +0x3c38**
+· chwalk=1 ⇒ RT_MUTEX_FULL_CHAINWALK（detect_deadlock=1）⇒ 门控失败是 requeue=false 降级，不是退出
+```
+⇒ **两个线程的 waiter 深度都是 +0x3c38**（与 A135 一致，深度稳定）。
+
+### 坑：python 断点里读内核内存会让 gdb 报 "Cannot execute this command while the target is running"
+```
+现象：probe7.py 在 stop() 里 rd(wa+0x38) 之后，gdb 打印
+  "Cannot execute this command while the target is running." + Traceback
+  随后后续命中**不再打印**（bp 实际被废）——这就是 pw7 里看不到 M lock_pi(L3) 那次 enqueue 的原因。
+修法（下一轮落地）：
+  · stop() 全体 try/except 包住，异常不许冒泡（冒泡会让 gdb 禁用该断点）
+  · 读内存前先判 gdb.selected_thread().is_running()；或改用 gdb.parse_and_eval("*(unsigned long*)(...)")
+  · 需要多次读时改为只在第一次命中时读，其余只打印寄存器
+```
+
+### 对槽位复用方案的修正
+```
+我们想复用"proxy waiter 的槽"（requeuer 栈 +0x3c38）来放可控 lock。
+但 TBLK01 显示 proxy waiter 的 w.lock 已经是 **真实 lock 地址(0xffff80007bbe5cc0)** ——
+即相同的槽在后续同类 futex 阻塞时会被重建，字段由内核按参数填。
+⇒ 复用时能控制的量是：lock（选哪个 futex）、prio（线程优先级）、task（哪个线程阻塞）
+⇒ 正好覆盖链的 [3]/[4]/[6] 三个门控所需的输入。
+```

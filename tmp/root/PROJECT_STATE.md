@@ -74451,3 +74451,17 @@ pselect 缓冲 [0x3cc8,0x3de8) 与 waiter [0x3c38,0x3c88) 不相交；设备全�
 ### 结论与新方向
 pselect 通道作废（对 erase 而言）；改 **waiter 槽位复用**：回滚后 requeuer 再阻塞一次，
 在同深度重建 waiter，字段由参数决定 ⇒ W 的悬垂指针指向可控 waiter。
+
+## §二六八三（round 1001 续）：两个 waiter 槽与 gdb 探针之坑（A140）
+
+### 观测
+`task_blocks_on_rt_mutex` 断点（pw7）：
+```
+TBLK01 lock=0xffff80007aad1790 waiter=0xffff00000bae3c38 task=0xffff80007a84a7c0 chwalk=1 w.lock=0xffff80007bbe5cc0
+TBLK02 lock=0xffff80007aad1790 waiter=0xffff0000095fbc38 task=0xffff80007bb88000 chwalk=1 w.lock=0x0
+```
+⇒ proxy waiter 与 W 自带 waiter **都在各自栈 +0x3c38**；chwalk=1（FULL）。
+
+### 工程坑（已记录修法）
+python 断点 stop() 里 `read_memory` 可触发 gdb "Cannot execute this command while the target is running"，
+异常冒泡后该断点失效 ⇒ 漏掉后续命中。下一轮 probe 全部 try/except + is_running 判定。
