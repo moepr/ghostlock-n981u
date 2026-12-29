@@ -74640,3 +74640,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - KP1711 第二次证实 fake cred 注入稳定可复现（defex: current [uid=-64 euid=0 fsuid=0 egid=0]）。
 - DEFEX 在 cred 变更后几毫秒内于 task_defex_enforce 引爆 ⇒ 与它抢时间。
 - 8 次尝试：要么链失败（+0x838），要么成功但被 RKP panic 抢先 ⇒ 下轮改“两次 erase 把 uid 清 0”（去掉补喷）。
+
+
+## round 1088（A343–A345）
+- ★ DEFEX 挂在 **defex_syscall_enter**（syscall 入口）⇒ cred 换掉后 main 连 getuid() 都不能调；取证改由 W 读 /proc/<pid>/status。
+- 已实现 W 侧读 /proc 取证 + /sdcard/gl_base.txt 记录泄漏结果。
+- 本轮 8 次失败，最新 KP 是 _raw_spin_trylock（waiter->lock 无效）⇒ 失败点在喷涂落点，不在 DEFEX。

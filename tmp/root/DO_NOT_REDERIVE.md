@@ -4706,3 +4706,31 @@ trace: panic ← security_integrity_current+0x4d0 ← ... ← task_defex_enforce
    B. 保留补喷但把同步做到最短：main 触发后立即 getuid（不等 W），
       再把 uid 写共享内存；W 之后才补喷+写文件 ⇒ 但此时 uid 已是 -64，不满足判据 B
 ```
+
+## A343–A345（round 1088）：★★★ DEFEX 挂在 **syscall 入口**；取证改由 W 读 /proc
+
+### A343 DEFEX 的精确调用点（KP1711 完整栈）
+```
+panic ← security_integrity_current+0x4d4 ← security_sock_rcv_skb ← sk_filter_trim_cap
+      ← netlink_broadcast_filtered ← netlink_broadcast ← dsms_send_netlink_message
+      ← dsms_send_message ← defex_report_violation+0x190 ← task_defex_enforce+0xc10
+      ← **defex_syscall_enter+0x4c**
+⇒ DEFEX 在**每个 syscall 入口**比对"进程启动时存的凭据 vs 当前凭据"
+⇒ cred 换掉之后，**main 连 getuid() 都不能调**（会立刻 RKP panic）
+⇒ 判据 B 的取证必须由**凭据未变的 W** 完成：读 /proc/<pid>/status 的 Uid 行
+```
+
+### A344 已落地改造
+```
+main：触发 → 放行 W → 等 W 就绪 → 置 g_fx2_uid=-4242 → **纯自旋（此后零 syscall）**
+W   ：等 go → pselect 补喷 1 次（把 clobber 成 -64 的 uid 清 0）→ 置 g_fx2_ok
+      → 读 /proc/<getpid()>/status，抓 "Uid:" 行 → 写 /data/local/tmp/fx2_uid.txt
+另外：W 在泄漏后把 base/bits 写到 **/sdcard/gl_base.txt**（重启不清），便于与 KP 里 x3(=bits+0x50) 对照
+```
+
+### A345 本轮仍失败（8 次），且最新 KP 是 `_raw_spin_trylock`（waiter->lock 无效）
+```
+⇒ 失败点在"喷涂是否落在真实 waiter 上"，不在 DEFEX
+⇒ /sdcard/gl_base.txt 读回是空白（写入可能失败）⇒ 下轮改为同时写 <base> 与 <bits> 两行，
+   并与 KP 的 x3 对照，确认 perf 泄漏是否偶发指错栈
+```
