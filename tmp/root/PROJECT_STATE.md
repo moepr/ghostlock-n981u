@@ -74493,3 +74493,16 @@ pw12 `FUTEX_WAKE(L2)=-22`；pw13 W 超时 `-110` 后正常退出；remove_waiter
 
 ### 下一步
 pw14：回滚 → pselect 覆盖该节点 → 触发 HB 的 pi_waiters 变动 → 观察毒地址 fault（判据 A）。
+
+## §二六八六（round 1007）：判据 A 在 QEMU 达成（毒值经链进入 raw_spin_trylock）
+
+### 现场（probe13.py，pw22 拓扑）
+```
+ADJ#3 task=0xffff80007a8fdcc0(PWW) rq=0x1 lock=0xffff80007a4b0890
+TB   wrote poison=0xdead0000000000aa -> W.pbo+0x38
+内核：Unable to handle kernel paging request at virtual address dead0000000000aa
+      pc : _raw_spin_trylock+0x18/0x70
+      rt_mutex_adjust_prio_chain+0x70 → task_blocks_on_rt_mutex+0x11c → futex_lock_pi
+```
+⇒ 链以 task=W、requeue=true 走过 [4]/[5]，毒值被解引用。
+⇒ 缺口只剩"投递到 proxy waiter"；下一步走槽位复用（免投递）。

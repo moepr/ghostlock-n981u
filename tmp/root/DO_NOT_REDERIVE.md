@@ -1335,3 +1335,53 @@ QEMU 侧 pw10 在这轮没有跑到 REQ（t105 只有三条 lock_pi 日志）⇒
 ⇒ 若设备几何与 QEMU 一致，则该通道彻底不可用；需要用**更深**的栈写原语
    （sigreturn 帧 / sendmsg iovec / epoll 等）或回到 A130 的堆路线（skb + configfs/ashmem + pipe）。
 ```
+
+## A150 ★★★★★★★★★★ 判据 A 在 QEMU 达成：链以 task=W + requeue=true 走完 [4]/[5]，毒值被 raw_spin_trylock 解引用
+
+### 拓扑（pw22：D 由 W 拥有且无等待者，P6 阻塞 D）
+### 探针（probe13.py）
+```
+在 remove_waiter 命中时记录 waiter 与其 task(=PWW)；
+在随后 task_blocks_on_rt_mutex 命中时，把 W->pi_blocked_on + 0x38（waiter->lock）写成 0xdead0000000000aa
+```
+### 原始输出
+```
+ready13
+ADJ#1 task=0xffff80007a8fa7c0 rq=0x1 lock=0xffff80007ab7fd90        ← 初次 requeue 的链
+RMW  waiter=0xffff00000b5c3c38 task=0xffff80007a8fdcc0(PWW)        ← 回滚：current=PWM
+ADJ#2 task=0xffff80007a8fa7c0 rq=0x0 lock=0xffff80007ab7fd90        ← 回滚后的检测链
+TB   lock=0xffff80007a4b0890 W.pbo=0xffff00000b5c3c38 wrote poison=True
+ADJ#3 task=0xffff80007a8fdcc0(PWW) rq=0x1 lock=0xffff80007a4b0890   ← ★以 W 为 task、requeue=true
+```
+内核日志：
+```
+[20.782682] Unable to handle kernel paging request at virtual address dead0000000000aa
+[20.786888] Internal error: Oops: 96000004 [#1] PREEMPT SMP
+[20.790652] pc : _raw_spin_trylock+0x18/0x70
+Call trace:
+  rt_mutex_adjust_prio_chain+0x70/0x564
+  task_blocks_on_rt_mutex+0x11c/0x1cc
+  __rt_mutex_start_proxy_lock+0x54/0x7c
+  futex_lock_pi+0x178/0x400
+  do_futex+0x338/0xccc
+[20.804562] note: PWP6[1419] exited with preempt_count 2
+```
+### 结论
+```
+· 链的入口条件、门控 [3]、[4]（lock = waiter->lock）、[5]（raw_spin_trylock）全部被实测打通
+· **只要能让 waiter->lock 变成我们指定的值，内核就会解引用它** ⇒ 判据 A 的"毒值进内核"部分成立
+· 剩余唯一缺口 = **投递**：在设备上把 payload 落到 proxy waiter（M 栈 +0x3c38）上
+  - QEMU 几何：pselect 缓冲起点 +0x3cc8（比 waiter 浅 0x90）⇒ QEMU 里 pselect 覆盖不到
+  - 设备几何（A132 由 W 的 stamp 反推）：缓冲起点 ≈ waiter−0x08 ⇒ 设备上**可以**覆盖
+  - 设备三次尝试仍无 KP ⇒ 可能是 proxy waiter 在设备上的深度与 W 自己的 waiter 不同
+```
+### 下一步（两条并行）
+```
+路线 1（投递）：设备上量"proxy waiter 深度"——把它变成可观测：
+   · 让 P6 阻塞 D 后，若链跑起来且 waiter->lock 是自然值，链会走到 [6]/[7]；
+     若 [7] 的 rt_mutex_dequeue 因 RB_EMPTY_NODE 跳过，则链继续走 next_lock，
+     最终可能返回 -EDEADLK 给 P6 ⇒ **打印 P6 的返回值**即可判断链是否以 W 为 task 跑过
+路线 2（免投递）：**槽位复用**——M 在回滚后再做一次 futex 阻塞，
+   内核会在同一地址（+0x3c38）新建 waiter，其 lock 由我们选择的 futex 决定 ⇒
+   W 的悬垂 pbo 就"指向"一个 lock 可控、且合法在树中的 waiter ⇒ 链可用它走到 [7]
+```
