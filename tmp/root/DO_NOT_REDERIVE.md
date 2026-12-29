@@ -1493,3 +1493,52 @@ RMW 时 waiter.pc=0x1（树的黑根）；到链启动时 waiter.pc=0xffff00000b
 · 目标：找到一个 copy_from_user 缓冲区覆盖 0x3c38 的系统调用；若都没有，
   则改用"槽位复用"（M 阻塞在空树锁上 ⇒ rb_link_node 把 pc 写 0）并抢"仍阻塞"的时间窗
 ```
+
+## A154 ★★★★★★★★★★ 战略澄清：真正的原语是"链走进我们控制的 lock（假 rt_mutex/假 owner）"
+
+### 公开 4.19 PoC（fops.c）的做法（原文摘要）
+```
+1) 在 **skb 堆缓冲**里铺好 fake_fops / fake_lock / fake_task（payload_base = skb_base + SKB_DATA_DELTA）
+2) 用 pselect 把假 waiter 写到 requeuer 栈上，其中 lock = fake_lock（堆地址）
+3) 链按 fake_lock 走：owner 字段(+0x20) = fake_task ⇒ 之后所有 dequeue_pi/enqueue_pi 都作用在假 task 上
+4) rb_erase/rb_insert 用 waiter->pi_tree 的 pc/left/right（**pselect 完全可覆盖**）⇒ 受控写
+5) 最终把 ashmem_misc.fops 改成 fake_fops ⇒ configfs read/write 变成任意读/写 ⇒ pipe 物理读写 ⇒ 改 cred
+```
+
+### 链的两次迭代（rtmutex.c 原文 + 本项目拓扑对应）
+```
+[10] task = rt_mutex_owner(lock);          ← lock 若为假 rt_mutex，则 task 为假 task
+[11] if (waiter == rt_mutex_top_waiter(lock)) {
+         rt_mutex_dequeue_pi(task, prerequeue_top_waiter);
+         rt_mutex_enqueue_pi(task, waiter);          ← 用 waiter->pi_tree（可控）
+         rt_mutex_adjust_prio(task);
+     } else if (prerequeue_top_waiter == waiter) { ... }
+[12] next_lock = task_blocked_on_lock(task);
+     top_waiter = rt_mutex_top_waiter(lock);
+     goto again;
+```
+在 gl12g 拓扑里：
+```
+第 1 轮 task=HB → lock=Bf（W 拥有）→ [10] task=owner(Bf)=W
+第 2 轮 [2] waiter = W->pi_blocked_on = **我们覆盖过的陈旧 proxy waiter**
+        [3] next_lock(=waiter->lock，同源) == waiter->lock ✓
+        [4] lock = 我们 stamp 的值 ⇒ [5] raw_spin_trylock(我们的值) ⇒ **A131 设备 KP 就是这里**
+```
+
+### ⇒ 设备上真正的利用路径（不再纠结 pc）
+```
+pc 只影响 [7] 的 rt_mutex_dequeue 是否执行；而 [7] 之后紧接着的
+   rt_mutex_enqueue(lock, waiter)   ← **不受 RB_EMPTY_NODE 限制**
+会把 waiter（栈地址）写进 *(lock + 0x08)（find_links→rb_link_node 的 *rb_link = node）
+⇒ **lock 可控 ⇒ 可把一个内核栈指针写到任意内核地址**
+再配合 [11] 的 dequeue_pi(task=假 task, waiter)（pi_tree 全可控）⇒ 受控写
+```
+
+### 下一轮（设备，按此顺序）
+```
+1. gl12g 加 G12_HB_NICE=19（把 H_B 降到最低优先级），保持 A131 的 stamp 开关
+2. 先复现 A131（G12_PS_FILL=0xdead…abc8）确认 [5] 仍命中
+3. 再把 G12_PS_WAITER/W_LOCK 换成"合法可写零页+K 可控"的组合，观察是否在
+   [7]/[11] 产生崩溃（pc=0xdead… 或 fault 在 zap 地址）
+4. 最终按 fops.c 的方案：skb 铺 fake_lock/fake_task + pipe 物理读写 ⇒ 改 cred
+```
