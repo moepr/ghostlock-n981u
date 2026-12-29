@@ -2218,3 +2218,25 @@ struct fpsimd_context { _aarch64_ctx head(8B); u32 fpsr; u32 fpcr; __uint128_t v
 2) 重跑 QEMU 扫描测量（park 时扫栈找 0xAABBCCDDEEFF0011 → 得到 B_dist）
 3) 得到 B_dist 后：shift = (B_dist − 0x3b18)/8（设备）→ 加 G12_SIG_SHIFT 对齐喷涂
 ```
+
+## A175 rt_sigreturn 载体：偏移已定（uc+0x1D8），sigreturn 成功；但 park 时栈上找不到喷涂
+
+### 已确认（源码 + 实测）
+```
+4.19 arm64 的 restore_fpsimd_context() 确有栈上局部：
+    struct user_fpsimd_state fpsimd;                       ← 512B 局部
+    __copy_from_user(fpsimd.vregs, ctx->vregs, 512);
+vregs 的用户偏移 = ucontext + 0xA8 + 0x120 + 0x10 = **ucontext + 0x1D8**
+   （__reserved 有 __attribute__((aligned(16)))：0x118 上取整到 0x120）
+实测：用 0x1D0 会 SIGSEGV（写坏 head/fpsr/fpcr），改 0x1D8 后：
+    "[sig1] handler patched vregs" → "after raise (sigreturn ok)" ✓
+```
+
+### 未解
+```
+在 park 的 __arm64_sys_futex 入口扫描整段 16KB 内核栈，找不到我们的 PAT(0xAABBCCDDEEFF0011+i)
+已排除：中间 syscall 覆盖（已删除 raise 与 futex 之间的 write）
+待查：vregs 是否真的被拷进 fpsimd 局部（可能被 inline 到 restore_sigframe 的另一层），
+      或扫描点的 sp/栈基判断有误
+⇒ 下一轮：在该断点直接 dump 0x3800..0x3e00 区域并打印异常（目前 dump 代码抛异常被吞）
+```
