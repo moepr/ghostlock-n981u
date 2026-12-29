@@ -1296,3 +1296,42 @@ pw22（设备）：单线程 M
     （*需 M 的 pi_blocked_on 仍指向旧 waiter —— 校验项）
  ⇒ 若命中，KP 的 fault 地址 = 0xdead…|<fs offset> ⇒ 直接得到 M 线程的覆盖窗口
 ```
+
+## A149 三次毒 lock 判别全部落空 ⇒ 覆盖面/链触发两者之一不成立（附推理修正）
+
+### 本轮设备实验（全部有原始输出）
+```
+pw21（P6→L, prio=200, LW_LOCK=毒）：
+  [pw21] W lock_pi(Bf)=0 / HB lock_pi(L)=0 / M REQ(rollback)=-35 / M pselect(payload)=-9
+  ⇒ 无 KP
+pw20（P6→Bf, PW_LOCK=毒）：
+  [pw20] HB lock_pi(L)=0 / W lock_pi(Bf)=0 / M REQ(rollback)=-35 / pselect=-9 ⇒ 无 KP
+pw22（W 另持有无等待者的 D，P6→D, PW_LOCK=毒）：
+  [pw22] W lock_pi(Bf)=0 / W lock_pi(D)=0 / HB lock_pi(L)=0 / M REQ=-35 / pselect=-9 ⇒ 无 KP
+```
+### 由此得到的关键推理修正
+```
+链要"以 task=W 走"，必须满足 task_blocks_on_rt_mutex 的
+   if (waiter == rt_mutex_top_waiter(lock))  → rt_mutex_enqueue_pi(W, waiter) → if (W->pi_blocked_on) chain_walk=1
+· pw20（P6→Bf）：Bf 上已有 HB 的 waiter ⇒ P6 未必是 top ⇒ 可能根本没进链
+· pw21（P6→L）：owner 是 HB ⇒ 链以 task=HB 走，读的是 HB 自己的 waiter，不是我们的陈旧节点
+· pw22（P6→D）：D 无等待者 ⇒ P6 必是 top、owner=W ⇒ 应当进链
+   ⇒ pw22 无 KP ⇒ **要么 stamp 没覆盖 M 栈上的陈旧 proxy waiter，要么 chain_walk 仍为 0**
+```
+
+### 另一个必须先证实的前提（本轮 QEMU 复查未成）
+```
+QEMU 侧 pw10 在这轮没有跑到 REQ（t105 只有三条 lock_pi 日志）⇒ 该 initrd 的时序需重建；
+下一轮要用**新的最小 initrd** 在 QEMU 里直接回答两个问题：
+  Q1 回滚后，谁还引用那个 proxy waiter？(lock->waiters? owner(HB)->pi_waiters? W->pi_blocked_on?)
+     —— 用 probe11.py（已写好：同时打印 lock.waiters / owner.pi_waiters / waiter.task 的 pbo 与树）
+  Q2 在这个 QEMU 构建里，M 线程 pselect 的缓冲起点相对栈顶是多少？（A133 已量：+0x3cc8）
+     ⇒ 与 proxy waiter 深度 +0x3c38 比较 ⇒ 结论是"覆盖不到"（差 0x90，方向相反）
+```
+### 结论（诚实）
+```
+设备上"用 pselect 覆盖陈旧 waiter"这条路，到目前为止**没有任何一次**产生可观测写/崩溃；
+而 QEMU 几何显示 pselect 缓冲比 proxy waiter 浅 0x90 ⇒ 天然覆盖不到。
+⇒ 若设备几何与 QEMU 一致，则该通道彻底不可用；需要用**更深**的栈写原语
+   （sigreturn 帧 / sendmsg iovec / epoll 等）或回到 A130 的堆路线（skb + configfs/ashmem + pipe）。
+```
