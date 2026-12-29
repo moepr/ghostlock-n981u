@@ -2486,6 +2486,8 @@ static int run_stage(uint64_t pc, uint64_t right)
       if (_ps && _ps[0]) g_pc = g_stack_base + (uint64_t)strtoull(_ps, NULL, 0); }
     { const char *_pc2 = getenv("G12_R1_PC_CUR");   /* A239: pc = g_cur + off */
       if (_pc2 && _pc2[0]) g_pc = g_cur + (uint64_t)strtoull(_pc2, NULL, 0); }
+    { const char *_rc3 = getenv("G12_R1_RIGHT_CUR");   /* A244: right = g_cur + off（读通道指向 task 字段）*/
+      if (_rc3 && _rc3[0]) g_right = g_cur + (uint64_t)strtoull(_rc3, NULL, 0); }
     { const char *_rc2 = getenv("G12_R1_RIGHT_CRED");   /* A239: right = fake cred carrier address */
       if (_rc2 && _rc2[0]) g_right = g_cred_addr; }
     { const char *_tsb = getenv("G12_TASK_SB");   /* \u2605A230: \u5fc5\u987b\u5728\u6808\u6cc4\u6f0f\u4e4b\u540e\u624d\u80fd\u7b97\uff08main \u91cc g_stack_base \u8fd8\u662f 0\uff09 */
