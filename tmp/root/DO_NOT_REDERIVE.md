@@ -2636,3 +2636,43 @@ I[7:Db-notification]  pc : queued_spin_lock_slowpath  lr : _raw_spin_lock  x0 : 
 ⇒ 可能是硬件看门狗/无 oops 的重启，或 o64 输出未落盘
 ⇒ 下一轮：重跑并先把 stage 的 mark 落盘（mark 在 setsockopt 前），并检查 /proc/last_kmsg 之外的口子
 ```
+
+## A192 ★★★★★★★★ 公开链的逐门模型（smt878u IonStack）：[7] 的 dequeue 对残余 waiter 是空操作
+
+来源：`wtrwx/smt878u-ionstack-poc/docs/RTMUTEX_WEAPONIZATION.md`
+
+### 三个入口（rtmutex.c）
+| 行 | 调用者 | orig_waiter | chwalk |
+|---|---|---|---|
+| 1004 | `task_blocks_on_rt_mutex` | **非 NULL** ⇒ 会进 545-560 的 top 门 | FULL/MIN |
+| 1115 | `remove_waiter` | NULL | MIN |
+| **1145** | **`rt_mutex_adjust_pi`（sched_setattr 路线）** | NULL | MIN |
+
+### 他们走的门序列（rbinsert 形状）
+```
+664  rt_mutex_dequeue(fake_lock, waiter)   ← 残余 waiter 已 RB_CLEAR_NODE ⇒ **空操作**
+682  waiter->prio = W->prio
+685  向 fake_lock 树插入 ⇒ rb_link_node + rb_insert_color ⇒ **三笔写**
+       （下降向左 ⇒ leftmost=true ⇒ fake_lock->waiters.rb_leftmost = &waiter->tree_entry）
+716  waiter == rt_mutex_top_waiter(fake_lock) ⇒ **成立**
+723  rt_mutex_dequeue_pi(fake_task, prerequeue_top_waiter)
+       ⇒ 必须让 fake_w0->pi_tree.__rb_parent_color == 自身（RB_EMPTY_NODE）否则 panic
+724  rt_mutex_enqueue_pi(fake_task, waiter)   ⇒ 插进 fake_task->pi_waiters（自页）
+725  rt_mutex_adjust_prio(fake_task)          ⇒ 需 fake_task->pi_top_task=0，否则崩
+759/777 task_blocked_on_lock(fake_task)==NULL ⇒ 干净 return 0
+```
+### 对我们项目的两条硬纠正
+```
+① **残余 waiter 的 tree_entry 已被 RB_CLEAR_NODE** ⇒ [7] 的 rb_erase 默认是空操作；
+   我们靠"喷涂把 pc 改成 ≠self"强行让它执行，会触发 +0x838 的 BUG（KP1594 实测）
+   ⇒ 若要走 664 的写，必须先确认 +0x838 是哪个 BUG_ON 并满足其条件
+② 公开链的真正写来自 685 的插入三笔写 + 724 的 enqueue_pi
+   ⇒ 需要 fake_lock / fake_task 两块**自控内存**（他们用回收页）；我们目前只有栈喷涂 512B
+```
+### 下一步（明确）
+```
+A) 先反汇编 rtmutex.c:723 附近（我们设备 +0x838 对应处）确认是哪个 BUG_ON，
+   再决定"664 写"是否可行
+B) 若不可行 ⇒ 按公开链：fake_lock 放栈喷涂区（waiter+0x18），fake_task 仍需页 ⇒
+   考虑用我们的 empty_zero_page 槽作为 fake_task 的 pi_waiters 根（只写不读）
+```
