@@ -1582,3 +1582,34 @@ pc 只影响 [7] 的 rt_mutex_dequeue 是否执行；而 [7] 之后紧接着的
     （**pselect 全可覆盖**）⇒ 真正受控的"值+地址"写
   · 代价：需要 heap 地址（skb 数据地址）+ 栈地址（waiter）两个泄漏
 ```
+
+## A156 ★★★★★★★★ 设备确认 PAN 开启：用户页不能作为假对象；[5] 任意地址可达二次验证
+
+### 原始输出（设备 KP 1571）
+```
+Unable to handle kernel read from unreadable memory at virtual address 0000002000000000
+pc : _raw_spin_trylock+0x1c/0xa0
+lr : rt_mutex_adjust_prio_chain+0x10c/0x858
+x0 : 0000002000000000
+```
+· 我们在 glf 里 mmap 了固定用户页 0x2000000000，并把 stamp 的 `lock` 指向它
+· 内核在 [5] `raw_spin_trylock(lock)` 处**读**该地址即 fault，措辞是 **"read from unreadable memory"**
+⇒ **CONFIG_ARM64_PAN 生效**，内核对用户地址的裸访问必然 fault
+⇒ 用户页 **不能** 作为假 lock/假 task 的宿主（这条路线作废）
+
+### 同时确认（第二次独立验证）
+```
+· gl12g 拓扑 + G12_HB_NICE=19 + 任意 G12_W_LOCK ⇒ 链必到达 [5] 并用该值解引用
+· 因此"设备上 stamp 的 lock 可控"这一点已完全确立
+```
+
+### ⇒ 假对象必须落在**内核内存**
+```
+候选 1（已知地址、内容可控性差）：引起 [7] 的 enqueue 把 waiter 写进 *(lock+8)，
+        但要求 *(lock)==0（trylock 成功）且 lock+0x20(owner) 值合适；
+        想写某个"指针字段 P"，需 P-8 处为 0 ⇒ 需要在内核里找这种"前面为 0 的指针字段"
+候选 2（公开 PoC 路线）：skb 堆喷洒假 lock/fake_task + 堆地址泄漏
+        —— 但 gl12g 的 perf 栈/堆泄漏在设备上失败（[!] no stack leak）
+候选 3（本机优势）：用 syms.txt 里的静态符号做假 lock（地址 = text_base + offset 已知）；
+        需要该处 +0x00 为 0、+0x20 有可控值（owner）
+```
