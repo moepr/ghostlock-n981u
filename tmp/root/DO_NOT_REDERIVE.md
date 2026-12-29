@@ -4942,3 +4942,22 @@ tree: parent=bits+0xbc(RED) / child=0 / left=0 ⇒ case 1 且 rebalance=NULL ⇒
 adb connect 192.168.31.142:5555 → No route to host（ping 亦 100% 丢包）
 ⇒ 本轮只做离线实装，未跑设备；设备恢复后直接 `bash tmp/root/try_two.sh`
 ```
+
+## A369–A370（round 1097）：两次 erase 的布局**离线自检通过**，且与真机证据交叉吻合
+
+### A369 模拟器（tmp/root/sim/two_erase_sim.py）
+```
+用稀疏内存模型逐步模拟 FX1 的 phase1/phase2 payload + [7] 的 case1 两次写点：
+PASS waiter@bits+0x08 / PASS child=fakecred / PASS lock fields zero / PASS leftmost=waiter
+PASS cred 装上 / PASS p1 后 uid=-64 / PASS p2 parent=fakecred+4-8 / PASS p2 child=NULL / PASS p2 后 uid=0
+uid after phase1 = 0xffffffc0   ← 与真机 defex 打印的 uid=-64 **完全一致**
+uid after phase2 = 0x0
+exit=0
+⇒ 两段式布局在数学上成立；phase2 之后 fake_cred.uid 必为 0
+```
+
+### A370 设备仍不可达
+```
+ping 100% 丢包、adb No route to host
+⇒ 本轮交付离线验证件；设备恢复后 `bash tmp/root/try_two.sh` 即可跑真机
+```

@@ -74684,3 +74684,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 离线实装「两次 erase」：phase1 装 fake cred（uid 被 clobber），phase2 NULL 写 fake_cred+4 ⇒ uid=0；
   W 之后读 /proc/<pid>/status 取证。二进制 /tmp/glf.k9（md5 58ef79c0…），一键盘 tmp/root/try_two.sh。
 - 目标设备 192.168.31.142 仍不可达（No route to host / ping 100% 丢包）⇒ 未跑设备。
+
+## round 1097（A369–A370）
+- 新增 tmp/root/sim/two_erase_sim.py：模拟两次 erase 的布局，9 项全 PASS，exit=0；
+  phase1 后 uid=0xffffffc0 与真机 defex 的 uid=-64 完全一致（模型可信），phase2 后 uid=0。
+- 设备 192.168.31.142 仍不可达。
