@@ -74668,3 +74668,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 20 次 cred 尝试：19 崩 + 1 次「进程被 timeout 杀、设备存活但没有 uid 文件」。
 - 那次不崩更像链在 [6] -EDEADLK 早退（A306 型），现有 marks 无法区分。
 - 下轮：W 把执行步骤写 /sdcard/gl_w.txt（重启不清）；并评估直接移植参考实现（/tmp/gz3q）。
+
+## round 1094（A359–A362）
+- /sdcard 写入必须 fsync（FUSE），修好后泄漏值可落盘。
+- ★ 泄漏候选票数 1205:7，且 KP 的 x21 = bits+0x50、x25 = bits+0x08 ⇒ **泄漏与喷涂落点完全正确**。
+- BUG 指令级解码确认是 rt_mutex_top_waiter 的 BUG_ON(w->lock != lock)，且 x21/x25 都是我们的结构
+  ⇒ 结论转向「这两个字段在内核读取前被改写」；下步换 MCAST 单次拷贝验证。

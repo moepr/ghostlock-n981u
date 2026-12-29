@@ -4842,3 +4842,43 @@ KP1752（cred 尝试）：_raw_spin_trylock  x3 = d6c4b1e07b24a9e5（垃圾）
 2) 若确认链经常在 [6] 早退：改用参考实现的"持续喷涂 + 单次触发"，
    或直接考虑移植参考实现（/tmp/gz3q）——同内核版本、结构完整，比我们手搓的链稳
 ```
+
+## A359–A362（round 1094）：★ 泄漏被证实**正确**；BUG 变成纯"top_waiter 一致性"
+
+### A359 /sdcard 写入必须 fsync（FUSE）
+```
+现象：/sdcard/gl_base.txt 长度 44（正好是我们字符串的长度）但内容全 0
+原因：/sdcard 是 FUSE，panic 时未 flush
+修复：所有 /sdcard 写入加 fsync ⇒ 之后成功落盘：
+      base=ffffff802ea18000 bits=ffffff802ea1bcd8
+```
+
+### A360 泄漏候选排名（/sdcard/gl_leak.txt）
+```
+chosen=ffffff802f5e0000 votes=1205 nc=2
+  #0 ffffff802f5e0000 x1205
+  #1 ffffff800c578000 x7
+⇒ 票数是压倒性的（1205:7），候选只有 2 个 ⇒ **泄漏本身很干净**
+```
+
+### A361 ★ 与 KP 对照：泄漏**完全正确**
+```
+KP1779：x21 = ffffff802f5e3d28 = bits+0x50（我们的假锁，与泄漏推出的地址一字不差）
+        x25 = ffffff802f5e3ce0 = bits+0x08（我们的 waiter）
+⇒ 喷涂落点、假锁地址、waiter 地址全部正确 ✓✓
+⇒ 失败**不再是泄漏问题**
+```
+
+### A362 BUG 指令级证据（KP 自带 PC dump 解码）
+```
+ffffff800816745c 段的指令：
+  f9400ea8  ldr x8, [x21, #0x18]     ← leftmost = lock->waiters.rb_leftmost
+  b40000c8  cbz x8, +…               ← 若 leftmost==0 跳过
+  f9401d0a  ldr x10, [x8, #0x38]     ← w->lock
+  eb15015f  cmp x10, x21             ← 与 lock 比较
+  54000060  b.eq +12
+  d4210000  brk #0                   ← BUG
+⇒ 崩溃时 x21 = 我们的假锁、x25 = 我们的 waiter，
+  但 *(lk+0x18)/*(waiter+0x38) 在这一刻与 payload 不符
+⇒ 只可能是**在内核读取之前，这两个字段被别的东西改写了**
+   （下一步：换成 MCAST 单次 264B 拷贝，排除 pselect 的 res_* 写回/do_select 就地改写嫌疑）
