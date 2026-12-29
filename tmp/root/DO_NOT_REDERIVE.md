@@ -2295,3 +2295,30 @@ glf 的 stage 有 H_B/T1/T2/W 四条线程 + 多次 requeue，喷涂后任何一
    ③ W: 立即 park（FUTEX_WAIT，中间不得有 syscall）
    ④ 另一线程: sched_setattr(W, SCHED_BATCH, nice) 驱 walk ⇒ [7] rb_erase 用我们的字
 ```
+
+## A178 最小隔离程序 m1 已跑通（ghost 成立 + sched_setattr 成功），但无崩溃 ⇒ 链未读到我们的 waiter
+
+### 程序（/data/local/tmp/m1，md5 b8f6a89d…）
+```
+三线程（LTP 复现器拓扑）：
+  W: lock_pi(chain) → WAIT_REQUEUE_PI(wait, target) 带 300ms 绝对超时
+  O: 等 W 持 chain → lock_pi(target) → lock_pi(chain)（成环阻塞）
+  main: CMP_REQUEUE_PI(wait,1,1,target) → -EDEADLK；等 500ms → sched_setattr(W, SCHED_BATCH, nice19)
+  W 在 wait 返回后立刻：装 SIGUSR1 handler → raise（rt_sigreturn 喷涂 vregs[10..19]）→ FUTEX_WAIT park（中间无 syscall）
+payload：SIG_PC=0xdead…cc / SIG_RIGHT=0 / SIG_LEFT=0xffffff800a4e5200(只读靶) / SIG_LOCK=init_task.pi_lock / SIG_PRIO=0
+```
+### 设备输出
+```
+[m1] start
+[m1] main CMP_REQUEUE_PI=-35      ← ghost 成立
+[m1] main sched_setattr=0          ← walk 被驱动且成功返回
+[m1] errno=0
+（rc=124 超时结束，**无 KP**）
+```
+### 判读（两条待验证）
+```
+① W 的 WAIT_REQUEUE_PI 是**超时**返回的：4.19 的超时路径是否会清 pi_blocked_on？（若不悬垂，[2] 直接退出）
+② 即使悬垂，喷涂是否覆盖了 W 自己那个 waiter（m1 里的 syscall 帧与 gl12g 略不同）
+⇒ 下一轮在 QEMU 里跑同一个 m1：断 rt_mutex_adjust_prio_chain，打印 task->pi_blocked_on 与 waiter 10 字，
+   一次看清"是否悬垂 + 喷涂是否覆盖"
+```
