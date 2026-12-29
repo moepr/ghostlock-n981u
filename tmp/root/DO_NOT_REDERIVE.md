@@ -4961,3 +4961,25 @@ exit=0
 ping 100% 丢包、adb No route to host
 ⇒ 本轮交付离线验证件；设备恢复后 `bash tmp/root/try_two.sh` 即可跑真机
 ```
+
+## A371–A372（round 1098）：两条「清 uid」路径的后置条件都用模拟器验证过
+
+### A371 模拟（tmp/root/sim/two_paths_sim.py，exit=0）
+```
+PASS A0 p1 后 uid=0xffffffc0          ← 与真机 defex 的 uid=-64 一致
+PASS A  uid=0                          ← 路径A：零缓冲 pselect 重喷（in/out/exp 0x00..0x78 + res_* 0x78..0xc8 全 0）
+PASS A  waiter->lock 被清              ← 代价：waiter 的 lock/tree 也被清（链已完成，安全）
+PASS B  uid=0                          ← 路径B：结构化 phase2（只改 tree: parent=bits+0xbc, child=0）
+PASS B  waiter->lock 保持
+PASS B  leftmost=waiter
+PASS B  owner=0
+⇒ 两条路径都能把 fake_cred.uid 清成 0；
+   区别：A 之后链不可再用，B 之后链结构仍自洽（可再走一发）
+⇒ 我们的 G12_FX_TWO_ERASE 走的是 B（结构化），与"之后还要不要用链"的需求一致
+```
+
+### A372 设备状态
+```
+ping 100% 丢包、adb No route to host（连续三轮未恢复）
+⇒ 真机验证仍待设备恢复；恢复后 `bash tmp/root/try_two.sh`
+```

@@ -74689,3 +74689,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 tmp/root/sim/two_erase_sim.py：模拟两次 erase 的布局，9 项全 PASS，exit=0；
   phase1 后 uid=0xffffffc0 与真机 defex 的 uid=-64 完全一致（模型可信），phase2 后 uid=0。
 - 设备 192.168.31.142 仍不可达。
+
+## round 1098（A371–A372）
+- 新增 tmp/root/sim/two_paths_sim.py：零缓冲重喷（路径A）与结构化 phase2（路径B）都能把 uid 清 0，
+  A 会清掉 waiter/lock（链不可复用），B 保持结构自洽。exit=0。
+- 设备 192.168.31.142 仍不可达（第三轮未恢复）。
