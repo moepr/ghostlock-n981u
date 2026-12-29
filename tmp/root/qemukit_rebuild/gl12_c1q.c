@@ -2119,6 +2119,8 @@ static void *w_thr(void *a)
           e=getenv("G12_SIG_PIR");  if(e&&e[0]) g_sig_payload[7]=strtoull(e,NULL,0);
           e=getenv("G12_SIG_PIL");  if(e&&e[0]) g_sig_payload[8]=strtoull(e,NULL,0);
           e=getenv("G12_SIG_TASK"); if(e&&e[0]) g_sig_payload[9]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_LOCK_SB");   /* ★A184: lock = g_stack_base + off（默认 waiter+0x18） */
+          if(e&&e[0]) g_sig_payload[10]=g_stack_base+(unsigned long)strtoull(e,NULL,0);
           e=getenv("G12_SIG_LOCK"); if(e&&e[0]) g_sig_payload[10]=strtoull(e,NULL,0);
           e=getenv("G12_SIG_PRIO"); if(e&&e[0]) g_sig_payload[11]=strtoull(e,NULL,0); }
         raise(SIGUSR1);                             /* handler 改 vregs → 返回触发 rt_sigreturn */

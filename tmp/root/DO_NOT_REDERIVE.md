@@ -2456,3 +2456,30 @@ Call trace: dump_cpu_task → rcu_dump_cpu_stacks（RCU stall dump）
 2) 缩短并发窗口：G12_SKIP_TRIGGER=1（只让 sched_setattr 驱一次），避免 H_B 与 cleanup 同时进链
 3) 目标仍是：pointer 形状 pc=0xdead…cc / right=0 / left=只读靶 ⇒ 期望 write-to-RO 的 KP
 ```
+
+## A184 假锁放 waiter+0x18（栈基+0x3b30）后仍是 RCU stall：两个线程抢同一把真实 spinlock
+
+### 根据（4.19.152 SM8250 笔记 `linkenpro/ghostlock-pd2118c-4.19.152`）
+```
+· fake lock 放在 waiter+0x18（pi_tree 起始）⇒ 每次 attempt 都是全新全零锁：
+    +0x18 wait_lock(0) +0x20 rb_node(0) +0x28 rb_leftmost(0) +0x30 owner(=waiter->task, 非零)
+· 写原语 = *(X) = V，V 可以取内核符号绝对地址（指针形态）
+· 他们那台（vivo）L3 cred 替换成功；但 L4 被 SELinux 域卡住
+```
+### 本轮实现 + 设备结果
+```
+新增 G12_SIG_LOCK_SB（lock = g_stack_base + off），本次 off=0x3b30（= waiter+0x18）
+KP1588：
+  I[0:glf:15623] pc : _raw_spin_unlock_irq+0x2c/0x68   lr : rt_mutex_adjust_prio_chain+0x2e0/0x858
+  I[6:glf:15615] pc : queued_spin_lock_slowpath+0x190/0x298   lr : _raw_spin_lock+0x78/0x88
+  Call trace: dump_cpu_task → rcu_dump_cpu_stacks（RCU stall）
+⇒ 不是假锁槽的问题，而是**两条链（H_B 触发 + cleanup）在同一真实 pi_lock 上互等**
+```
+### 下一轮（收敛并发）
+```
+1) G12_SKIP_TRIGGER=1（不让 H_B 进链）+ G12_SKIP_RQ2=1（不唤醒 W）
+   ⇒ 只留 sched_setattr 一条驱动力，观察是否还 stall
+2) 若仍 stall：说明 sched_setattr 自己就会与 cleanup 交叉 ⇒ 需要**先让 stage 完全静止**
+   （W 已 park、O/T1/T2 不再活动）再驱 walk
+3) 目标不变：pointer 形状 ⇒ write-to-RO ⇒ 再改 selinux_enforcing
+```
