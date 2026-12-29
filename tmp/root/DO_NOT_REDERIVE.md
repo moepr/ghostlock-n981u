@@ -1659,3 +1659,38 @@ pe.sample_regs_intr=(1<<19)|(1<<20)|(1<<21)|(1<<31 /*SP*/)|(1<<32 /*PC*/);
    （若崩在 dead… 且 pc 在 adjust_prio_chain 的 [6]，则 owner 可控 ⇒ [11] 的 dequeue_pi 可拿受控写）
 3. 之后按 fops.c：把 [11] 的写目标对准 ashmem_misc.fops（或先做任意读）
 ```
+
+## A158 ★★★★★★★★ gl12g 已接入可用采样器 + 设备几何的自引用假锁模式；设备跑通但触发未完成
+
+### 本轮对 gl12g 的三处改造（均已编译进 /data/local/tmp/glf）
+```
+1) 用 A157 的可用采样器**替换** leak_own_stack（原实现 collect(mode=0) 在设备上 ok<16）
+   ⇒ 设备实测输出：[+] W stack: base=0xffffff801c2b0000 votes=... waiter=0xffffff801c2b3c38
+2) 新增 G12_SR=1：按**设备几何**（缓冲从 waiter+0x10 起，40B/集合重映射）写自引用假锁
+     waiter+0x10(wait_lock) ← fs 0x00 = 0
+     waiter+0x18(rb_node)   ← fs 0x08 = 0
+     waiter+0x20(leftmost)  ← fs 0x10 = 0
+     waiter+0x30(owner)     ← fs 0x20 = G12_SR_OWNER
+     waiter+0x38(waiter.lock=假锁) ← fs 0x40 = waiter+0x10
+   设备输出：[sr] waiter=0xffffff801691bc38 fakelock=0xffffff801691bc48 owner=0xdead0000000000cc
+3) 把第二处硬编码 setpriority(H_B,-10) 改为读 G12_HB_NICE（printf 文本仍是"-10"，误导）
+```
+### 设备运行结果（o30）
+```
+[+] requeue#1 = -35 (dangling waiter)
+[+] requeue#2 = 1
+[sr] waiter=0xffffff801691bc38 fakelock=0xffffff801691bc48 owner=0xdead0000000000cc
+[+] W stamped waiter, setsockopt ret=-9
+[+] hb_wait done=0 ret=0 (waited0)
+[mark] post-trigger ... hb_ret=0 hb_done=0
+[-] no root, cred was not replaced
+⇒ 无 KP；**触发线程 hb_done=0**（H_B 没走完），即链未在此时机被触发
+```
+### ⇒ 下一轮要点（明确）
+```
+1. 查明 trigger 段：为什么 hb_done=0（H_B 阻塞在什么锁上？谁应该唤醒它？）
+   —— 在 run_stage 的 trigger 段落加 mark，或在 QEMU 里用同一 G12_SR 跑并断链观察
+2. 确认 [sr] 的字段映射：用 QEMU + probe 打印 stamp 后 waiter 的真实内容
+   （fs 0x00/0x08/0x10/0x20/0x40 是否真的落到 waiter+0x10/0x18/0x20/0x30/0x38）
+3. 之后 owner 一旦可控 ⇒ [10] get_task_struct(owner) / [11] dequeue_pi(owner,waiter) 即受控写
+```
