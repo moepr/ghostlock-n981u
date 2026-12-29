@@ -1168,3 +1168,40 @@ PW_FILL=0xdead00000000abc8（全填充）
  2. 用同一个窗口去覆盖 requeuer 的陈旧节点（按读出的 delta 调 PW_* 偏移）
  3. 覆盖成立后，用 pw14 的毒值手法拿判据 A
 ```
+
+## A146 ★★★★★★★★★ 关键机制：waiter 字段是"创建时内核初始化"的 —— 所以 stamp 必须打在**陈旧** waiter 上
+
+### 推理链（由 A145/pw15 的负结果反推，并与 A131 正结果对齐）
+```
+pw15：M 先 pselect(编码) → 再 lock_pi(B) 阻塞
+  ⇒ 内核在 M 栈上**新建** waiter 时会把 waiter->lock 初始化成 B 的真实地址，
+     把我们先前写在同一块内存里的编码值**覆盖掉**
+  ⇒ 链在 [3] 比较 next_lock(B) vs waiter->lock(B) 相等，[4]/[5] 用的都是真实锁
+  ⇒ 不会踩到编码值（设备 pw15 实测：pselect=-9(EBADF)，无 KP）
+
+A131 能命中，是因为顺序相反：
+  W 先 futex 阻塞（waiter 建在 W 栈 +0x3c38）→ 回滚后**返回**（waiter 变成陈旧内存）
+  → **W 自己**做 pselect 覆盖这块陈旧内存 → 之后链以 task=W 走
+     （W->pi_blocked_on 仍指向这块陈旧 waiter，因为 bug 清的是 current 的）
+  → [4] lock = waiter->lock = 我们的编码值 → [5] trylock(编码) ⇒ 设备 KP 命中
+⇒ **stamp 线程必须是"其 pi_blocked_on 悬垂指向该陈旧 waiter"的那个线程 = W，
+   而不是 requeuer(M)**；且 stamp 必须在 waiter 已经"死亡"之后
+```
+
+### 对本项目路线的直接影响
+```
+· A143/A144/A145 里"让 M 的 pselect 覆盖 M 的陈旧节点"的思路**方向错**（M 没有悬垂 pi_blocked_on）；
+· 正确做法回到 A131 的形状，但要把"读/trylock 崩溃"升级成"写"：
+    链必须在 [3]-[6] 全通过后到达 [7] rt_mutex_dequeue(lock, waiter)（rtmutex.c:665），
+    其中 lock = waiter->lock（我们 stamp 的值），waiter->tree_entry 也是我们 stamp 的
+⇒ 这正是 A2 早就写下的条件：orig_waiter == task_top_pi_waiter(W)
+```
+
+### 下一轮（pw16，形状确定）
+```
+1. 拓扑照 A131：W 阻塞 → 回滚 → **W 返回后自己 pselect** 覆盖陈旧 waiter
+   （payload: pc=0, right=只读靶/毒值, left=0, lock=可写零页, prio=0）
+2. 再让某个线程阻塞在 **W 拥有的锁**上，使链以 task=W 走且 [3] 门控通过
+   （关键：next_lock 必须等于 stampe 的 waiter->lock —— 因为二者都从同一块内存读，天然相等）
+3. 若真到达 [7]，rb_erase 会用我们 stamp 的 tree_entry ⇒ 只读靶 fault = **判据 A**
+```
