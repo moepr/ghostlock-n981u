@@ -2612,3 +2612,27 @@ I[7:Db-notification]  pc : queued_spin_lock_slowpath  lr : _raw_spin_lock  x0 : 
    或者：owner = 真实 task（W 自己），让链按合法路径走完（4.19.152 的做法）
    ⇒ 下一步：owner 用**本次运行泄漏到的 W 的 current**（G12_SIG_TASK_SLAB），且 lock 用全新零槽
 ```
+
+## A190/A191 两处关键修正（信号返回 + g_w_returned 置位顺序）
+
+### A190：改用**信号**让 W 的 futex 返回（RQ2 成功会清 pbo，悬垂就没了）
+```
+4.19 专文：-EDEADLK 后 pbo 悬垂；正常 requeue 成功路径会 cleanup 清 pbo
+⇒ 必须让 W 经"超时/信号"出口返回
+实现：G12_SIG_KILL=1
+  · w_thr 在进入 WAIT_REQUEUE_PI 之前装 SIGUSR2 handler
+  · main 在 RQ1 之后 tgkill(W, SIGUSR2)，并跳过 RQ2
+```
+### A191：`g_w_returned = 1` 必须在喷涂之前置位
+```
+现象：rc=2 + "[!] W did not return"
+原因：我们的 SIG_SPRAY 块在 g_w_ret=r 之后立刻 park，而 g_w_returned=1 写在这块**之后**
+     ⇒ main 认为 W 没返回 ⇒ stage_cleanup ⇒ **链根本没跑**
+修：在喷涂前先置 g_w_returned=1（已改）
+```
+### 本轮最后状态
+```
+修完再跑：设备重启但 KP1596 里**没有任何 oops**（只有 boot 日志 + ABL 正常关机段）
+⇒ 可能是硬件看门狗/无 oops 的重启，或 o64 输出未落盘
+⇒ 下一轮：重跑并先把 stage 的 mark 落盘（mark 在 setsockopt 前），并检查 /proc/last_kmsg 之外的口子
+```

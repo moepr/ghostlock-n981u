@@ -2098,10 +2098,16 @@ static void *w_thr(void *a)
             _ts.tv_sec = _ms / 1000; _ts.tv_nsec = (_ms % 1000) * 1000000L;
             r = fut(&fs->L2, FUTEX_WAIT_REQUEUE_PI | FUTEX_PRIVATE_FLAG, 0, &_ts, &fs->L, 0);
         } else {
-            r = fut(&fs->L2, FUTEX_WAIT_REQUEUE_PI | FUTEX_PRIVATE_FLAG, 0, NULL, &fs->L, 0);
+            if (getenv("G12_SIG_KILL")) {           /* ★A190: 预先装 SIGUSR2 handler，供 main 打断 futex */
+        struct sigaction sk; memset(&sk, 0, sizeof sk);
+        sk.sa_sigaction = gl_sig; sk.sa_flags = SA_SIGINFO; sigemptyset(&sk.sa_mask);
+        sigaction(SIGUSR2, &sk, NULL);
+    }
+    r = fut(&fs->L2, FUTEX_WAIT_REQUEUE_PI | FUTEX_PRIVATE_FLAG, 0, NULL, &fs->L, 0);
         }
     }
     g_w_ret = r;
+    g_w_returned = 1; __sync_synchronize();   /* ★A191: 先置位，再喷涂+park（否则 main 认为 W 没返回） */
     if (getenv("G12_SIG_SPRAY")) {                 /* ★A173: sigreturn 512B 喷涂 + park */
         struct sigaction sa; memset(&sa, 0, sizeof sa);
         sa.sa_sigaction = gl_sig; sa.sa_flags = SA_SIGINFO;
@@ -2394,7 +2400,14 @@ static int run_stage(uint64_t pc, uint64_t right)
     /* 2011: G12_SKIP_RQ2=1 — do NOT wake W; keep it blocked so the trigger
      * walks a LIVE waiter (no paint). Used only to test whether the chain
      * reaches rt_mutex_dequeue at all. */
-    if (!getenv("G12_SKIP_RQ2")) {
+    if (getenv("G12_SIG_KILL")) {          /* ★A190: 用信号让 W 的 futex 返回（不清 pbo），不做 RQ2 */
+        struct sigaction sk; memset(&sk, 0, sizeof sk);
+        sk.sa_sigaction = gl_sig; sk.sa_flags = SA_SIGINFO; sigemptyset(&sk.sa_mask);
+        sigaction(SIGUSR2, &sk, NULL);
+        { long kr = syscall(SYS_tgkill, getpid(), (int)g_tid_w, SIGUSR2);
+          char _b[64]; snprintf(_b, sizeof _b, "sig-kill tid=%d ret=%ld", (int)g_tid_w, kr); mark(_b); }
+    }
+    if (!getenv("G12_SIG_KILL") && !getenv("G12_SKIP_RQ2")) {
     g_fs->L = 0; __sync_synchronize();
     ms(50);
     r2 = cmp_requeue_pi(&g_fs->L2, &g_fs->L);
