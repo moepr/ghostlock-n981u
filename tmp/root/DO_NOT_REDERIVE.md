@@ -2322,3 +2322,31 @@ payload：SIG_PC=0xdead…cc / SIG_RIGHT=0 / SIG_LEFT=0xffffff800a4e5200(只读�
 ⇒ 下一轮在 QEMU 里跑同一个 m1：断 rt_mutex_adjust_prio_chain，打印 task->pi_blocked_on 与 waiter 10 字，
    一次看清"是否悬垂 + 喷涂是否覆盖"
 ```
+
+## A179 4.19 的进链入口确认 + m2 的 W 未返回（因此没喷涂）
+
+### 搜索所得（4.19.157 专文 `173808933/cve-2026-43499-419-poc/docs/01-vulnerability.md`）
+```
+· 4.19 的 -EDEADLK 分支只清 this->pi_state，不动 q.rt_waiter / pi_blocked_on / cleanup_proxy_lock
+  ⇒ 悬垂成立；且该 futex 之后**无法被 FUTEX_WAKE**（rt_waiter 非空 ⇒ wake 返回 -EINVAL）
+  ⇒ 唯一出口是**超时或被信号打断**，这两条都不清 pi_blocked_on ✓
+· 进链入口：必须有人在**同一 rt_mutex 上阻塞**（task_blocks_on_rt_mutex）或 sched_setattr 改优先级
+  —— 我们实测 4.19 上是 task_blocks_on_rt_mutex 那条（gl12g 的 KP 一致）
+· "链没走到"的常见原因：栈帧没被后续同线程调用覆盖 ⇒ waiter 字段是随机值/活值
+```
+
+### QEMU 实测（m2，probe29）
+```
+AC#1/#2 task=0xffff80007ad6dcc0 pbo=0xffff00000a403c38
+        words = 1,0,0,1,0,0,<task>,<lock>,0x78,0     ← 活 waiter（不是我们的 0xdead…cc）
+AC#3   words[0] = pbo（RB_CLEAR_NODE 后的自身）
+日志：只有 [m2] main 的行，**没有 [m2] W WAIT_REQUEUE_PI=** ⇒ W 的 wait 尚未返回
+⇒ 没有返回就没有 sigreturn 喷涂 ⇒ 链读到的是活的 waiter（与观测完全一致）
+```
+### 下一轮（明确）
+```
+1) 修 W 的 wait：用 **相对超时 + FUTEX_CLOCK_REALTIME**（或先试短超时 100ms）并**在调用前后都打印**
+   ⇒ 确认 wait 能按时返回（这是能否喷涂的前提）
+2) W 返回后立刻 raise → park；再用 H 线程 lock chain 触发链
+3) 若 wait 仍不返回，改用信号打断（SIGUSR1 发给 W 自己）作为出口
+```
