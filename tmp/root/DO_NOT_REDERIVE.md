@@ -2902,3 +2902,35 @@ pselect 落点标定：G12_STAMP_PS=1 G12_PS_MARK=1 G12_PS_N=640（on-stack）
      · 若仍为 0/garbage ⇒ pselect 也盖不到，改用 G12_STAMP_SM 的 nm 窗口 + 自定义深度 syscall
 之后按标定值写 pc/right/left/task/lock ⇒ 期望 *(selinux_enforcing)=0
 ```
+
+## A209 MARK 标定也失败 + 新判读：`lock==0` 更像「刚被 rt_mutex_init_waiter 初始化、尚未 armed」
+
+### KP1607 原始（G12_PS_MARK=1, G12_PS_N=640, sched_setattr 触发）
+```
+Unable to handle kernel NULL pointer dereference at address 0x0
+pc : _raw_spin_trylock+0x1c      lr : rt_mutex_adjust_prio_chain+0x2d4
+x0 : 0x0   x1 : 0x0   x4 : 0x0   x8 : 0x3   x9 : ffffffc0f9d5adc0
+KP 里 "dead0000" 仅 2 次（且不在该 waiter 上）
+```
+### 判读（与源码逐行对齐）
+```
+rt_mutex_init_waiter() 恰好把 waiter 写成：tree_entry/pi_tree = RB_CLEAR_NODE(self)、
+                                          task = NULL、lock = NULL、prio = 0
+adjust_prio_chain 在「未 armed 的 waiter」上的完整走法：
+  [2] waiter = pbo（非 0）✓
+  [3] next_lock(=rt_mutex_adjust_pi 读到的 waiter->lock = NULL) == waiter->lock = NULL ✓ 通过
+  [4] lock = waiter->lock = **NULL**
+  [5] raw_spin_trylock(&lock->wait_lock) ⇒ 解引用 NULL ⇒ **正是本 KP 的崩溃**
+⇒ pbo 指向的是一块**刚被初始化、尚未 armed** 的 rt_waiter
+⇒ 说明 W 当时很可能**又进了一次 futex_wait_requeue_pi**（或 pbo 指向的栈槽被新一次 syscall 重新 init）
+   —— 这与"所有喷涂都被冲掉"的现象完全自洽
+```
+### 下一轮（先证伪再动手）
+```
+1) 给 w_thr 的每个 futex 调用加 mark（futex-enter / futex-exit，含返回值），
+   确认"stamp 之后到触发之前"W 到底有没有再进 futex；
+2) 若确认 W 又进了 futex ⇒ 改用「喷涂后立刻由 main 触发」并禁止 W 再进任何 syscall
+   （把 w_thr 的 cl_req 轮询也换成纯用户态自旋）；
+3) 若确认没再进 ⇒ pbo 指向的是别的栈槽：用 G12_PS_MARK/ G12_NM_FILL 逐个载体做 x0 oracle，
+   直到 x0 变成 0xdead…（此时 k 直接给出该载体相对 waiter 的偏移）。
+```
