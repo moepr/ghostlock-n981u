@@ -2378,3 +2378,30 @@ AC#1/#2 task=0xffff80007b3927c0 pbo=0xffff00000bdfbc38
 ⇒ 下一轮：在 QEMU 里 dump W 任务的 state（TASK_*）与 stack，确认它到底卡在哪个函数
    然后再决定用**信号打断**（kill(W, SIGUSR2) 带专用 handler）还是先 unlock target 让它返回
 ```
+
+## A181 RQ2 也是 -EDEADLK ⇒ 环未拆开，W 不返回；改用 gl12g 已验证的编排 + sigreturn 喷涂
+
+### m5 原始输出（QEMU）
+```
+[m5] main RQ1=-35     ← ghost 成立
+[m5] main RQ2=-35     ← **第二次 requeue 仍 EDEADLK**（环没拆开）
+[m5] main sched_setattr=0
+AC#1..4 pbo 同一地址，words=1,0,0,1,0,0,<task>,<lock>,0x78,0  ← 活 waiter（不是喷涂）
+AC#5    words[0]=pbo（RB_CLEAR_NODE 自身）
+```
+### 判读
+```
+在我们这个三线程拓扑里 O 阻塞在 chain（W 持有）、W 等 target（O 持有）⇒ 环始终存在
+⇒ RQ2 必然再返回 -EDEADLK ⇒ W 永不返回 ⇒ 永不喷涂
+gl12g 的 stage 用了 T1/T2 两个额外线程 + unlock 序列来拆环，使 RQ2 成功、W 返回
+⇒ **不要再自造最小程序**：把 sigreturn 喷涂接到 gl12g 已验证的 stage 上（它已有 G12_SIG_SPRAY）
+```
+### 下一轮（明确）
+```
+QEMU 跑 glf（mid2）＋环境：
+   G12_SIG_SPRAY=1
+   G12_SIG_PC=0xdead0000000000cc G12_SIG_RIGHT=0 G12_SIG_LEFT=<只读靶>
+   G12_SIG_LOCK=<可写零锁> G12_SIG_PRIO=0
+并用 probe29 断 rt_mutex_adjust_prio_chain，看 pbo 指向的 10 字是否变成我们的 payload
+（若变成 ⇒ 喷涂成功覆盖 ⇒ 下一步即可写 selinux_enforcing）
+```
