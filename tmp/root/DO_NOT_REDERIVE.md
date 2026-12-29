@@ -4303,3 +4303,51 @@ G12_STAMP_FX3=1：nfds=64 ⇒ 每组 8B、6 组共 0x30 ⇒ 只覆盖 bits+0x00.
     并给 X.lock = 假锁、X.task = 0（不会被 wake）⇒ rt_mutex_top_waiter 恒一致
  另一条：把 G12_CLEAN1 的 X 布局搬进 FX1（X@bits+0x88，prio=50 < waiter 的 110）
 ```
+
+## A305–A308（round 1077）：★★★ 修掉"红黑位反了"的致命 bug；得到第一次**完全不崩**的运行
+
+### A305 `__rb_is_black(pc) = pc & 1`（我长期把颜色位搞反）
+```
+include/linux/rbtree_augmented.h:  #define __rb_color(pc) (pc & 1) ; __rb_is_black(pc) = __rb_color(pc)
+⇒ 以前写 (target-8)|1 其实是 **BLACK** ⇒ case1 里 rebalance = parent ⇒ 进入 ____rb_erase_color
+   ⇒ 这就是 KP1672/1683 里 `rb_erase_cached+0x200`（NULL+0x30）崩溃的真因
+修复：pc = target-8（bit0=0 = RED）⇒ rebalance=NULL ⇒ 不进再平衡
+```
+
+### A306 ★ 第一次"完全不崩"的运行（RED + leftmost=0）
+```
+脚本输出（runc.sh）：
+  md5=4009f944...      rc=124（timeout 收尾，进程没崩）
+  marks: rq1=-35 w_ret=0 w_retd=0 dt0=939 dtw=250
+         fx1-stamped ok
+         walk-sched tid=13408 ret=0 errno=0 nice=19
+         comm='glfZ          ← comm 未被改（说明这一次链没走到 erase）
+  NEW == OLD（无新 KP）⇒ 内核稳定、无 oops
+⇒ 「RED + leftmost=0」是一套**安全**的基线，可以反复迭代
+```
+
+### A307 为什么很多轮"没走到 erase"：`[6] if (lock == orig_lock) ⇒ -EDEADLK`
+```
+rt_mutex_adjust_pi(): next_lock = waiter->lock;  →  adjust_prio_chain(..., orig_lock = next_lock)
+链里 [4] lock = waiter->lock（同一个）⇒ [6] `lock == orig_lock` 成立 ⇒ ret=-EDEADLK 直接返回
+⇒ 想走到 [7] 必须让 orig_lock != waiter->lock，或让链从别的入口进来（owner 非 0 的 [10] 续走）
+```
+
+### A308 owner=&init_task（rel 0x2baf980）会把链推过 [9]，但随即撞 top_waiter 断言
+```
+G12_FX1_OWNER_REL=0x2baf980 跑出：kernel BUG at rtmutex_common.h:60
+  x3 = ffffff8021c83d28（我们的假锁）  x8 = 0  x0 = 1
+⇒ 链确实续走了，但某次 rt_mutex_top_waiter(<另一个 lock>) 的 leftmost->lock != lock
+⇒ 下轮：把这个"另一个 lock"钉死（在 [11]/[12] 前后各下一发不同的 leftmost 组合对比）
+```
+
+### A309 下轮最短路径（基于 A306 的安全基线）
+```
+1) 保留 RED + leftmost=0（安全基线），只改 owner 的取值做 A/B：
+   owner=0（不走到 [7]）/ owner=init_task（走过去但 BUG）——已做
+2) 让 [6] 的 `lock == orig_lock` 不成立的最干净办法：
+   把 waiter->lock 设成"假锁2"（orig_lock 记的是真锁或 NULL），而假锁2 里 owner=init_task
+   ⇒ [6] 通过、[7] 执行、[10]-[12] 干净退出
+   （需要确认 adjust_pi 抓 next_lock 的时机——W 的喷涂必须早于 main 的 sched_setattr，已满足）
+3) 得到"写了 + 不崩"之后，立刻切 target=g_task+0x7f8 做 cred 指针写
+```

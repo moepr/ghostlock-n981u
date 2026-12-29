@@ -74574,3 +74574,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - **悬垂状态下 waiter->lock 内核留的是 NULL**（KP1681：trylock(NULL)）⇒ 必须自造假锁。
 - 新增 FX3 最小覆盖载体（nfds=64，只写 tree 三字段）。
 - 下轮：假锁 leftmost 指向窗口内假 waiter X（X.lock=假锁）以满足 rt_mutex_top_waiter 一致性。
+
+
+## round 1077（A305–A309）
+- ★修掉颜色位反了：`__rb_is_black(pc)=pc&1`，以前 |1 是黑 ⇒ 进了再平衡才崩（KP1672/1683 的 +0x200）。改成 RED。
+- ★RED + leftmost=0 得到**第一次完全不崩**的运行（sched_setattr ret=0、无新 KP），但 comm 未改 ⇒ 链在 [6] `lock==orig_lock` 提前 -EDEADLK 返回。
+- owner=&init_task 可把链推过 [9]，但撞 rtmutex_common.h:60；下轮用“假锁2 作 orig_lock + owner=init_task”打通。
