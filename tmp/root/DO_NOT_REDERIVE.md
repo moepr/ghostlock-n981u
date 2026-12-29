@@ -3431,3 +3431,33 @@ walk9.py：按 pid==B的tid 定位任务（pid@0x448），dump 其 0x300..0xa00 
           ⇒ 那个唯一偏移就是 pi_blocked_on，深度 = val & 0x3fff（R3 要求的 WAITER_DEPTH）
 （注意这只是 QEMU 内核的深度；设备要用 target_c1q_419.h 的 0x8f8 与之对照看是否同构）
 ```
+
+## A239–A240（round 1055）
+
+### A239 为「写 task->cred」预置两个开关（已编译 glf.d1=8b0975b8）
+```
+G12_R1_PC_CUR=<off>      → g_pc = g_cur + off   （写 task_struct 内字段，如 cred@0x7f8 ⇒ pc=g_cur+0x7f0）
+G12_R1_RIGHT_CRED=1      → g_right = g_cred_addr（假 cred 载体地址；载体线程负责填）
+新增全局 g_cred_addr
+```
+
+### A240 QEMU 测量链的未解现象（记录，不再深挖）
+```
+自造 PI 链 init：main 持 PI 锁、线程 B 阻塞、sched_setattr(B) 返回 0（链被驱动 ✓）
+但 gdb 遍历 init_task.tasks（66 项）里**没有 B 这个线程**（全部 pid==tgid，且没有 pid=B的tid）
+  · pid/tgid 偏移已用 vmlinux.fidelity 类型信息核对（0x448/0x44c），kthreadd pid=2 读数正确
+  · 说明"B 不在链表"不是偏移错
+⇒ 该 QEMU/内核组合下线程任务链表行为异常（或 gdb 读到的任务是快照），
+  且 vmlinux.fidelity 与设备**不同构建**（A238），故该测量对判据 A/B 无增量 ⇒ 暂停
+```
+
+### 判据 B 的现状与卡点（写下来避免重复绕圈）
+```
+想写 *(task->cred) = fake_cred，fake_cred 必须含**可读的** user_ns（getuid 会解引用）
+⇒ 必须先有"读"才能复制真实 cred 的 user/group_info/security
+⇒ 读的入口：sysctl .data 指针劫持（值是"可写地址"才满足我们写原语的约束）
+   —— 但要 leak 就需要把 .data 指向目标（RO/普通内存），与"值必须可写"冲突
+   ⇒ 需要先找一个 **既在可写内存、又能被内核填上真实指针** 的结构（例如 loggers[]/nf_conntrack 等）
+   这与参考仓库的 boot_id→loggers 做法一致（他们的值 &loggers[0][0] 就是 .bss 可写地址）
+下一步：查我们内核里 loggers[] / nfulnl_logger 的偏移（syms 里有的话），按同法实现读通道
+```
