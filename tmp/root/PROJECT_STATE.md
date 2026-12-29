@@ -74652,3 +74652,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - /proc/<tid>/syscall 给的是用户态 sp（0x7bd0…），不能当内核栈基 ⇒ 该路线作废。
 - 在 RQ1 之前插任何额外 syscall/延时都会破坏三任务环（5/5 r1-failed；去掉即恢复 rq1=-35）。
 - 下一步：perf 采样加 exclude_user=1，提高内核栈基泄漏精度。
+
+## round 1090（A349–A352）
+- exclude_user=1 让 perf 采样变差（4/4 崩）⇒ 已回退。
+- ★ 用 A323 同款二进制重跑仍崩 ⇒ A323 的「写落地+不崩」是运气、不可按需复现。
+- 三种失败指纹已归档（喷涂未落地 / top_waiter 一致性 / defex 后 syscall）。
+- 下轮：真正接上 FX1 填充标记量化落点正确率，再决定"持续喷涂"或"timeout 悬垂"。
