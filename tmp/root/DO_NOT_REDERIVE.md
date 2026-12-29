@@ -4791,3 +4791,29 @@ W   ：等 go → pselect 补喷 1 次（把 clobber 成 -64 的 uid 清 0）→
    而不是"喷完就停"；配合 main 单次触发
 3) 若正确率高但 ② 频发：改用参考实现的 timeout 悬垂（waiter 不在真锁树里）
 ```
+
+## A353–A355（round 1091）：★★ 泄漏过滤条件修正；干净写**再次复现**（但仍非 100%）
+
+### A353 采样过滤条件本来就错了
+```
+原：if ((ip >> 40) == 0xffffff && (sp >> 40) == 0xffffff)
+⇒ 0xffffff 前缀同时包含 **vmalloc(0xffffff80…，内核栈在这里)** 与 **线性映射(0xffffffc0…，task_struct 等)**
+⇒ 票选会被非栈样本污染
+改：if ((ip >> 40) == 0xffffff && (sp >> 32) == 0xffffff80)   /* 只留 vmalloc ⇒ 只留内核栈 */
+```
+
+### A354 修正后**干净写复现了一次**（第 2 次尝试）
+```
+marks: r1-start | rq1=-35 w_ret=0 w_retd=0 dt0=943 dtw=250 | trig-loop n=1 done | comm_self=' | r1-single-done
+up=92（设备存活）
+⇒ comm_self 为空 = 写落地；trig-loop done + 设备存活 = 链干净退出 ✓
+⇒ 与 A323 同性质的成功，但这次是**改动后第 2 次尝试就复现**
+```
+
+### A355 cred 变体（child≠0）仍 0/N
+```
+KP1752（cred 尝试）：_raw_spin_trylock  x3 = d6c4b1e07b24a9e5（垃圾）
+⇒ 仍是"喷涂未落到 waiter"，不是 DEFEX
+另：把泄漏样本加到 40000、票数门槛 40，也没改善（4/4 崩）
+⇒ 说明失败不是票数不够，而可能是**某些轮次内核栈的 waiter 偏移/路径不同**（例如 futex 走了别的分支）
+```

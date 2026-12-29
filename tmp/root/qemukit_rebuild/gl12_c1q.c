@@ -2391,7 +2391,9 @@ static void leak_own_stack(void)
             unsigned char *q = (unsigned char *)h + sizeof(*h);
             uint64_t ip = *(uint64_t *)q; q += 8 + 8;
             uint64_t sp = *(uint64_t *)q;
-            if ((ip >> 40) == 0xffffffULL && (sp >> 40) == 0xffffffULL) {
+            /* ★A353: 原过滤 (x>>40)==0xffffff 同时放过线性映射(0xffffffc0…)与 vmalloc(0xffffff80…)；
+             * 内核栈在 vmalloc ⇒ 必须 (sp>>32)==0xffffff80 才是栈，否则票数会被 task_struct 之类污染 */
+            if ((ip >> 40) == 0xffffffULL && (sp >> 32) == 0xffffff80ULL) {
                 unsigned long b = sp & ~0x3fffUL; int k;
                 for (k = 0; k < nc; k++) if (cand[k] == b) break;
                 if (k == nc) { if (nc < 32) { cand[nc] = b; cnt[nc] = 0; nc++; } else { tail += h->size; continue; } }
