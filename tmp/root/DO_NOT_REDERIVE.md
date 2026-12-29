@@ -1694,3 +1694,31 @@ pe.sample_regs_intr=(1<<19)|(1<<20)|(1<<21)|(1<<31 /*SP*/)|(1<<32 /*PC*/);
    （fs 0x00/0x08/0x10/0x20/0x40 是否真的落到 waiter+0x10/0x18/0x20/0x30/0x38）
 3. 之后 owner 一旦可控 ⇒ [10] get_task_struct(owner) / [11] dequeue_pi(owner,waiter) 即受控写
 ```
+
+## A159 ★★★★★★★★★★ 设备真实 WAITER_DEPTH = 0x3b18（三份 KP 交叉验证；此前用的 0x3c38 是 QEMU 的）
+
+### 方法：直接用设备 KP 的寄存器
+在 `[5] raw_spin_trylock` 崩溃点，`x4` 恒为 `sp + 0x188` 且是内核栈地址 ⇒ **x4 = waiter 指针**
+```
+KP1570 (fill 0xdead…abc8):  sp=0xffffff80243bb990  x4=0xffffff80243bbb18  → x4-栈基 = 0x3b18
+KP1571 (用户页 0x2000000000): sp=0xffffff80220db990  x4=0xffffff80220dbb18  → 0x3b18
+KP1572 (每槽编码):           sp=0xffffff801fa53990  x4=0xffffff801fa53b18  → 0x3b18
+（栈基 = sp & ~0x3fff：0x243b8000 / 0x220d8000 / 0x1fa50000）
+```
+### 结论
+```
+设备（W 线程 futex 路径）：waiter = 栈基 + **0x3b18**
+   waiter->lock     = 栈基 + 0x3b50 = buf + 0x28   ✔ 与 A132 的 fs+0x40 标定一致
+   pselect 缓冲起点  = 栈基 + 0x3b28 = waiter + 0x10 ✔
+⇒ 之前 G12_SR 用 0x3c38（QEMU 值）偏了 0x120，导致自引用假锁指到未覆盖区域 ⇒ trylock 死循环
+⇒ 已把 gl12_c1q.c 的 G12_SR 常量改为 0x3b18
+```
+### 仍未解（下一轮）
+```
+改常量后，G12_SR_LOCK=毒值 仍无 KP（rc=3），而 G12_PS_MARK（每槽编码）能崩在 fs+0x40
+⇒ 说明"内容为全零的 SR payload"与"全毒 MARK payload"之间还有行为差异：
+   MARK 时 waiter 的其它字段（task/prio/pi_tree/deadline）也被涂成毒值，
+   可能正是这些字段让链走到了 [5]（例如 [3] 的某个判断）
+   ⇒ 下一轮：SR 模式改为"先按 MARK 填毒，再覆盖关键字段"，逐步逼近，
+      或者直接用 MARK 的 payload 做为基线，只改 lock 为毒/合法值做 A/B 对比
+```
