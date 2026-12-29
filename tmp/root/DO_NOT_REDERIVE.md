@@ -2009,3 +2009,32 @@ t122: [start] uid=0 → [mark] leak-start → kaslr slide=... → 之后在 90s 
       rt_mutex_adjust_prio_chain（QEMU 里 stage 需要更长时间：leak + 线程 + requeue）
 ⇒ 下一轮把 gdb 窗口拉到 240s，或先用 G12_SKIP_LEAK=1 跳过泄漏直接进 stage
 ```
+
+## A169 pselect 映射已解析（解析解）+ sendmmsg 通道到达 waiter 但基数待标定
+
+### pselect 覆盖范围（用公开模型 + 我们实测反推，自洽）
+```
+设备：pselect 缓冲起点 = waiter + 0x10（由 A132 的 fs+0x40→lock 反推）
+全局字 0..4  = in 组(fs 0x00..0x27)   → waiter 字 2..6 (left / pi.pc / pi.right / pi.left / task)
+全局字 5..9  = out 组(fs 0x40..0x67)  → waiter 字 7..11 (lock / prio / deadline / …)
+⇒ fs+0x40 → 全局字 5 → waiter 字 7 = lock ✔ 与 A132 完全一致
+⇒ **waiter 字 0(pc)/1(right) 在 buf−0x10/−0x08，pselect 覆盖不到**（写原语必须另找通道）
+```
+
+### sendmmsg(msg_name) 通道实测
+```
+KP1577（G12_STAMP_SM=1 G12_NM_BASE=0x48，字段值全 0）：
+   x0 = 0x0000000000000080 被当 lock 解引用（pc=_raw_spin_trylock+0x1c，lr=+0x10c）
+   ⇒ **通道确实到达 waiter**（lock 被写成 0x80，是 nm 缓冲里的某个字），只是基数偏了
+
+KP1578（每字段不同标签 aa…40/48/50/58/60）：
+   fault at 0x00373fa5a5eda900，lr=+0x2d4、调用栈 remove_waiter→cleanup_proxy_lock
+   ⇒ 仍是"清理路径"抢走，且值已错位 ⇒ 需要先把主链固定下来再标定基数
+```
+
+### 下一轮（顺序明确）
+```
+1) 先用 G12_SKIP_RQ2=1（不唤醒 W）+ sched_setattr 驱 walk，把"主链"路径固定下来
+2) 用"一字段一标签"扫 NM_BASE ∈ {0x40,0x48,0x50,0x58}，一次一个值，直到 fault 地址出现我们的标签
+3) 基数确定后回到写原语：pc=0/right=0/left=只读靶 ⇒ 期望 "write to read-only memory"
+```
