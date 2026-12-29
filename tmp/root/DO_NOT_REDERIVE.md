@@ -1871,3 +1871,40 @@ G12_PC_ABS=0xdead…cc G12_R1_LEFT=0xffffff800a4e5200(只读靶) G12_RIGHT_ABS=0
 ⇒ rc=3 无 KP ⇒ 说明这条 stamp 路径（sendmmsg/msg_name）默认并未被使用
 ⇒ 下一步：先确定 stamp_waiter() 默认走哪条路径（打印 g_soff_base/长度），再用对应开关
 ```
+
+## A164 ★★★★★★★★ MCAST 落点标定完成（buf+0xb8 ↔ waiter->lock ⇒ waiter = buf+0x80）；写语义已在 QEMU 验证
+
+### 设备 KP1575（G12_TAGS 每槽标签）
+```
+Unable to handle kernel NULL pointer dereference at virtual address 00000000000000b8
+pc : _raw_spin_trylock+0x1c/0xa0     lr : rt_mutex_adjust_prio_chain+0x10c/0x858
+sp : ffffff802f043990                x4 : ffffff802f043b18      ← waiter = 栈基+0x3b18（第三次验证）
+x0 : aa000000000000b8                ← 标签 buf+0xb8 落到 waiter->lock
+```
+⇒ **MCAST gsr 缓冲的映射就是 STAMP_OFF base=0x80**：
+```
+buf+0x80 → waiter+0x00 (tree.pc)
+buf+0x88 → waiter+0x08 (tree.right)
+buf+0x90 → waiter+0x10 (tree.left)   ← 写目标
+buf+0xb8 → waiter+0x38 (lock)        ← 本 KP 实证
+```
+
+### QEMU 写语义验证（probe25 注入）
+```
+inject: pc=0xdead0000000000cc, right=0, left=0xdead0000000000bb, lock=empty_zero_page
+→ Unable to handle kernel paging request at virtual address dead0000000000bb
+   pc : rb_erase_cached+0x31c   lr : rt_mutex_adjust_prio_chain+0x154
+⇒ 写落在 **left 指定的地址**，值为 pc  ⇒ ***(left) = pc 语义成立**
+```
+
+### 顺带修掉的一个硬编码
+```
+MCAST 主通道里 left 原本写死 0（line 1774）⇒ 已改为 G12_LEFT_ABS 可控
+```
+
+### 设备只读靶未崩的结论
+```
+lock 用了 empty_zero_page ⇒ [5] trylock 需可写；该页很可能在页表里是只读的
+⇒ trylock 失败 → cpu_relax(); goto retry → 死循环（无崩溃、无写）
+⇒ 下一步：换一个**确定可写且为 0**的内核位置作 fake lock（例如 init_stack 页尾）
+```
