@@ -2456,6 +2456,8 @@ static int run_stage(uint64_t pc, uint64_t right)
      * 用途：让写入值本身是栈上的假结构体地址 ⇒ file_systems = pc 即指向我们的假结构体 */
     { const char *_ps = getenv("G12_R1_PC_SB");
       if (_ps && _ps[0]) g_pc = g_stack_base + (uint64_t)strtoull(_ps, NULL, 0); }
+    { const char *_tsb = getenv("G12_TASK_SB");   /* \u2605A230: \u5fc5\u987b\u5728\u6808\u6cc4\u6f0f\u4e4b\u540e\u624d\u80fd\u7b97\uff08main \u91cc g_stack_base \u8fd8\u662f 0\uff09 */
+      if (_tsb && _tsb[0]) g_task = g_stack_base + (uint64_t)strtoull(_tsb, NULL, 0); }
     g_zero_val  = g_stack_base + 0x200;
     g_zero_tgt  = g_stack_base + 0x208;
     g_lock = g_fake_lock;
