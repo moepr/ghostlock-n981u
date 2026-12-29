@@ -44,9 +44,9 @@ void _start(void)
 {
     long p = sc6(SYS_mmap2,0,4096,3,0x21,-1,0);
     if (p<0 && p>-4096) { put("mmapfail\n",9); sc(SYS_exit,1,0,0); }
-    u32 *L=(u32*)p, *M1=(u32*)(p+64), *M2=(u32*)(p+128), *L2=(u32*)(p+192);
+    u32 *L=(u32*)p, *M1=(u32*)(p+64), *M2=(u32*)(p+128), *L2=(u32*)(p+192), *L3=(u32*)(p+320);
     volatile u32 *rdy = (volatile u32*)(p+256);
-    *L=*M1=*M2=*L2=0; *rdy=0;
+    *L=*M1=*M2=*L2=*L3=0; *rdy=0;
     long w = sc(SYS_fork,0,0,0);
     { char m[16]; int n=0; long e=w; m[n++]='w';m[n++]='='; if(e<0){m[n++]='-';e=-e;} m[n++]=(char)('0'+(e/100)%10); m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); }
     if (w==0) {   /* W: 先持 M2，再 WAIT_REQUEUE_PI(L2 -> L) */
@@ -91,10 +91,9 @@ void _start(void)
       { char m[16]; int n=0; long e=r; m[n++]='r';m[n++]='1';m[n++]='='; if(e<0){m[n++]='-';e=-e;}
         m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); } }
     *L2 = 0;
-    *L  = 0;      /* A273: 与 64 位 stage 一致 —— 让内核认为 L 空闲，RQ2 才能把锁交给 W */
-    ms(80);
+    ms(80);   /* A275: 不碰 L（避免污染 T1 的 PI 状态）；RQ2 的 requeue 目标改成空闲的 L3 */
     { char m[32]; int n=0; m[n++]='r';m[n++]='d';m[n++]='y';m[n++]='='; m[n++]=(char)('0'+(*rdy&7)); m[n++]=' ';m[n++]='L';m[n++]='=';m[n++]=(char)('0'+(char)(*L&0xf)); m[n++]='\n'; put(m,n); }
-    { long r = sc6(SYS_futex,(long)L2,FUTEX_CMP_REQUEUE_PI,1,1,(long)L,0);
+    { long r = sc6(SYS_futex,(long)L2,FUTEX_CMP_REQUEUE_PI,1,1,(long)L3,0);
       { char m[16]; int n=0; long e=r; m[n++]='r';m[n++]='2';m[n++]='='; if(e<0){m[n++]='-';e=-e;}
         m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; put(m,n); } }
     for(;;){}

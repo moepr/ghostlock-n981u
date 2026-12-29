@@ -3931,3 +3931,27 @@ gl32b：W 持 M2→WAIT_REQUEUE_PI(L2→L)；T2 持 M1→等 M2；T1 持 L→等
 ⇒ 设备 reboot（up=45），但 dumpstate 没产出新 KP（硬崩/看门狗）
 ⇒ 说明这次 W 很可能真的返回并喷涂/触发了；KP 缺失需要下轮换手段（如 mdelay 或换触发对象）
 ```
+
+## A275/A276（round 1067）：32 位悬垂+触发成立；但 compat 喷涂未覆盖 waiter
+
+### A275 KP1659（32 位那次崩溃，原始）
+```
+gl32b:15831  Unable to handle kernel paging request at 0x1
+pc : _raw_spin_trylock+0x1c   lr : rt_mutex_adjust_prio_chain+0x2d4
+x0 = 1      x1 = 0     x8=3   x9=ffffffc084564c40
+Call trace: _raw_spin_trylock → adjust_prio_chain+0x2d4 → rt_mutex_adjust_pi → __sched_setscheduler
+KP 里 "aa0000" 命中 **0 次**
+⇒ ① 32 位（compat）下"悬垂 + sched_setattr 触发"链路 ✓（trace 就是我们的自触发）
+   ② 但 waiter->lock 读到 1（不是我们的标记）⇒ **compat 的 MCAST 喷涂没有覆盖到 waiter**
+      （compat 下 futex 与 setsockopt 的帧都变了，相对偏移不再是 0x80）
+```
+
+### A276 下一轮：测 compat 下两个帧的相对偏移
+```
+两条路：
+① 在 QEMU（自有内核 + gdb + nokaslr）里跑一个 32 位小测试：一个进程阻塞在
+   FUTEX_WAIT_REQUEUE_PI，另一个做 setsockopt(MCAST)，gdb 直接读出两个栈地址 ⇒ 得 DELTA
+   （Image.fidelity 是另一套 build，但同为 4.19 代码，DELTA 可迁移）
+② 设备侧扫描：把 264B 缓冲整片填成同一个标记 0xAA…，若 x0 变成 0xAA… 即说明覆盖到
+   （可再用"分段不同标记"逐步逼近真实偏移）
+```
