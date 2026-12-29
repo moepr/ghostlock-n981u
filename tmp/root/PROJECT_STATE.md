@@ -74521,3 +74521,16 @@ TB   wrote poison=0xdead0000000000aa -> W.pbo+0x38
 ```
 ⇒ **[7] 执行，rb_erase 以我们的左子为 child 写目标地址** ⇒ 判据 A 成立（QEMU）。
 设备侧缺口：pc 位于 waiter+0x00，pselect 覆盖不到（缓冲自 waiter+0x10 起）。
+
+## §二六八八（round 1011）：perf 采样打通（栈指针 + slide=0）
+
+### 实测
+```
+perf_event_paranoid=-1；perf_open rc=3
+ip=0xffffff800838c98c → syms: proc_sys_make_inode+0x8   ⇒ slide=0
+sp=0xffffff80362a3b30（内核栈）；x19=0xffffffc1b4e58f40（physmap/slab）
+```
+
+### 意义
+waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（lock = waiter+0x10，
+其 wait_lock/owner/waiters 全落在 pselect 覆盖区）⇒ [5]/[6]/[7]/[11] 可在完全可控的数据上执行。
