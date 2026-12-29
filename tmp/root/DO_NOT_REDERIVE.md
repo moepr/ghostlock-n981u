@@ -2405,3 +2405,30 @@ QEMU 跑 glf（mid2）＋环境：
 并用 probe29 断 rt_mutex_adjust_prio_chain，看 pbo 指向的 10 字是否变成我们的 payload
 （若变成 ⇒ 喷涂成功覆盖 ⇒ 下一步即可写 selinux_enforcing）
 ```
+
+## A182 ★★★★★★★★ sigreturn 字段映射修正（vregs[k] → waiter word k−3）+ lock 已被链读取
+
+### 关键证据（KP1585/1586）
+```
+KP1585（映射错时）：x0 = dead0000000000cc（我们的 SIG_PC 被当 lock）⇒ vregs[10] 落在 word 7(lock)
+KP1586（映射改成 vregs[3..12] 后）：
+  Unable to handle kernel paging request at virtual address ffffff800ac30248
+  x0 : ffffff800ac30248        ← 正是我们给的 SIG_LOCK（init_task.pi_lock）
+  pc : _raw_spin_trylock+0x1c   lr : rt_mutex_adjust_prio_chain+0x2d4
+  栈 dump：3ce0 / dead0000…cc / 0a4e5200 … 全部是我们 payload 的片段
+```
+### 结论
+```
+· sigreturn 喷涂**投递成功**，10 个字全部可控，且链确实读走了我们的 waiter
+· 正确的映射：vregs[k] → waiter word (k-3)
+    pc=vregs[3] right=4 left=5 pi.pc=6 pi.right=7 pi.left=8 task=9 lock=10 prio=11 deadline=12
+· 但 `init_task.pi_lock`(0xffffff800ac30248) 在这台机器上**不可访问**（疑 Samsung 数据保护/RKP）
+⇒ 需要换一个**确定可写**的假锁
+```
+### 下一轮
+```
+用 empty_zero_page 槽作假锁（0xffffff800a4e2000 + n*0x20；kona 移植的经验做法），
+pointer 形状：pc=0xdead…cc / right=0 / left=<只读靶>
+⇒ 若 trylock 成功且到达 [7]，期望 "write to read-only memory at <只读靶>"
+⇒ 那一步拿下后直接改 selinux_enforcing=0（判据 B 最短路径）
+```

@@ -2111,15 +2111,16 @@ static void *w_thr(void *a)
         { const char *_sp = getenv("G12_SIG_V0"); if (_sp && _sp[0]) g_sig_payload[0] = strtoull(_sp, NULL, 0); }
         /* ★A176: shift=10 ⇒ vregs[10..19] 对应 waiter word 0..9 */
         { const char *e;
-          e=getenv("G12_SIG_PC");   if(e&&e[0]) g_sig_payload[10]=strtoull(e,NULL,0);
-          e=getenv("G12_SIG_RIGHT");if(e&&e[0]) g_sig_payload[11]=strtoull(e,NULL,0);
-          e=getenv("G12_SIG_LEFT"); if(e&&e[0]) g_sig_payload[12]=strtoull(e,NULL,0);
-          e=getenv("G12_SIG_PIPC"); if(e&&e[0]) g_sig_payload[13]=strtoull(e,NULL,0);
-          e=getenv("G12_SIG_PIR");  if(e&&e[0]) g_sig_payload[14]=strtoull(e,NULL,0);
-          e=getenv("G12_SIG_PIL");  if(e&&e[0]) g_sig_payload[15]=strtoull(e,NULL,0);
-          e=getenv("G12_SIG_TASK"); if(e&&e[0]) g_sig_payload[16]=strtoull(e,NULL,0);
-          e=getenv("G12_SIG_LOCK"); if(e&&e[0]) g_sig_payload[17]=strtoull(e,NULL,0);
-          e=getenv("G12_SIG_PRIO"); if(e&&e[0]) g_sig_payload[18]=strtoull(e,NULL,0); }
+          /* ★A182: 实测 vregs[k] → waiter word (k-3)（设备 KP 证据） */
+          e=getenv("G12_SIG_PC");   if(e&&e[0]) g_sig_payload[3]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_RIGHT");if(e&&e[0]) g_sig_payload[4]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_LEFT"); if(e&&e[0]) g_sig_payload[5]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_PIPC"); if(e&&e[0]) g_sig_payload[6]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_PIR");  if(e&&e[0]) g_sig_payload[7]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_PIL");  if(e&&e[0]) g_sig_payload[8]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_TASK"); if(e&&e[0]) g_sig_payload[9]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_LOCK"); if(e&&e[0]) g_sig_payload[10]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_PRIO"); if(e&&e[0]) g_sig_payload[11]=strtoull(e,NULL,0); }
         raise(SIGUSR1);                             /* handler 改 vregs → 返回触发 rt_sigreturn */
         /* ★A176: raise 与 park 之间**不得有任何 syscall**（write/mark 会覆盖喷涂） */
         { int _dw = 0; fut(&_dw, 0 /*FUTEX_WAIT*/, 0, NULL, NULL, 0); }  /* park：val=0 与 word=0 匹配 ⇒ 真阻塞 */
