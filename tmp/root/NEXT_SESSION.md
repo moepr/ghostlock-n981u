@@ -788,3 +788,65 @@ glf: /data/local/tmp/glf  md5 7780b8bfd098341b3384415de39eda87（= 当前源码�
   G12_RIGHT_ABS=0xffffff800a32c620 G12_PC_ABS=0 G12_WPRIO=0 \
   G12_TASK_FROM_CUR=1 G12_DO_CLEANUP=1 G12_NO_V6=1 ./glf mid2
 ```
+
+# ===== 第 1000 轮（最终）交接：状态与精确下一步 =====
+
+## 一句话状态
+判据 A/B **均未达成**。但已把问题从"触发不可控、落点不明"推进到：
+**触发 1/1、waiter 落点精确标定（buf+0x40 == waiter->lock）、全字段可写**；
+当前卡点 = `rt_mutex_adjust_prio_chain` 在 **erase 之前**就返回。
+
+## 已确证的硬数据（附证据位置）
+```
+A117 IP_ADD_MEMBERSHIP 修复 ⇒ 触发 1/13 → 1/1
+A127 waiter->task 被当 task_struct* 用（fault = dead0000000008c8 = p+pi_lock@0x8c8）
+A131 pselect(320) 的 fd_set 落到 waiter 上（fill 值出现在 x0，pc=_raw_spin_trylock）
+A132 buf+0x40 == waiter->lock（每槽编码 0xdead…|off，x0=dead…0040）
+A133 QEMU: core_sys_select 的 stack_fds = 栈基+0x3cc8；设备 node = 栈基+0x3ce0
+A134 假锁 root→只读靶 仍无崩溃 ⇒ erase 未执行；owner/task/leftmost 四种组合均无崩溃
+```
+
+## 设备可用开关（glf，均验证同源）
+```
+触发/基础：G12_RIGHT_ABS / G12_PC_ABS / G12_WPRIO / G12_TASK_FROM_CUR / G12_DO_CLEANUP / G12_NO_V6
+pselect ：G12_STAMP_PS / G12_PS_N / G12_PS_FILL / G12_PS_MARK / G12_PS_WAITER / G12_PS_SELF /
+           G12_PS_ATOFF / G12_PS_ATVAL / G12_BUF_OFF
+waiter  ：G12_W_PC / G12_W_RIGHT / G12_W_LEFT / G12_W_TASK / G12_W_LOCK / G12_W_PRIO /
+           G12_W_OWNER / G12_W_OWNER_CUR / G12_W_ROOT / G12_W_LEFTMOST
+其它    ：G12_POISON_MANY / G12_POISON3 / G12_TASK_SET / G12_OWNER_SET / G12_SM_MARKS / G12_SM_SLOT
+```
+
+## 下一步（唯一路径：QEMU 断链，同版本 4.19.113）
+```
+1. 把 gl12g（含 pselect 与 H_B 触发）放进 initrd；先用已建好的 initrd_psl.cpio.gz 验证断点通路
+2. 在 rt_mutex_adjust_prio_chain 入口与 return 处各下一个断点，打印：
+     x0(task) / x1(requeue) / x2(orig_lock) / x4(orig_waiter)
+     lock->owner / lock->waiters.rb_node / lock->waiters.rb_leftmost
+     task->pi_waiters.rb_leftmost
+   并在返回后打印 ret（判断走了哪个 EDEADLK / requeue 分支）
+3. 对照 kernel/locking/rtmutex.c（QEMU 侧源码在 /root/glqemu/linux-4.19.113/）
+   定位链在 erase 前返回的那一行（大致 600–640 行区间）
+4. 据此调 waiter 字段（prio 110 / parent_color / pi_tree 三个字段）直到命中
+   rtmutex.c:665 的 rt_mutex_dequeue ⇒ 判据 A
+5. 判据 A 达成后 → 把 root/靶换成 cred 相关地址 ⇒ 判据 B
+```
+
+## 判据 A 的最短可行路径提示
+```
+QEMU 已实测：core_sys_select 的 fd_set 在 栈基+0x3cc8，与设备 waiter(栈基+0x3ce0) 仅差 0x10
+⇒ QEMU 里可以直接用"扫描 buf 偏移"的方式找到让 orig_waiter == top_waiter 的字段组合，
+   不必再在设备上盲扫
+```
+
+## 交付与仓库
+```
+https://github.com/moepr/ghostlock-n981u   (public; main)
+本机文件：
+  tmp/root/PROJECT_STATE.md      研究日志（每步原始输出）
+  tmp/root/DO_NOT_REDERIVE.md    A1–A134 防重复清单
+  tmp/root/NEXT_SESSION.md       本文档
+  tmp/root/target_c1q_419.h      本机符号/结构偏移（kernel.bin + relocs.txt 验证）
+  tmp/root/qemukit_rebuild/      源码与 gdb 脚本
+QEMU 侧（186:/root/glqemu/）：Image.fidelity / vmlinux.fidelity / initrd_psl.cpio.gz /
+  probe.py / psrun.sh / walk.py / walkrun.sh
+```
