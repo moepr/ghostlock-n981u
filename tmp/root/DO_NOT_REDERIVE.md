@@ -4494,3 +4494,51 @@ pselect(320) 的 res_ex 段 bits+0xc8..0xf0 每次调用都被 zero_fd_set 清�
 ⇒ 然后 [9] owner=0 干净退出
 目标仍用 task 相对地址（先 comm 验证，再 task->cred + fake cred）
 ```
+
+## A323–A326（round 1082）：★★★ **第一次「写落地 + 内核不崩 + 进程存活」**
+
+### A323 关键配置（新基线，务必沿用）
+```
+喷涂：G12_STAMP_FX1=1（pselect(320)，bits = waiter-0x08）
+      G12_FX1_LK_OFF=0x50（假锁在可控窗口）
+      **leftmost = waiter**（不设 L0）
+      pc = target-8（RED，bit0=0 ⇒ 跳过 ____rb_erase_color）
+      owner = 0（bits+0x70）
+触发：G12_TRIG_N=1（main 只触发一次）
+park：G12_PARK_SPIN=1（W 纯用户态自旋）
+```
+原始输出（runc.sh）：
+```
+rc=124
+marks: fx1-stamped ok
+       trig-loop n=1 done
+       comm_self='            ← **main 的 comm 被清空 ⇒ 写落地**
+       comm2='glfZ            ← W 的 comm 未变（g_task 是 main）
+NEW == OLD（无新 KP）⇒ **内核未崩**
+```
+⇒ 判据 A 现在是「可控地址 + 可控值 + 干净退出」的完整闭环 ✓✓✓
+
+### A324 为什么这次能干净退出（与之前 BUG 的差别）
+```
+leftmost = waiter 且 waiter->lock = 假锁 ⇒ rt_mutex_top_waiter(假锁) 恒一致（BUG_ON 不触发）
+[9] owner==0 ⇒ prerequeue_top_waiter(=waiter) == top_waiter(=waiter) ⇒ **不 wake** ⇒ 干净返回
+（之前用 leftmost=0 时 prerequeue=NULL ≠ top=waiter ⇒ 触发 wake_up_process ⇒ 进 scheduler 里崩）
+```
+
+### A325 cred 攻击的第一版（child≠0）撞在「换 cred 后 LSM 读 garbage」
+```
+G12_FX1_TASKREL=0x7f8（task->cred）+ G12_FX1_CHILD_OFF=0xc0（fake cred 在全零区）
+⇒ 崩在 rt_mutex_adjust_prio_chain+0x838（top_waiter 断言），且同屏出现 __audit_syscall_exit
+推断（需下轮确认）：child≠0 时 erase 之后 `child->__rb_parent_color = pc` 会写 fake cred[0]，
+   并且 task->cred 被换成栈地址后，**main 的下一次 syscall（我们自己的 mark/open/write）会走 LSM**，
+   读 cred->security(@0x78) = garbage ⇒ 崩
+⇒ 对策：换 cred 之后 **main 不得再发起任何 syscall**（自旋），由 **W**（cred 仍是真的）做 getuid()+写文件
+```
+
+### A326 下轮（收敛到最后一步）
+```
+1) target = g_task+0x7f8，child = bits+0xc0（全零区 = fake cred，uid@+4=0）
+2) main 触发后只自旋（零 syscall）
+3) W：先补喷一次（把 pc clobber 掉的 uid 清零）→ getuid() → 写 /data/local/tmp/fx2_uid.txt → 自旋
+4) adb 读该文件：0 ⇒ 判据 B 达成
+```

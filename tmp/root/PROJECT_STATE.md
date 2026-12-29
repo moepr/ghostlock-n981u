@@ -74605,3 +74605,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 我的 rel 偏移算错 8MB（panic_on_oops 应为 0x2bb6bc8）。
 - ★ 修正后仍 translation fault ⇒ **syms.txt/kernel.bin 与运行内核不符**，绝对符号地址全部作废；只用活指针派生地址。
 - 下轮：假锁搬进 pselect 的全零区 bits+0xd0（all-zero mirror），目标用 task 相对地址。
+
+
+## round 1082（A323–A326）
+- ★★★ 第一次「写落地 + 内核不崩」：RED + leftmost=waiter + owner=0 + LK_OFF=0x50 + TRIG_N=1 + PARK_SPIN（comm_self 空、无新 KP）。
+- 机制：leftmost==waiter 让 top_waiter 恒一致；[9] prerequeue==top ⇒ 不 wake ⇒ 干净退出。
+- cred 第一版（child≠0）崩在 top_waiter/audit 路径；推断换 cred 后 main 不能再 syscall，需由 W 负责 getuid+写文件。
