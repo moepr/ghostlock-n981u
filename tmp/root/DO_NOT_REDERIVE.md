@@ -4734,3 +4734,27 @@ W   ：等 go → pselect 补喷 1 次（把 clobber 成 -64 的 uid 清 0）→
 ⇒ /sdcard/gl_base.txt 读回是空白（写入可能失败）⇒ 下轮改为同时写 <base> 与 <bits> 两行，
    并与 KP 的 x3 对照，确认 perf 泄漏是否偶发指错栈
 ```
+
+## A346–A348（round 1089）：/proc syscall 泄漏**给的是用户态 sp**；插在 RQ1 前会破环
+
+### A346 /proc/<tid>/syscall 不是内核栈泄漏
+```
+原始输出（marks）：proc-leak sp=7bd05817f0 base=7bd0580000
+⇒ 0x7bd0… 是**用户态**栈指针（/proc/pid/syscall 打印的是 pt_regs 里的用户 sp/pc）
+   ⇒ 用它当 g_stack_base 后，喷涂打到用户地址，崩溃时 x0 = 0x7bd0583d28 ✓ 与预期一致
+⇒ **这条路作废**；内核栈基仍需 perf 采样
+```
+
+### A347 插桩位置也会破环
+```
+把 /proc 读取放在 RQ1 之前 ⇒ 5/5 次都是 r1-failed（环没形成）
+去掉它 ⇒ rq1=-35 立刻恢复 ✓
+⇒ 该阶段插入任何额外 syscall/延时都会改变 W/T1/T2 的阻塞顺序（环对时序极敏感）
+```
+
+### A348 现状与下一步
+```
+· 唯一可用的内核栈基来源仍是 perf 采样（tid 级 + 双次一致校验）
+· 下一步改进 perf 采样精度：pe.exclude_user = 1（只采内核 IP/sp，去掉用户态样本的干扰）
+· 另：G12_SKIP_LEAK=1 会改变时序（少了 12000 次 getpid 的延时）⇒ 不可随意关
+```

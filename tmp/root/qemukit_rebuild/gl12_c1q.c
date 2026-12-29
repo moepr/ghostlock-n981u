@@ -2967,6 +2967,25 @@ static int run_stage(uint64_t pc, uint64_t right)
                             (g_t0_ms ? now_ms() - g_t0_ms : 0ULL),
                             (g_t_wq ? now_ms() - g_t_wq : 0ULL)); mark(_b); }
     if (r1 != -EDEADLK) { printf("[!] stage: requeue#1=%d\n", r1); ms(200); stage_cleanup(g_fs); return 1; }
+    if (getenv("G12_PROC_LEAK")) {   /* ★A347: 此刻 W 正阻塞在 futex ⇒ /proc/<tid>/syscall 的第 8 个字段是内核 sp
+                                      *   base = sp & ~0x3fff ⇒ 比 perf 采样可靠得多 */
+        char _pn[64], _bb[256]; int _f, _n = 0;
+        snprintf(_pn, sizeof _pn, "/proc/self/task/%d/syscall", (int)g_tid_w);
+        _f = open(_pn, O_RDONLY);
+        if (_f >= 0) { _n = (int)read(_f, _bb, sizeof _bb - 1); close(_f); }
+        if (_n > 0) {
+            unsigned long _v[10]; int _c = 0; char *_pp = _bb; _bb[_n] = 0;
+            while (_c < 9 && *_pp) { char *_ee; _v[_c] = strtoul(_pp, &_ee, 16);
+                if (_ee == _pp) break; _pp = _ee; while (*_pp == ' ') _pp++; _c++; }
+            if (_c >= 8) {
+                uint64_t _sp = (uint64_t)_v[7], _base = _sp & ~0x3fffULL;
+                char _m[112]; snprintf(_m, sizeof _m, "proc-leak sp=%llx base=%llx",
+                                       (unsigned long long)_sp, (unsigned long long)_base); mark(_m);
+                if (getenv("G12_PROC_BASE")) g_stack_base = _base;
+            } else mark("proc-leak short");
+        } else mark("proc-leak unreadable");
+    }
+
 
     /* 2011: G12_SKIP_RQ2=1 — do NOT wake W; keep it blocked so the trigger
      * walks a LIVE waiter (no paint). Used only to test whether the chain

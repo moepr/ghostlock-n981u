@@ -74646,3 +74646,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ DEFEX 挂在 **defex_syscall_enter**（syscall 入口）⇒ cred 换掉后 main 连 getuid() 都不能调；取证改由 W 读 /proc/<pid>/status。
 - 已实现 W 侧读 /proc 取证 + /sdcard/gl_base.txt 记录泄漏结果。
 - 本轮 8 次失败，最新 KP 是 _raw_spin_trylock（waiter->lock 无效）⇒ 失败点在喷涂落点，不在 DEFEX。
+
+
+## round 1089（A346–A348）
+- /proc/<tid>/syscall 给的是用户态 sp（0x7bd0…），不能当内核栈基 ⇒ 该路线作废。
+- 在 RQ1 之前插任何额外 syscall/延时都会破坏三任务环（5/5 r1-failed；去掉即恢复 rq1=-35）。
+- 下一步：perf 采样加 exclude_user=1，提高内核栈基泄漏精度。
