@@ -2557,3 +2557,32 @@ I[3:glf] pc : _raw_spin_unlock_irq  lr : rt_mutex_adjust_prio_chain+0x2e0  x0 : 
   ⇒ 试 G12_SKIP_RQ2=1 之外的另一种"静止化"：把 T1/T2 的收尾动作提前做完再喷涂
 · 或改用更直接的判据：喷涂后先让 sched_setattr 驱一次，看 KP 的 x0 是否等于我们 SIG_LOCK
 ```
+
+## A188 结构分析：lock=waiter+0x18 时 `owner` 与 `waiter->lock` 字段重合
+
+### 字段重合（用我们的映射 vregs[k]→word k−3）
+```
+lock = waiter+0x18：
+  lock+0x00 = waiter+0x18 = word3 = pi.pc   → vregs[6]  (wait_lock, 要 0)
+  lock+0x08 = waiter+0x20 = word4 = pi.right→ vregs[7]  (rb_node, 要 0)
+  lock+0x10 = waiter+0x28 = word5 = pi.left → vregs[8]  (rb_leftmost, 要 0)
+  lock+0x20 = waiter+0x38 = **word7 = waiter->lock 本身**（要指向假锁）
+⇒ owner 字段与 waiter->lock 重合：owner 恒等于假锁地址（非零）
+```
+### 后果
+```
+[6] owner(lock) = 假锁地址 ≠ top_task ⇒ 通过
+[9] owner ≠ 0 ⇒ 不早退
+[10] task = owner = **假锁地址**（一个栈指针）⇒ get_task_struct(栈地址) ⇒ 锁 *(栈+0x8c8) ⇒ **stall**
+⇒ 若想走"真实 task"路径，必须让 owner 落在**真实 task 指针**上；
+   但 owner 与 waiter->lock 重合 ⇒ 两个需求冲突 ⇒ **不能把假锁放在 waiter+0x18**
+```
+### 正确做法（下一轮）
+```
+把假锁放在 waiter+0x30（= word6 = task 字段附近）？同样重合。
+更干净：假锁 = waiter - 0x30（在 waiter 之前的喷涂区之外）→ 不行（不在喷涂区）。
+⇒ 采用 4.19.152 的做法：**假锁放 waiter+0x18，owner 就是真实 task**（他们不覆盖 task 字段），
+   但我们的喷涂会覆盖 word6…
+⇒ 折中：喷涂时把 word6 写成**泄漏到的真实 task**（W 的 task），而不是任意指针或自引用。
+   即 SIG_TASK 必须用**本次运行**的泄漏值（o58 里 cur=0xffffffc1bfa2bd00 是 W 的 current ✓）
+```
