@@ -1542,3 +1542,43 @@ pc 只影响 [7] 的 rt_mutex_dequeue 是否执行；而 [7] 之后紧接着的
    [7]/[11] 产生崩溃（pc=0xdead… 或 fault 在 zap 地址）
 4. 最终按 fops.c 的方案：skb 铺 fake_lock/fake_task + pipe 物理读写 ⇒ 改 cred
 ```
+
+## A155 ★★★★★★★★★ 设备实测：HB nice19 + 合法 lock ⇒ 链越过 [5]/[6] 执行 [7]（无崩溃，符合源码）
+
+### 两次设备实验的对照（都有原始输出）
+```
+① 全填充毒值（A131 复现）：
+   G12_PS_FILL=0xdead00000000abc8 G12_HB_NICE=19
+   KP: Unable to handle ... at dead00000000abc8
+       pc : _raw_spin_trylock+0x1c/0xa0   lr : rt_mutex_adjust_prio_chain+0x10c/0x858
+       x0 : dead00000000abc8
+   ⇒ [5] raw_spin_trylock(waiter->lock) 被我们 stamp 的值解引用 ✔
+
+② 合法 lock（empty_zero_page）+ pi_tree/left 清 0：
+   G12_PS_WAITER=1 G12_W_LOCK=0xffffff800a4e2000 G12_W_PC/RIGHT/LEFT/PRIO=0 G12_HB_NICE=19
+   rc=3，**无新 KP**
+```
+### ②为什么无崩（源码逐条对上）
+```
+[5] trylock(empty_zero_page+0)     → 可写、值为 0 ⇒ 成功
+[6] lock != orig_lock 且 owner(lock)=*(+0x20)=0 ≠ top_task ⇒ 通过
+[7] rt_mutex_dequeue(lock, waiter) → RB_EMPTY_NODE(waiter) 为真（pc 已 RB_CLEAR_NODE 成自身）⇒ 跳过 erase
+    但紧接着 **rt_mutex_enqueue(lock, waiter)**（不受 RB_EMPTY_NODE 限制）
+      → rb_link_node: *(lock+0x08) = waiter  ⇒ **把一个内核栈指针写进我们指定的地址**
+[9] owner(lock)==0 ⇒ prerequeue_top_waiter(0) == rt_mutex_top_waiter(0) ⇒ 不 wake ⇒ return 0
+⇒ 因此"无崩溃"是预期行为，而不是"链没走"
+```
+### ⇒ 设备上已经具备的能力
+```
+· [5] 用任意地址做 raw_spin_trylock（KP 可验证）
+· [7] 把 waiter 栈指针写进 *(lock+0x08)（不可直接读回验证，但源码路径确定）
+· lock 完全由 pselect 控制（fs+0x40 → waiter->lock，A132/A147 已证）
+```
+### 下一步（通往受控写）
+```
+按公开 PoC（A154）：让 lock 指向 **skb 里我们铺的假 rt_mutex**：
+  · 假 lock->owner(+0x20) = 假 task 指针（也在 skb 里）⇒ 链继续走到 [10]/[11]
+  · [11] 的 rt_mutex_dequeue_pi(task, prerequeue_top_waiter) 用 pi_tree 的 pc/left/right
+    （**pselect 全可覆盖**）⇒ 真正受控的"值+地址"写
+  · 代价：需要 heap 地址（skb 数据地址）+ 栈地址（waiter）两个泄漏
+```
