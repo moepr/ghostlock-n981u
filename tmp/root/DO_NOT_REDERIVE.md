@@ -3647,3 +3647,52 @@ C. ./glfZ rootd3 SKIP_R1
    G12_R3_PC_CUR=0x7f0 G12_R3_RIGHT_CRED=1   (task->real_cred)
    ⇒ oC.txt/gl12.log 里出现 uid=0 即判据 B
 ```
+
+## A251 ★★★（round 1058）：MCAST `-99` 的真正条件（设备实测，探针 so_mcast）
+```
+fam=2 grp=multi src=任意(含0/内核指针)  → block=0     ✓
+fam=0 grp=multi src=任意                → block=-1 errno=99   ← **必须是 AF_INET**
+grp 非多播                              → errno=22
+⇒ `gsr_source.ss_family`(buf+0x88) 必须 = 2
+
+而我们的 waiter = buf+0x80 ⇒ waiter+0x08 (tree_entry.rb_right) 正好覆盖 buf+0x88..0x8f
+⇒ **rb_right 的低 16 位被迫为 2** ⇒ 擦除时 child=...0002 ⇒ (b) 会写地址 2 ⇒ 必崩
+⇒ 结论：**MCAST 载体在本机不可能同时满足"校验通过"与"rb_right=0/受控"**
+   （参考仓库的 build waiter 在 gsr+0xa0，恰好躲开，所以他们的 CLEAN1 可行）
+
+### 另一个重要旁证：多次崩溃的 x0 都是 0（lock=NULL）
+```
+rt_mutex_init_waiter() 会把 lock 置 NULL ⇒ 说明这些 run 里被试链读到的 waiter 是"未 armed"的
+（要么 W 又进了 futex，要么读到的不是我们以为的那块）——这与 A209 的疑点一致，需专门证伪
+```
+
+## A252/A253（round 1059）：sigreturn 喷涂也没落地 ⇒ **疑似链走的不是我们涂的那块（A209 疑点升级）**
+
+### A252 已实现：sigreturn 版 CLEAN1（无字段校验）
+```
+G12_SIG_SPRAY=1 G12_SIG_CLEAN1=1 G12_SIG_SPIN=1
+  waiter = g_stack_base+0x3ce0 ；payload[w+3] 映射到 waiter word w
+  lk = waiter+0x50（wait_lock=0 / rb_root=&X / leftmost=&X / owner=g_cur）
+  X  = waiter+0xa0（prio=50 < 110）
+  缺省 pc/right 取 run_stage 的 g_pc/g_right（已带 slide）
+实测 marks：clean1-spray wa=0xffffff800c573ce0 lk=0xffffff800c573d30 X=0xffffff800c573d80 cur=0xffffffc1b01…
+⇒ 喷涂代码确实执行、地址算对
+```
+
+### A253 ★ 毒值判据：喷涂**没有**落到链读的 waiter 上
+```
+G12_SIG_PC=0xdead0000000000cc / G12_SIG_RIGHT=0xdead0000000001cc（A182 同法）
+KP1648: _raw_spin_trylock+0x1c  x0=0  x1=0      ← lock 仍是 0，不是毒值
+⇒ 与 A197 一致：**当前流程下 sigreturn 喷涂不覆盖 waiter**
+⇒ 而 `lock==0` 恰好等于 rt_mutex_init_waiter() 的结果 ⇒ **链读到的很可能是"刚被重新初始化、未 armed"的 waiter**
+   （A209 的假设：W 重进 futex，或 g_tid_w 指向的不是我们涂的那条线程）
+```
+
+### 下一轮（先证伪 A253，再谈写）
+```
+① 打印并核对 W 的 tid：w_thr 里 mark("W tid=%d")，main 触发前 mark("trig tid=%d", g_tid_w)
+② 触发后立刻读该 task 的 pi_blocked_on（用之前的 QEMU/设备侧 KP 方法不可行）⇒ 改：
+   在 W 里**不要**让它再进任何 syscall；确认 stamp 与触发之间 W 完全静止（已有 SIG_SPIN）
+③ 若确认链走的不是 W ⇒ 检查 sched_setattr 的目标 tid 是否等于 W 的真实 tid
+④ 若确认是 W 但 waiter 被重新 init ⇒ 说明 RQ2 之后 W 对 L 的 fixup 路径又碰了 rt_waiter（需读 futex.c 的 fixup_owner 分支）
+```
