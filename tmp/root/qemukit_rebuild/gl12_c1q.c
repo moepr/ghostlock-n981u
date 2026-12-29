@@ -153,7 +153,7 @@ static int g_sig_fill = 0;
 static unsigned long g_sig_payload[64];
 static void gl_sig(int sig, siginfo_t *si, void *uc_)
 {
-    unsigned long *v = (unsigned long *)((char *)uc_ + 0x1e0);
+    unsigned long *v = (unsigned long *)((char *)uc_ + 0x1d8);
     int i;
     (void)sig; (void)si;
     for (i = 0; i < 64; i++)
@@ -2109,9 +2109,20 @@ static void *w_thr(void *a)
         sigaction(SIGUSR1, &sa, NULL);
         g_sig_fill = getenv("G12_SIG_FILL") ? 1 : 0;
         { const char *_sp = getenv("G12_SIG_V0"); if (_sp && _sp[0]) g_sig_payload[0] = strtoull(_sp, NULL, 0); }
+        /* ★A176: shift=10 ⇒ vregs[10..19] 对应 waiter word 0..9 */
+        { const char *e;
+          e=getenv("G12_SIG_PC");   if(e&&e[0]) g_sig_payload[10]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_RIGHT");if(e&&e[0]) g_sig_payload[11]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_LEFT"); if(e&&e[0]) g_sig_payload[12]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_PIPC"); if(e&&e[0]) g_sig_payload[13]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_PIR");  if(e&&e[0]) g_sig_payload[14]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_PIL");  if(e&&e[0]) g_sig_payload[15]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_TASK"); if(e&&e[0]) g_sig_payload[16]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_LOCK"); if(e&&e[0]) g_sig_payload[17]=strtoull(e,NULL,0);
+          e=getenv("G12_SIG_PRIO"); if(e&&e[0]) g_sig_payload[18]=strtoull(e,NULL,0); }
         raise(SIGUSR1);                             /* handler 改 vregs → 返回触发 rt_sigreturn */
-        { char _b[64]; snprintf(_b, sizeof _b, "sig-spray done fill=%d", g_sig_fill); mark(_b); }
-        { int _dw = 0; fut(&_dw, 0 /*FUTEX_WAIT*/, 0x7fffffff, NULL, NULL, 0); }  /* park */
+        /* ★A176: raise 与 park 之间**不得有任何 syscall**（write/mark 会覆盖喷涂） */
+        { int _dw = 0; fut(&_dw, 0 /*FUTEX_WAIT*/, 0, NULL, NULL, 0); }  /* park：val=0 与 word=0 匹配 ⇒ 真阻塞 */
     }
     /* 2028: release M2 so W->pi_waiters holds ONLY H_B's waiter (leftmost). */
     if (getenv("G12_UNLOCK_M2") && !getenv("G12_NO_M2")) unlock_pi(&fs->M2);

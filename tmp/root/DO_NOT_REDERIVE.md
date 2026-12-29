@@ -2240,3 +2240,30 @@ vregs 的用户偏移 = ucontext + 0xA8 + 0x120 + 0x10 = **ucontext + 0x1D8**
       或扫描点的 sp/栈基判断有误
 ⇒ 下一轮：在该断点直接 dump 0x3800..0x3e00 区域并打印异常（目前 dump 代码抛异常被吞）
 ```
+
+## A176 ★★★★★★★★★★★ sigreturn 喷涂标定成功：shift=10，waiter 10 字全覆盖（QEMU + 设备双证）
+
+### QEMU（直接扫栈）
+```
+FUTEX sp=0x3e70 base=...；16KB 栈扫描：
+HITS: 0x3bf0=PAT+1, 0x3bf8=PAT+2, 0x3c00=PAT+3, … 0x3c48=PAT+0x1d
+⇒ vregs[0] 落在 0x3be8；QEMU waiter=0x3c38 ⇒ shift=(0x3c38-0x3be8)/8 = **10**
+```
+### 设备（KP1582，编码填充）
+```
+Unable to handle kernel paging request at virtual address dead000000000050
+x0 : dead000000000050     ← 我们的编码值，index = 0x50/8 = **10**
+lr : rt_mutex_adjust_prio_chain+0x2d4（remove_waiter→cleanup 路径）
+⇒ 设备上同样是 shift=10：**vregs[10] → waiter word 0 (pc)**，vregs[19] → word 9 (deadline)
+```
+### 载体字段映射（现在全部可用）
+```
+vregs[10] = tree.pc      vregs[11] = tree.right   vregs[12] = tree.left
+vregs[13] = pi.pc        vregs[14] = pi.right     vregs[15] = pi.left
+vregs[16] = task         vregs[17] = lock         vregs[18] = prio   vregs[19] = deadline
+```
+### 已加的开关（gl12_c1q.c）
+```
+G12_SIG_PC / RIGHT / LEFT / PIPC / PIR / PIL / TASK / LOCK / PRIO（全部写进 vregs[10..19]）
+重要：raise() 与 park 之间**不得有任何 syscall**（write/mark 会覆盖喷涂）——已删掉中间 mark()
+```
