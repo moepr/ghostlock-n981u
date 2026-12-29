@@ -1438,3 +1438,25 @@ pc 在 waiter+0x00，而 pselect 缓冲从 waiter+0x10 开始（A132/A147 的 re
    （例如槽位复用：M 再阻塞一次，rb_link_node 会把 pc 写成 parent=NULL、left/right=NULL；
      但解锁/唤醒路径又会 RB_CLEAR_NODE 把 pc 写回自身 ⇒ 需要"仍然阻塞时"的时间窗）
 ```
+
+## A152 排除：给 pselect6 传非 NULL sigmask **不改变** core_sys_select 的栈缓冲深度
+
+### 实测（QEMU，PS_MODE=1：sigmask 非空）
+```
+CS sp=0xffff0000095fbdd0 stack_fds=0xffff0000095fbcc8 d_sp=0x3dd0 d_fds=0x3cc8
+```
+与无 sigmask 时（A133：d_sp=0x3dd0, d_fds=0x3cc8）**完全相同**
+⇒ 该候选不能把缓冲推深 0x10 去覆盖 waiter+0x00(pc)/+0x08(right)
+
+### 投递原语的下一步候选（按可行性）
+```
+1. ppoll/do_sys_poll 的栈上 pollfd 数组（`stack_pps`）——量它在栈上的深度，
+   若比 0x3c38 更深（更靠近栈底）则能覆盖 waiter+0x00..+0x0f
+2. 自引用假锁：lock = waiter+0x10（psel 覆盖区内）⇒ lock 的
+      wait_lock(+0x00)←fs+0x00  owner(+0x20)←fs+0x20  rb_node(+0x08)←fs+0x08  rb_leftmost(+0x10)←fs+0x10
+   全部可控；但需要 waiter 的**绝对地址**（设备目前没有栈泄漏）
+3. 用槽位复用让内核自己把 pc 置成非自身：
+   M 回滚后再阻塞到某把锁 X 上 ⇒ rb_link_node 会把 pc 写成 parent，
+   若 X 的 waiters 树为空则 parent=NULL ⇒ pc=0 ⇒ RB_EMPTY_NODE 为假 ⇒ [7] 会执行真 erase
+   （关键：要抓住"waiter 仍处于阻塞、尚未被 RB_CLEAR_NODE"的时间窗）
+```
