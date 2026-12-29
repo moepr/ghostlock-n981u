@@ -5007,3 +5007,38 @@ ping 100% 丢包、adb No route to host（连续三轮未恢复）
 ping 100% 丢包 / adb No route to host（第四轮未恢复）
 ⇒ 真机实验继续等待；恢复后 `bash tmp/root/try_two.sh`
 ```
+
+## A375–A377（round 1100）：QEMU 里做「设计级注入验证」——链能走到 erase，但注入时机需早于 [2]
+
+### A375 新开关（为 QEMU 验证而加）
+```
+G12_SKIP_STAMP=1   —— 完全跳过喷涂（让 gdb 来做注入）
+G12_GDB_PAUSE=1    —— 触发前无限等待 g_pause_go（printf "[pause] ready addr=%p" 供 gdb 取地址）
+```
+
+### A376 第一次实验（在链入口注入，太晚）
+```
+inject.py：在 rt_mutex_adjust_prio_chain 入口（硬件断点）把 waiter 字段 + 假锁（栈内 stk+0x3e00）写进去
+原始输出：
+  CHAIN task=0xffff80007aefcf80 pbo=0xffff00000b79bc38 stack=0xffff00000b798000
+  INJECT waiter=0xffff00000b79bc38 lock=0xffff00000b79be00 target=0xffff00000b79bf00 (tid=1374)
+  ERASE_REACHED node=0xffff80007bb700d8 root=0xffff80007dfd8a30   ← 都是别的节点的 erase
+  （无 BUG，guest 里 sched_setattr ret=0）
+⇒ 注入发生在 adjust_pi 已抓 next_lock 之后 ⇒ [2] `next_lock != waiter->lock` ⇒ 静默退出
+   （与参考实现描述的 "attempt-1 no-write signature" 完全一致）
+⇒ 结论：注入必须发生在**触发之前**（W 还阻塞时）
+```
+
+### A377 第二次实验（先暂停再注入）受阻
+```
+用 ge.cpio.gz（/init = 小 wrapper，execve /glf 并带 env：SKIP_LEAK/SKIP_STAMP/SKIP_RQ2/GDB_PAUSE/TRIG_N）
+guest 日志只到：
+  Run /init as init process
+  [soff] STAMP_OFF base = 0x80
+  === gl12: GhostLock 4.19 -> mode 28 ===
+  [start] uid=0 euid=0 gid=0 egid=0
+  [mark] leak-start
+⇒ 卡在 leak-start 之后的"current task"探测（guest 里 perf 不可用）
+⇒ 下轮给 glf 加 G12_SKIP_CUR（跳过 current 探测，直接要求外部提供 g_task/g_stack_base），
+   或在 guest 里用 gdb 填 g_task
+```

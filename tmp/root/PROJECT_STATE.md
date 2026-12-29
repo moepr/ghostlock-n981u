@@ -74699,3 +74699,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 完成 R3 指定量测：QEMU 64 位 guest 的 WAITER_DEPTH = 0x3c38（断点法，原始输出已贴），
   已写回 tmp/root/qemukit_rebuild/target_c1q.h（新增 QEMU_WAITER_DEPTH 宏）；设备侧仍为 0x3ce0。
 - 设备 192.168.31.142 仍不可达（第四轮）。
+
+## round 1100（A375–A377）
+- 为 QEMU 设计验证新增 G12_SKIP_STAMP / G12_GDB_PAUSE。
+- 实验1（链入口注入）：能注入且无 BUG，但注入晚于 [2] ⇒ 静默退出（与参考实现描述一致）。
+- 实验2（先暂停再注入）：guest 里 glf 卡在 leak-start 之后的 current 探测（perf 在 guest 不可用）⇒ 下轮加 SKIP_CUR。
+- 设备 192.168.31.142 仍不可达。

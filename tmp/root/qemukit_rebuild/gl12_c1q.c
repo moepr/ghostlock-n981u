@@ -152,6 +152,7 @@ static volatile uint64_t g_fx2_bits, g_fx2_cred;
 static volatile int g_fx2_go, g_fx2_ok, g_fx2_uid = -12345;
 static volatile int g_fx_phase = 1;   /* ★A366: 1=装 cred，2=NULL 写 fake_cred+4 */
 static volatile int g_fx2_go2, g_fx2_ok2;
+static volatile int g_pause_go;   /* ★A375: gdb 暂停点（guest 验证用） */
 static volatile uint64_t g_fx_bits;
 static volatile int g_stamp_go, g_w_stamped, g_stamp_ret, g_stamp_errno, g_stamp_rr;
 /* ★A173: rt_sigreturn 512B FP/SIMD 喷涂载体（sigframe.vregs 在 user uc+0x1e0） */
@@ -1533,6 +1534,8 @@ static void ps_spray(uint64_t fill, long nfds) {
 
 static void stamp_waiter(void)
 {
+    if (getenv("G12_SKIP_STAMP")) return;   /* ★A375 */
+
     /* ★A158: 设备几何的自引用假锁：
      *   waiter = g_stack_base + 0x3c38（设备实测深度）
      *   缓冲从 waiter+0x10 起 ⇒ 用户 fs 偏移 = (waiter字段偏移 - 0x10) 经 40B/集合的重映射：
@@ -3130,6 +3133,11 @@ static int run_stage(uint64_t pc, uint64_t right)
                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
         { char _b[96]; snprintf(_b, sizeof _b, "fx1-verify mmap0=%p errno=%d", m0, errno); mark(_b); }
         if (m0 != MAP_FAILED) { *(volatile int *)0x100 = 0x1234; mark("fx1-verify WROTE@0x100"); }
+    }
+    if (getenv("G12_GDB_PAUSE")) {   /* ★A375: 给 gdb 留注入窗口 */
+        printf("[pause] ready addr=%p\n", (void *)&g_pause_go); fflush(stdout);
+        { for (;;) { if (g_pause_go) break; __asm__ __volatile__("yield" ::: "memory"); } }
+        printf("[pause] released\n"); fflush(stdout);
     }
     if (getenv("G12_TRIG_N")) {   /* ★A310: 边喷涂边触发 —— 反复 sched_setattr，抢 TOCTOU 窗口 */
         int _m = atoi(getenv("G12_TRIG_N")), _i; struct { unsigned int size, policy;
