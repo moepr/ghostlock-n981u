@@ -2118,6 +2118,11 @@ static void *w_thr(void *a)
           e=getenv("G12_SIG_PIPC"); if(e&&e[0]) g_sig_payload[6]=strtoull(e,NULL,0);
           e=getenv("G12_SIG_PIR");  if(e&&e[0]) g_sig_payload[7]=strtoull(e,NULL,0);
           e=getenv("G12_SIG_PIL");  if(e&&e[0]) g_sig_payload[8]=strtoull(e,NULL,0);
+          if (getenv("G12_SIG_TASK_SLAB")) {   /* ★A186: owner 用泄漏的 current（slab 众数） */
+              unsigned long _t = g_cur ? g_cur : g_slab_cur;
+              if (_t) g_sig_payload[9] = _t;
+              { char _b[64]; snprintf(_b, sizeof _b, "sig-task cur=%#lx slab=%#lx", (unsigned long)g_cur, (unsigned long)g_slab_cur); mark(_b); }
+          }
           e=getenv("G12_SIG_TASK"); if(e&&e[0]) g_sig_payload[9]=strtoull(e,NULL,0);
           e=getenv("G12_SIG_LOCK_SB");   /* ★A184: lock = g_stack_base + off（默认 waiter+0x18） */
           if(e&&e[0]) g_sig_payload[10]=g_stack_base+(unsigned long)strtoull(e,NULL,0);

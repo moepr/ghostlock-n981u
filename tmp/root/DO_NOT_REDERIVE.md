@@ -2506,3 +2506,27 @@ KP1590: I[0:FinalizerWatchd] queued_spin_lock_slowpath+0x12c  x0 : ffffffc1f5267
 按 a71 文档：perf(PERF_COUNT_SW_CPU_CLOCK + PERF_SAMPLE_REGS_INTR) 在 __schedule 内取 **x27 = sp_el0 = current**
 ⇒ 写进 SIG_TASK，再跑 pointer 形状（pc=0xdead…cc / right=0 / left=只读靶 / lock=waiter+0x18 / owner=真 task）
 ```
+
+## A186 用泄漏的 current 作 owner 仍 stall；getenforce 未变（Enforcing）
+
+### 本轮实现
+```
+新增 G12_SIG_TASK_SLAB=1：owner(word6) = g_cur ? g_cur : g_slab_cur（perf 众数泄漏）
+payload：pc=&init_stack(0xffffff800ac00000, 低字节 0) left=selinux_enforcing(0xffffff800a4e5200)
+         right=0 lock=waiter+0x18(栈基+0x3b30) owner=泄漏 current
+（思路来自 alioth 4.19 阶段4：*(selinux_state)=&init_stack ⇒ enforcing=0）
+```
+### 设备结果（KP1591）
+```
+I[3:glf] pc : _raw_spin_unlock_irq  lr : rt_mutex_adjust_prio_chain+0x2e0  x0 : ffffffc1bfa2b688
+（与 A183/A184/A185 同一个 stall 签名）
+重启后 getenforce = **Enforcing**（未变）
+```
+### 判读
+```
+· 仍是"链持有某全局 spinlock 不放"的 stall（x0 是 slab 地址，非我们的栈假锁）
+· 说明链在更早/更晚的某一步拿到了**真实**锁（很可能来自 waiter->task 或 pi_tree 路径上的真实对象）并卡住
+· 下一步必须能"看到"卡在哪：设备上只能靠 KP 的寄存器与栈 dump，
+  ⇒ 建议：在 stall KP 里同时 dump 我们 payload 的 10 个字（从 sp 附近找 0xffffff800ac00000 / 0xffffff800a4e5200），
+    确认链到底读到的是我们的 waiter 还是别人的
+```
