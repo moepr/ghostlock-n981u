@@ -3364,3 +3364,27 @@ CLEAN1 的字段布局（lock@buf+0x00 / X@buf+0x30 / waiter@buf+0x80）在源�
    G12_WALK_SCHED=1 G12_SKIP_TRIGGER=1 G12_R1ONLY=1
    预期：设备存活 + marks 有 r1-single-done（干净写里程碑）
 ```
+
+## A237 符号可信性核对（排除"syms 地址错"的怀疑）
+```
+kernel.bin 在 syms 给出的 init_task(0xffffff800ac2f980) 处：
+  +0x000: 08 00 00 00 00 00 00 00   (thread_info.flags, state=0)
+  +0x800: "swapper\0"               (task->comm = init_task 的 comm) ✓✓
+⇒ syms.txt 与 kernel.bin 自洽、且 kernel.bin 来自本设备 boot.img
+⇒ 之前 init_task+0x8c8 的 "paging request" 是**那次 boot 的 slide≠0 却用了绝对地址**
+   （而 init_user_ns 那次是 slide=0 的 boot，所以 KDP 结论仍成立：user_ns 类被 KDP 摘除）
+```
+
+## 下一轮（设备回来后按序执行，全部现成）
+```
+1) 干净写自检（离线已用模拟器验证通过）：
+   G12_CLEAN1=1 G12_R1_PC_SB=0x2ff8 G12_R1_RIGHT=0 G12_TASK_FROM_CUR=1 \
+   G12_WALK_SCHED=1 G12_SKIP_TRIGGER=1 G12_R1ONLY=1
+   预期：设备存活 + r1-single-done
+2) 若 1) 通过 → 打假 cred：
+   * 需要一个"cred 载体线程"：它自泄漏自己的栈基、用 MCAST 涂层写一份 fake cred
+     （usage=大、uid/euid/fsuid=0、caps 全 1、security→假 blob{sid=1}），随后纯用户态自旋
+   * main 侧：*(g_cur+0x7f8) = cred_addr（值是栈地址 ⇒ 附带写落在载体缓冲里、安全）
+   * 进程内 getuid()/geteuid() == 0 即判据 B
+3) 若 RKP 拦 cred → 退 sysctl .data 指针劫持拿读窗口 → policydb 堆路线（z3s 已验证）
+```
