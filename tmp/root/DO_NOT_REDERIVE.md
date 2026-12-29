@@ -3752,3 +3752,41 @@ pc : _raw_spin_trylock+0x1c   x0=0  x1=0
 配置：G12_SIG_SPRAY=0（走 MCAST）、G12_CLEAN1=1 G12_FAM2=1 G12_SRC32=0xdeadbeef
       G12_R1_PC=0xdead0000000000cc G12_SELF_TRIG=1
 ```
+
+## A259–A261（round 1062）：★★★ 找到并修掉"喷涂被自己冲掉"的真凶
+
+### A259 真凶：stamp 之后我调了 `mark()`（open/write/fsync）⇒ 后续 syscall 的栈帧覆盖了刚涂的 gsr 区
+```
+证据 KP1653（G12_SELF_TRIG2，W 自触发 ⇒ dump 的是 W 的栈）：
+  Stack: (0xffffff80236b3ca0 to 0x...4000)
+  3ce0: 0000000000000001 0000000000000001 000000000000000e 0000000000000078
+  ...
+  3d18: 0000000000000001      ← 这就是 lock 字段读到的 1
+⇒ waiter 确实在 0x3ce0，但内容不是我们的载荷 ⇒ 被 stamp 之后的 mark() 冲掉
+修复：stamp 之后的 mark 全部改为 G12_STAMP_MARK=1 才启用
+```
+
+### A260 修完后：**载荷落地了**（KP1654）
+```
+_raw_spin_lock_irqsave ← try_to_wake_up ← wake_up_process
+  ← rt_mutex_adjust_prio_chain+0x828   ← [9] 的 wake
+  ← rt_mutex_adjust_pi ← __sched_setscheduler ← 我们的 sched_setattr
+x0 = 0x8c8 ⇒ top_waiter->task == NULL
+⇒ [5][6][7] 全过、erase 执行、走到 [9] ✓✓（这是本项目第一次在"死 waiter"路径上走这么远）
+```
+
+### A261 CLEAN1 的 `lock` 被默认分支覆盖（顺序 bug，已修）
+```
+KP1656: x1 = base+0x110 ⇒ lk = base+0x100（默认 g_lock），不是 CLEAN1 的 buf+0x00
+⇒ CLEAN1 块原本在 `*(buf+STAMP_OFF(W_LOCK)) = g_lock` 之前执行，被覆盖
+已把 CLEAN1 移到所有默认 payload 写入之后、FAM2 之前
+```
+
+### A262 结构性约束收紧（MCAST+FAM2 下 rb_right 必非零）
+```
+KP1656: x0(node)=base+0x3ce0 ; 故障地址 = deadbeef0ac20002 = (src<<32)|(mid<<16)|2
+⇒ FAM2 让 family=2 ⇒ waiter.rb_right 低 16 位恒为 2 ⇒ 擦除的 !tmp 分支会 str pc 到地址 2 ⇒ 必崩
+⇒ **MCAST(+FAM2) 无法用于受控擦除**（结构性，非 bug）
+   要么找"无字段校验且覆盖 0x3ca0..0x3d18"的载体（bind/semtimedop 等，待测）
+   要么改设计，让擦除走 !child 分支（要求 rb_right=0，与 family=2 冲突）
+```
