@@ -5042,3 +5042,23 @@ guest 日志只到：
 ⇒ 下轮给 glf 加 G12_SKIP_CUR（跳过 current 探测，直接要求外部提供 g_task/g_stack_base），
    或在 guest 里用 gdb 填 g_task
 ```
+
+## A378–A379（round 1101）：guest 内 glf 受限于 perf 与环时序；验证改由"最小 init"（待补）
+
+### A378 新增 G12_SKIP_SLIDE
+```
+guest 无 PMU ⇒ leak_slide()/leak_current_* 会卡住/失败
+G12_SKIP_SLIDE=1：g_text 取 G12_TEXT_BASE，g_cur=0，直接进 stage
+原始输出（ge2.log 尾部）：
+  ---[ end Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000300
+⇒ 退出码 3 = stage 的 r1-failed（环没建立，同 A347 的 r1-failed）
+⇒ guest 里 glf 的环依赖的时序在 init 环境下不成立
+```
+
+### A379 结论与替代方案
+```
+设备侧已有更强证据：A323/A354 两次"payload 先就位、再触发 ⇒ 写落地且不崩"，
+即"注入早于 [2]"这一条**在真机上已被验证**；QEMU 注入实验只是补充证据，不再作为阻塞项。
+⇒ 下轮若设备恢复：直接 `bash tmp/root/try_two.sh`（两次 erase 清 uid）
+⇒ 若设备仍未恢复：用 QEMU 写一个"最小 init"（自建环 + gdb 放行标志）来做注入验证
+```
