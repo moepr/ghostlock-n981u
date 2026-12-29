@@ -2187,3 +2187,34 @@ x1 : ffffff80149f0110
 ⇒ 下一轮：在 QEMU 里断 __arm64_sys_rt_sigreturn，打印 fpsimd 拷贝落点相对任务栈基的偏移，
    得到本机的 B_dist，再据此加 G12_SIG_SHIFT 把 payload 对齐到 waiter
 ```
+
+## A174 4.19 arm64 sigframe 布局（源码核对）+ sig1 测量程序在 raise 后死亡（待查）
+
+### 源码布局（arch/arm64/include/uapi/asm/{ucontext.h,sigcontext.h}）
+```
+struct ucontext {
+  unsigned long uc_flags;      // +0x00
+  struct ucontext *uc_link;    // +0x08
+  stack_t uc_stack;            // +0x10 (24B)
+  sigset_t uc_sigmask;         // +0x28 (8B)
+  __u8 __unused[1024/8-8];     // +0x30 .. +0xA8
+  struct sigcontext uc_mcontext;  // +0xA8
+};
+struct sigcontext { u64 fault_address; u64 regs[31]; u64 sp, pc, pstate; u8 __reserved[4096] @+0x118; }
+⇒ __reserved = ucontext + 0xA8 + 0x118 = **ucontext + 0x1C0**
+struct fpsimd_context { _aarch64_ctx head(8B); u32 fpsr; u32 fpcr; __uint128_t vregs[32]; }
+⇒ vregs = ucontext + 0x1C0 + 0x10 = **ucontext + 0x1D0**（我之前用 0x1E0，偏了 0x10）
+```
+
+### sig1 测量程序（QEMU）
+```
+程序：handler 改 vregs[0..63] = 0xAABBCCDDEEFF0011 + i → raise(SIGUSR1) → futex(FUTEX_WAIT) park
+结果：[sig1] start 打印后，gdb 断 __arm64_sys_futex 在 90s 内**未命中** ⇒ 进程在 raise 之后就没走到 futex
+（handler 写的是 ucontext+0x1E0，仍在 vregs 范围内，不应致死 ⇒ 需查：sigreturn 是否被拒 / 进程收到 SIGSEGV）
+```
+### 下一轮
+```
+1) 把 vregs 偏移改成 0x1D0（源码值），sig1 加 SIGSEGV handler 打印 si_addr 便于定位
+2) 重跑 QEMU 扫描测量（park 时扫栈找 0xAABBCCDDEEFF0011 → 得到 B_dist）
+3) 得到 B_dist 后：shift = (B_dist − 0x3b18)/8（设备）→ 加 G12_SIG_SHIFT 对齐喷涂
+```
