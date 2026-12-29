@@ -1761,3 +1761,47 @@ x25: ffffff8020533ce0   x0 : ffffff8020533ce0   x21: (lock)
 ⇒ 目前 erase 的走向由 pc（内核遗留）与 left（可控）决定；要变成"写指定地址"，
    需要让 pc 可控（或利用 pi_tree 路径的 [11]）
 ```
+
+## A161 ★★★★★★★★★★★ 公开链的写原语构造（搜索所得，直接可用）
+
+来源：`xyxdaily/pixel-ksu-root-cve` → `cves/cve-2026-43499-ghostlock/README.md`
+（Android 14/15 版，但其中 **pselect 覆盖栈 waiter + PI walk** 的机理与本机完全一致）
+
+### 原文关键段（逐条）
+```
+1) 回收 vehicle = core_sys_select() 的 256B stack_fds；PSELECT_ROUTE_NFDS=320
+   ⇒ 每 set 40B、共 240B，走栈路径；fd_set 第 N 个字 = 假 waiter 的字节偏移 N*8
+2) prepare_pselect_fdsets() 涂写：ex 字0=init_task、ex 字1=假 lock 指针、ex 字2=3
+3) 触发：
+   W: FUTEX_LOCK_PI
+   O: FUTEX_LOCK_PI
+   W: FUTEX_WAIT_REQUEUE_PI(..., &f_pi_target)
+   main: FUTEX_CMP_REQUEUE_PI(1,1,&f_pi_target)
+   W: pselect(320,&in,&out,&ex,{1s},NULL)      ← 覆盖已死栈帧
+   C: sched_setattr(waiter_tid, SCHED_BATCH nice 19)  ← **驱 walk**
+4) ★写原语不是 store，而是 **伪造 pi_tree_entry 的 rb-tree unlink**：
+     pi_tree_entry+0x00 (__rb_parent_color) = 假 file_operations 页
+     pi_tree_entry+0x08 (rb_right)          = &ashmem_miscs[0].fops
+   __rb_erase_augmented case1:
+     parent->rb_right = child          ← 落在攻击者自己的页里（无害）
+     child->__rb_parent_color = parent ← **把"假页指针"写进 &ashmem_miscs[0].fops**
+   ⇒ 效果 = 任意写：***(rb_right) = __rb_parent_color**
+5) 然后 try_cfi_stage 读回 ashmem_miscs[0].fops 校验 == 假页 ⇒ 用
+   configfs_bin_write_iter / configfs_read_iter 做任意读写 ⇒ pipe 物理读写 ⇒ patch cred
+```
+
+### 对我们设备的直接映射（几何已实测）
+```
+pi_tree.__rb_parent_color = waiter+0x18 = fs+0x08   ← 值（VALUE）
+pi_tree.rb_right          = waiter+0x20 = fs+0x10   ← 目标地址（TARGET）
+waiter->lock              = waiter+0x38 = fs+0x40
+fake lock->owner          = waiter+0x30 = fs+0x20
+⇒ 写原语 = ***(TARGET) = VALUE**，在 [11] 的 rt_mutex_dequeue_pi 里发生
+```
+### 下一步（判据 A 的“任意写”升级版，可设备验证）
+```
+把 pi.pc 设成 empty_zero_page（可读写、rb_parent 可解引用），pi.right 设成**只读靶**
+（例：selinux_enforcing 0xffffff800a4e5200）
+⇒ 若 [11] 执行，写只读页必 KP："write to read-only memory at 0xffffff800a4e5200"
+⇒ 这就是设备侧任意写的直接证据
+```
