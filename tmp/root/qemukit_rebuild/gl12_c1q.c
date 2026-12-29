@@ -1704,6 +1704,10 @@ static void stamp_waiter(void)
         /* 2137/2144: msg_name 128B 落在 waiter-0x48，用 +0x48 起的字段覆盖 waiter 的
          * tree_entry(pc/right/left)、pi_tree、task —— 否则 rb_erase 会崩 */
         memset(nm, 0, sizeof nm);
+        if (getenv("G12_NM_FILL")) {          /* ★A171: 每 8B 编码 nm 偏移，一次标定 sendmmsg 落点 */
+            int kk; for (kk = 0; kk + 8 <= 128; kk += 8)
+                *(uint64_t *)(nm + kk) = 0xdead000000000000ULL | (uint64_t)kk;
+        }
         nm[0]=2; nm[1]=0;                       /* AF_INET */
         {
             const char *_nb = getenv("G12_NM_BASE");
