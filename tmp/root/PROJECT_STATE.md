@@ -74554,3 +74554,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 假锁整体移入可控窗口 bits+0x50（owner 不再落在 res_* 结果区）；喷涂后加 g_w_stamped 同步。
 - **任意地址 NULL 写可观测成立**：KP1672 里 `Process` 行 comm 为空（靶 = task+0x800）。
 - 判据 B 剩余：fake cred（uid/euid=0 + user_ns@+0x88 有效 identity map）落地 + 指针写。
+
+
+## round 1074（A293–A296）
+- 设备 `getuid` 反汇编证实 **CONFIG_USER_NS 关闭**（只读 cred+4）⇒ fake cred 只需要 uid=0。
+- pselect 的 res_in/res_out = 传入位图 & 就绪掩码 ⇒ 可控区扩到 bits+0x00..0xc8。
+- 新增 `G12_STAMP_FX2`（写 task->cred + W 侧 getuid 回报）；KP1673 需重排 owner 位置。
+- 下一步走“不要求链存活”的两步：先零 panic_on_oops，再换 cred 并由 W 自计时报 getuid()。

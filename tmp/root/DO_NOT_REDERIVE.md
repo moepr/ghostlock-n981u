@@ -4187,3 +4187,43 @@ target 仍用 task->cred（g_task+0x7f8）或 real_cred(+0x7f0)，但 child≠0 
 备选更省事：找一个落点 ≈0x3d50、长度 ≥0x90 的载体（TCP_MD5SIG 216B / rt_sigqueueinfo 128B / recvmsg），
    把 fake cred(0x90B)+fake user_ns(0x20B) 整块放进去，pselect 只负责 waiter+假锁
 ```
+
+## A293–A295（round 1074）：★★ `CONFIG_USER_NS` 关闭 ⇒ fake cred 只要 uid=0；FX2 指针写已实现
+
+### A293 设备 `getuid` 反汇编：**完全不查 user_ns**
+```
+syms: __arm64_sys_getuid = 0xffffff80080d4bfc（kernel.bin 偏移 0x54bfc）
+机器码：
+  084138d5  mrs x8, sp_el0
+  08fd43f9  ldr x8, [x8, #0x7f8]      ← current->cred
+  080540b9  ldr w8, [x8, #4]          ← cred->uid  ★只读 +4★
+  1a880120  csel w0, w9, w8, eq       ← uid==-1 时用 overflowuid
+  c0035fd6  ret
+⇒ 没有 uid_map/user_ns 访问 ⇒ **CONFIG_USER_NS 关闭**
+⇒ fake cred **只需要 cred+4 == 0**，不需要假 user_namespace（推翻之前 A246 的必需品）
+```
+
+### A294 pselect 的 res_in / res_out 也是可控的（重要扩容）
+```
+core_sys_select: res_in = in 位图 & 就绪掩码；res_out = out 位图 & 可写掩码
+⇒ 只要所有 fd 都可读/可写（/dev/null），bits+0x78..0xc8 就完全由我们传入的 in/out 位图决定
+⇒ 可控总区扩到 bits+0x00..0xc8（200B），不再是"前 120B 可控 + 后面归零"
+```
+
+### A295 FX2：写 task->cred 的指针写已实现（G12_STAMP_FX2）
+```
+payload：tree.parent=(g_task+0x7f0)|RED、rb_right=fake_cred、rb_left=0、task=g_task、lock=假锁
+W 侧：触发后由 W 自己 getuid() 并把结果写共享内存，main 用 mark 打出来
+KP1673：崩在 adjust_prio_chain+0x304（owner 读到垃圾）⇒ 该次喷涂未落到 owner 位置，需重排
+KP1672（上一轮 FX1 的对照）：erase 里 `NULL+0x30` 读取崩，但 **comm 已被清空** ⇒ 写已落地、链没活到收尾
+```
+
+### A296 下一轮（不要求链存活的两步收尾，最稳）
+```
+Run A：target = panic_on_oops（NULL 写）⇒ 链即使 oops，panic_on_oops 已为 0 ⇒ 内核不死；
+       随后 adb 读 /proc/sys/kernel/panic_on_oops 验证是否为 0（这就是"写 + 存活"的双重证据）
+Run B：target = task->cred（fake cred，uid=0）；链若 oops 只杀触发线程，W 仍在自旋
+       ⇒ 让 W **自计时**（不依赖 main 信号）在 N 秒后自己 getuid() 并写文件
+       ⇒ adb 读该文件：0 ⇒ 判据 B 达成
+（若 Run B 里 W 因 pi_lock 残留而死锁，则回到"让链活到 [9] 收尾"的路线，需要 3 节点 case-3 payload）
+```
