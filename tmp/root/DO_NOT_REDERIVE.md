@@ -3153,3 +3153,39 @@ CONFIG_ALWAYS_ENFORCE=y ⇒ sel_write_enforce() 恒写 1，写 selinux_enforcing
   (ii) 或者走 z3s 的 policydb 路线（需读）；
   (iii) 或用假 task + fake lock(.bss) 让链干净返回，把"一次写"变成"可重复写"，再用多次写逐步搭出读原语。
 ```
+
+## A223（round 1049）：按同 build 参考改配方后的两个失败模式
+
+### 反汇编确认 [7]/[9] 的真实读写点（adjust_prio_chain）
+```
++0x32c add x1,x21,#0x10   ; x1 = lock+0x10 = &lock->waiters
++0x330 mov x0,x25         ; node = waiter
++0x334 bl rb_erase_cached
++0x33c str x25,[x25]      ; RB_CLEAR_NODE(waiter)
++0x348 str w10,[x25,#64]  ; waiter->prio = task->prio
++0x350 str x11,[x25,#72]  ; waiter->deadline
++0x354 ldr x13,[x1,#16]!   ; x13 = lock->waiters.rb_root.rb_node      ← 失败模式②的崩点
++0x360 ldr w11,[x13,#64]   ; entry->prio（在 tree 里下降）
+```
+⇒ lock 结构：`wait_lock@0`、`waiters@lock+0x10`（rb_root@+0x10、leftmost@+0x18）、`owner@lock+0x20`（与 A212 一致）
+
+### 失败模式①：payload 命中，但 `[9]` 的 wake 打到 init_task
+```
+KP(1620): try_to_wake_up+0x4c, x0 = ffffff800ac30248 ⇒ p = 0xffffff800ac2f980 = **init_task**
+原因：g_cur == 0（perf 泄漏失败）⇒ G12_FILL=TASK 填成 init_task ⇒ 其 pi_lock 页是洞 ⇒ 崩
+（与 §二二五四 记录的现象完全一致）
+```
+
+### 失败模式②：payload 没命中（lock 读到垃圾）
+```
+KP(1621): _raw_spin_trylock+0x1c  x0 = 0xb078e0c988bbfc00（垃圾 lock）
+⇒ MCAST 载体并非每次都能覆盖 waiter（成功率不稳定）
+```
+
+### 结论：现在离判据 B 只差两件事
+```
+① **让 g_cur 稳定非 0**（perf 泄漏）：root 流程里 leak_current_v4()/leak_current() 偶尔失败；
+   可加：失败就重试/换 v5/v6，或在失败时直接 abort 以免崩机（当前会带 0 进去）
+② **让 MCAST 命中率稳定**：每次 run 前确认 "stamp-done ret>=0" 且 register x0(node)=base+0x3ce0
+   （命中时 x0 必为 base+0x3ce0；未命中时 x0 是垃圾）
+```
