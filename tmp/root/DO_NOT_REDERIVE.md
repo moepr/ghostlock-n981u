@@ -4006,3 +4006,23 @@ QEMU 32 位（本轮）：waiter = 0x3c38
 ⇒ 还缺 "QEMU 32 位 gsr" 或 "QEMU 64 位 waiter" 才能算 DELTA；
    但注意 QEMU 内核与设备内核 .config 不同，DELTA 只能作方向参考
 ```
+
+## A279（round 1070）：QEMU 里 264B 拷贝不走 `__arch_copy_from_user`
+
+### 原始输出（硬件断点，无过滤 / 仅大拷贝）
+```
+无过滤：CPY#1..8 to=0xffff00000805be10 from=0xff83fe30 len=0x8 sp=0xffff00000805bde0   （全是 8 字节的无关拷贝）
+仅 len>=0x100：**一次都没有**
+```
+⇒ 结论：该内核里 `copy_from_user(&greqs, optval, 264)` 被编译器**内联**成定长的 ldp/stp 序列，
+   不经过 `__arch_copy_from_user` ⇒ 断点法量 gsr 不可行。
+
+### 替代量法
+```
+1) 反汇编 do_ip_setsockopt，定位 case 43（MCAST_BLOCK_SOURCE）分支，
+   找该分支里对 [sp,#imm] 的一串 stp（那就是 gsr 的 33 个 8 字节写）⇒ 取最低的 sp+imm 即 gsr 基址；
+2) 或者更实用：**不量了**，直接在设备上"扫描"——把 264B 缓冲按 8 字节分区，每区写不同的
+   唯一标记（0xAA…|off 已经如此），若某个 run 的 x0 变成标记 ⇒ 该区覆盖了 waiter.lock。
+   目前 32 位下 x0=1（未覆盖），说明 compat 下 waiter 不在 [gsr+4, gsr+0x108]；
+   可尝试**改变 gsr 深度**：例如用 32 位 `setsockopt` 的其他包装路径（ioctl? / 另一 socket level）
+```
