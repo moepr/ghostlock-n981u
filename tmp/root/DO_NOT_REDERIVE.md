@@ -2586,3 +2586,29 @@ lock = waiter+0x18：
 ⇒ 折中：喷涂时把 word6 写成**泄漏到的真实 task**（W 的 task），而不是任意指针或自引用。
    即 SIG_TASK 必须用**本次运行**的泄漏值（o58 里 cur=0xffffffc1bfa2bd00 是 W 的 current ✓）
 ```
+
+## A189 stall 的精确形态：两个 task 的 pi_lock 互等（x0 后缀 …c5c8 = task+0x8c8）
+
+### KP1595（原始）
+```
+I[3:glf]              pc : _raw_spin_unlock_irq  lr : adjust_prio_chain+0x2e0  x0 : ffffffc0e7c6c5c8
+I[7:Db-notification]  pc : queued_spin_lock_slowpath  lr : _raw_spin_lock  x0 : ffffffc1f535b4c8
+```
+### 判读
+```
+· 0x…c5c8 与 0x…b4c8 的后缀都是 **0x8c8** ⇒ 这两个地址 = task+0x8c8 = **task->pi_lock**
+  （且 0xffffffc0e7c6c5c8 - 0x8c8 = 0xffffffc0e7c6bd00，正好是我们 perf 泄漏过的 task 地址同段）
+· 即：glf 的链持有了 A 任务的 pi_lock 不释放，另一个任务要 B 任务的 pi_lock ⇒ 互等 ⇒ RCU stall
+⇒ 根因仍是"链把**假的/错的 task 指针**当 owner 用"，进入 [10] 后去锁 *(task+0x8c8)
+```
+### 结论（下一轮唯一正确的方向）
+```
+必须让 [9] 在**不触碰任何 task** 的情况下返回：
+   owner = 0（*(lock+0x20) == 0）⇒ 走 `if (!rt_mutex_owner(lock))` 分支
+   该分支会 `wake_up_process(rt_mutex_top_waiter(lock)->task)` —— 若 top_waiter 非空就会读其 task
+   ⇒ 必须让 top_waiter 为 NULL：即 [7] 之后 lock 的树里没有节点
+   ⇒ 用 **leaf 形状**（right=0/left=0）并让 [7] 的 enqueue 不发生？——enqueue 必然发生
+⇒ 因此只能：owner = 0 **且** 让 wake 的 task 也是 0（waiter->task=0）→ wake_up_process(NULL) 会崩但只崩一次
+   或者：owner = 真实 task（W 自己），让链按合法路径走完（4.19.152 的做法）
+   ⇒ 下一步：owner 用**本次运行泄漏到的 W 的 current**（G12_SIG_TASK_SLAB），且 lock 用全新零槽
+```
