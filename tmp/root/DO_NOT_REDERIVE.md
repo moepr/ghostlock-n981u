@@ -2858,3 +2858,47 @@ MCAST(264B)       ：A164 旧记录 buf+0xb8 ↔ waiter->lock（buf = waiter-0x8
    ⇒ 期望 *(selinux_enforcing)=0 ⇒ getenforce=Permissive（判据 B）
 4) 若仍偏高：改 G12_STAMP_ADJ（timex 208B，注释记深度 0x2a8）或自定义更深 syscall 的栈缓冲
 ```
+
+## A205–A208（round 1046）
+
+### A205 ★★★ 设备重启会**清空 `/data/local/tmp`**（本轮解释了两个长期谜团）
+```
+现象：reboot 后 `timeout 30 ./glf6 root > o84.txt` → rc=127（command not found），o84 为空
+      "设备上 glf 的 md5 从 750984fe 变成 8729dde7"、"o75/o76/o77 空输出 rc=0" 都是这个原因
+纪律补充：**每次设备重启后必须重推二进制并 md5sum**，否则一切"实验结果"都无意义
+```
+
+### A206 pselect 载体的容量约束（o72 失败的真正原因）
+```
+core_sys_select: size = ((nfds+63)/64)*8；kernel 用 stack_fds[256] 当 6*size ≤ 256
+  nfds=1024 ⇒ size=128 ⇒ 6*128=768 > 256 ⇒ **走 kmalloc，栈上没有喷涂**（o72 的 x0=0）
+  nfds=320  ⇒ size=40  ⇒ 240 ≤ 256 ✓（A131/A132 标定用的就是 320）
+  nfds=640  ⇒ size=80  ⇒ 240 ≤ 256 ✓（实测 stamp ret=160/162，可覆盖到 buf+0xEF）
+```
+
+### A207 ★★ H_B 触发**永远不可能写**（top_task=NULL ⇒ owner=0 被当成死锁）
+```
+task_blocks_on_rt_mutex() 调 rt_mutex_adjust_prio_chain(..., top_task = NULL)
+  ⇒ [6] `lock == orig_lock || rt_mutex_owner(lock) == top_task`
+      orig_lock = Bf；若假锁 owner = 0 且 top_task = NULL ⇒ **相等 ⇒ -EDEADLK ⇒ [7] 之前返回**
+实测（o85）：pselect 喷涂 ret=162 且 H_B 已阻塞，却**无崩溃无 stall**、getenforce 仍 Enforcing
+⇒ 要用 sched_setattr 触发（rt_mutex_adjust_pi ⇒ top_task = W，owner=0 合法通过）
+```
+
+### A208 sched_setattr 触发 + pselect 喷涂：仍在 [5] 拿到 NULL lock
+```
+KP1605（311s）: pc : _raw_spin_trylock+0x1c   lr : adjust_prio_chain+0x2d4   x0=0 x4=0
+                KP 里 a4e51f8 / a4e5200 命中 **0** 次
+⇒ pselect(nfds=640, BUF_OFF=0x3b10) 的缓冲**没有**落在 waiter 上（A131/A132 的 0x3b10 需重新标定）
+   waiter=base+0x3b18 本身仍由 1602/1604 的 x4 三次确认
+```
+
+### 下一轮（一步到位）
+```
+pselect 落点标定：G12_STAMP_PS=1 G12_PS_MARK=1 G12_PS_N=640（on-stack）
+  + sched_setattr 触发（G12_WALK_SCHED=1 G12_SKIP_TRIGGER=1）
+  ⇒ 崩溃时读 KP 的 x0（= waiter->lock）与 x8/x9：
+     · 若 x0 = 0xdead…|k ⇒ 缓冲盖到 waiter，k 直接给出 buf 绝对地址 ⇒ 定 BUF_OFF
+     · 若仍为 0/garbage ⇒ pselect 也盖不到，改用 G12_STAMP_SM 的 nm 窗口 + 自定义深度 syscall
+之后按标定值写 pc/right/left/task/lock ⇒ 期望 *(selinux_enforcing)=0
+```

@@ -1611,7 +1611,8 @@ static void stamp_waiter(void)
                 uint64_t bufabs = (uint64_t)g_stack_base + (uint64_t)boff;
                 uint64_t waiter = bufabs + 0x08;          /* buf+0x40 == waiter+0x38 */
                 uint64_t lk    = bufabs + 0x58;           /* å rt_mutex æ¾å¨ç¼å²å°¾é¨ */
-                *(uint64_t *)(fs + 0x08) = 0;                                   /* pc  = 0 (parent NULL) */
+                *(uint64_t *)(fs + 0x08) = getenv("G12_W_PC")   /* \u2605A205: pc 可指定（pc=TARGET-8 \u5076\u6570\u5373 red） */
+                    ? (uint64_t)strtoull(getenv("G12_W_PC"), NULL, 0) : 0;
                 *(uint64_t *)(fs + 0x10) = getenv("G12_W_RIGHT") ? (uint64_t)strtoull(getenv("G12_W_RIGHT"), NULL, 0) : g_right;
                 *(uint64_t *)(fs + 0x18) = 0;                                   /* left = 0 */
                 *(uint64_t *)(fs + 0x20) = 0; *(uint64_t *)(fs + 0x28) = 0; *(uint64_t *)(fs + 0x30) = 0;
@@ -1624,6 +1625,7 @@ static void stamp_waiter(void)
                     ? (uint64_t)strtoull(getenv("G12_W_ROOT"), NULL, 0) : waiter; /* waiters.rb_node(=root->rb_node 写点) */
                 *(uint64_t *)(fs + 0x68) = getenv("G12_W_LEFTMOST")
                     ? (uint64_t)strtoull(getenv("G12_W_LEFTMOST"), NULL, 0) : waiter; /* rb_leftmost â top waiter */
+                *(uint64_t *)(fs + 0x78) = 0;   /* \u2605A205: owner@lk+0x20 \u515c\u5e95\uff08\u8bbe\u5907 rt_mutex \u5e03\u5c40\u53ef\u80fd\u662f 0x18 \u6216 0x20\uff09 */
                 *(uint64_t *)(fs + 0x70) = getenv("G12_W_OWNER")
                     ? (uint64_t)strtoull(getenv("G12_W_OWNER"), NULL, 0)
                     : (getenv("G12_W_OWNER_CUR") ? g_task : 0);   /* owner */
