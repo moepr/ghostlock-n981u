@@ -1205,3 +1205,45 @@ A131 能命中，是因为顺序相反：
    （关键：next_lock 必须等于 stampe 的 waiter->lock —— 因为二者都从同一块内存读，天然相等）
 3. 若真到达 [7]，rb_erase 会用我们 stamp 的 tree_entry ⇒ 只读靶 fault = **判据 A**
 ```
+
+## A147 ★★★★★★★★★ 重大修正：fd_set 只拷贝 FDS_BYTES(320)=40 字节/集合 ⇒ 用户 fs 偏移与内核 buf 偏移**不是恒等映射**
+
+### 内核代码（4.19 fs/select.c core_sys_select）
+```c
+size = FDS_BYTES(n);                 /* n=320 ⇒ 40 字节 */
+get_fd_set(n, inp, fds.in);          /* __copy_from_user(buf+0,  user_in,  40) */
+get_fd_set(n, outp, fds.out);        /* __copy_from_user(buf+40, user_out, 40) */
+get_fd_set(n, exp,  fds.ex);         /* __copy_from_user(buf+80, user_ex,  40) */
+   ⇒ 内核栈缓冲 buf = 6×40 = 240 字节
+```
+用户侧我们传的是三个 64 字节的 fs/fs+64/fs+128，于是映射是：
+```
+内核 buf[0..39]   ← fs[0..39]
+内核 buf[40..79]  ← fs[64..103]      (fs 偏移 = buf 偏移 + 24)
+内核 buf[80..119] ← fs[128..167]     (fs 偏移 = buf 偏移 + 48)
+```
+### 重读 A132 的标定（这才是它的真实含义）
+```
+A132：把**每个 fs 槽**写成 0xdead…|fs_offset，KP 命中 x0=dead…0040
+⇒ 落在 waiter->lock 上的是 fs+0x40 这个槽 ⇒ 它被拷到内核 buf+0x28
+⇒ **waiter->lock 在 buf+0x28** ⇒ waiter = buf − 0x10
+⇒ 缓冲覆盖 waiter 的 [ +0x10, +0x80 )，即：
+      waiter+0x10(left)  ← buf+0x00 ← fs+0x00
+      waiter+0x18(pi_tree pc) ← buf+0x08 ← fs+0x08
+      waiter+0x30(task)  ← buf+0x20 ← fs+0x20
+      waiter+0x38(lock)  ← buf+0x28 ← fs+0x40   （A132 已证）
+      waiter+0x40(prio)  ← buf+0x30 ← fs+0x30
+      waiter+0x48(deadline) ← buf+0x38 ← fs+0x38
+   **waiter+0x00(pc)/+0x08(right) 在 buf 之前 ⇒ 覆盖不到**
+```
+### ⇒ 我之前所有 payload 的字段偏移都是错的（除 lock 恰好对了）
+```
+旧代码：pc@fs+0x08, right@fs+0x10, left@fs+0x18, task@fs+0x38, lock@fs+0x40, prio@fs+0x48
+正确：  left@fs+0x00, pi_tree@fs+0x08, task@fs+0x20, prio@fs+0x30, lock@fs+0x40, deadline@fs+0x38
+       （pc/right 无法经 pselect 写 ⇒ 想控 rb_right 必须换更深的原语或用自然值）
+```
+### 另一发现（本轮设备实验）
+```
+pw16 首跑：M REQ#1(L2->L)=0 ⇒ 没有 -EDEADLK ⇒ 因为 HB 尚未真正阻塞在 Bf 上就 requeue 了
+   ⇒ 必须等 W 进入 WAIT、HB 进入阻塞（各 ~300ms）后再 requeue
+```
