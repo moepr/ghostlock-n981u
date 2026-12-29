@@ -148,6 +148,17 @@ static volatile int g_t1_go, g_t1_owns_l, g_t1_blocked_m1;
 static volatile int g_t2_go, g_t2_owns_m1, g_t2_done, g_t2_ret;
 static volatile int g_w_owns_bf, g_w_owns_m2, g_w_queued, g_w_returned, g_w_ret;
 static volatile int g_stamp_go, g_w_stamped, g_stamp_ret, g_stamp_errno, g_stamp_rr;
+/* ★A173: rt_sigreturn 512B FP/SIMD 喷涂载体（sigframe.vregs 在 user uc+0x1e0） */
+static int g_sig_fill = 0;
+static unsigned long g_sig_payload[64];
+static void gl_sig(int sig, siginfo_t *si, void *uc_)
+{
+    unsigned long *v = (unsigned long *)((char *)uc_ + 0x1e0);
+    int i;
+    (void)sig; (void)si;
+    for (i = 0; i < 64; i++)
+        v[i] = g_sig_fill ? (0xdead000000000000UL | (unsigned long)(i * 8)) : g_sig_payload[i];
+}
 /* ★2189b：**setsockopt 之后绝不能再有任何 syscall**。
  * 曾经这里紧跟 printf("[mcast] …") / printf("[stamp] …") / fflush —— 那三次 write()
  * 的栈帧深度覆盖 ~0x140–0x300，正好把刚涂到 waiter(深度0x320) 上的 264 字节洗掉。
@@ -2091,6 +2102,17 @@ static void *w_thr(void *a)
         }
     }
     g_w_ret = r;
+    if (getenv("G12_SIG_SPRAY")) {                 /* ★A173: sigreturn 512B 喷涂 + park */
+        struct sigaction sa; memset(&sa, 0, sizeof sa);
+        sa.sa_sigaction = gl_sig; sa.sa_flags = SA_SIGINFO;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGUSR1, &sa, NULL);
+        g_sig_fill = getenv("G12_SIG_FILL") ? 1 : 0;
+        { const char *_sp = getenv("G12_SIG_V0"); if (_sp && _sp[0]) g_sig_payload[0] = strtoull(_sp, NULL, 0); }
+        raise(SIGUSR1);                             /* handler 改 vregs → 返回触发 rt_sigreturn */
+        { char _b[64]; snprintf(_b, sizeof _b, "sig-spray done fill=%d", g_sig_fill); mark(_b); }
+        { int _dw = 0; fut(&_dw, 0 /*FUTEX_WAIT*/, 0x7fffffff, NULL, NULL, 0); }  /* park */
+    }
     /* 2028: release M2 so W->pi_waiters holds ONLY H_B's waiter (leftmost). */
     if (getenv("G12_UNLOCK_M2") && !getenv("G12_NO_M2")) unlock_pi(&fs->M2);
     g_w_returned = 1;

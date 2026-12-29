@@ -2156,3 +2156,34 @@ core_uses_pid      0xffffff800b39d8ec   off 0x331d8ec
 core_name_size     0xffffff800ac702b8   off 0x2bf02b8
 ⇒ 判据 B 的最短路径：只写 4 字节到 selinux_enforcing（写原语一次就够）
 ```
+
+## A173 sigreturn 512B 载体已实现；首轮标定未命中（崩在 [7] 的 proxy waiter erase）
+
+### 已实现（gl12_c1q.c）
+```
+gl_sig() handler：把 user ucontext 的 sigframe.vregs（uc+0x1e0 起，64 个 qword = 512B）改成我们的值
+w_thr：WAIT_REQUEUE_PI 返回后（g_w_ret = r 之后）→ 装 handler → raise(SIGUSR1) → 返回触发 rt_sigreturn
+       → 再进入 FUTEX_WAIT park（冻结内核栈）
+开关：G12_SIG_SPRAY=1、G12_SIG_FILL=1（每 8B 编码 0xdead…|i*8 用于落点标定）、G12_SIG_V0=首个 qword
+```
+### 首轮 KP1581
+```
+Unable to handle kernel NULL pointer dereference at virtual address 0000000000000214
+pc : rb_erase_cached+0x20/0x3f8      lr : rt_mutex_adjust_prio_chain+0x330/0x858
+x0 : ffffff80149f3ce0   （node = 栈基+0x3ce0 ⇒ **proxy waiter**，不是我们的 0x3b18）
+x1 : ffffff80149f0110
+```
+### 判读
+```
+· 崩在 [7] 的 rb_erase（+0x330），node 是 requeue 的 proxy waiter（0x3ce0）
+· 没有出现任何 0xdead…|i*8 编码 ⇒ **512B 喷涂没有覆盖到 waiter**
+· 故障地址 0x214 与 KP1573 完全一致 ⇒ 这是"pc 很小"的确定性崩溃，不是我们的喷涂
+```
+### 下一步（量 sigreturn 的 B_dist）
+```
+公开资料给的公式：shift = (B_dist − waiter_off)/8，可控 L=0x200
+本机：waiter = SP0 − 0x358（SP0=0x3e70, waiter=0x3b18）
+⇒ 只要 sigreturn 的 B_dist ∈ [0x358, 0x558] 就能覆盖
+⇒ 下一轮：在 QEMU 里断 __arm64_sys_rt_sigreturn，打印 fpsimd 拷贝落点相对任务栈基的偏移，
+   得到本机的 B_dist，再据此加 G12_SIG_SHIFT 把 payload 对齐到 waiter
+```
