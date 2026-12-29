@@ -3388,3 +3388,46 @@ kernel.bin 在 syms 给出的 init_task(0xffffff800ac2f980) 处：
    * 进程内 getuid()/geteuid() == 0 即判据 B
 3) 若 RKP 拦 cred → 退 sysctl .data 指针劫持拿读窗口 → policydb 堆路线（z3s 已验证）
 ```
+
+## A238（round 1054）：QEMU 测量链打通 + ★QEMU 内核与设备不是同一构建
+
+### 设备
+```
+adb connect 192.168.31.142:5555 → No route to host（本轮多次）⇒ 仍需现场重启
+```
+
+### ★ QEMU guest 内核与设备内核**偏移不同**（重要）
+```
+gdb: file /root/glqemu/vmlinux.fidelity
+  p &((struct task_struct *)0)->tasks         = 0x348
+  p &((struct task_struct *)0)->pi_blocked_on = 0x6e8
+  p &((struct task_struct *)0)->comm          = 0x5f0
+  p &((struct task_struct *)0)->pi_lock       = 0x6c4
+  p &((struct task_struct *)0)->pid           = 0x448
+  p &((struct task_struct *)0)->state         = 0x18
+  p &((struct task_struct *)0)->stack         = 0x20
+设备（target_c1q_419.h / z3q 参考）: tasks 0x540、pi_blocked_on 0x8f8、comm 0x800、pi_lock 0x8c8
+⇒ **Image.fidelity 是另一套 .config 的构建**，QEMU 测量值不能直接搬到设备（只能验证方法/逻辑）
+```
+
+### 已打通的可复现测量流程（脚本已入库 `tmp/root/qemu_probe/`）
+```
+1) pi_init.c：main FUTEX_LOCK_PI 持锁 → 线程 B LOCK_PI 阻塞 → sleep(8) → sched_setattr(B,19)
+   实测 guest 串口：
+     [pi] main LOCK_PI ret=0 errno=0 (main owns F)
+     [pi] B tid=1378 entering LOCK_PI
+     [pi] TRIGGER sched_setattr(B)
+     [pi] sched_setattr ret=0 errno=0        ← 链确实被驱动
+2) initrd：cpio 只放 init（=pi_init）→ qemu -s -kernel Image.fidelity -initrd pi.cpio.gz -append "... nokaslr"
+3) gdb：file vmlinux.fidelity / target remote :1234 / interrupt /
+        source walkN.py / python walk("...")     ← 遍历 init_task.tasks（实测 66~68 个任务，comm 正常）
+4) 注意坑：`pkill -f qemu-system-aarch64` 会杀掉 ssh 自己（命令行含该串）；进程名被截断为
+   `qemu-system-aar`，必须用 `pkill -9 -x qemu-system-aar`
+```
+
+### 下一轮（把 R3 的量测做完，一次即可）
+```
+walk9.py：按 pid==B的tid 定位任务（pid@0x448），dump 其 0x300..0xa00 中所有落在自己栈内的指针
+          ⇒ 那个唯一偏移就是 pi_blocked_on，深度 = val & 0x3fff（R3 要求的 WAITER_DEPTH）
+（注意这只是 QEMU 内核的深度；设备要用 target_c1q_419.h 的 0x8f8 与之对照看是否同构）
+```
