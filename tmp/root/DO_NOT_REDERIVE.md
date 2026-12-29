@@ -4674,3 +4674,35 @@ x3 : ffffff8026a63d28（我们的假锁）  x8 : 0
    —— 若 child≠0 显著更容易撞 top_waiter，就改走"先用 NULL 写把 spec 清空再写指针"的两步法
 3) 若成功一次：main getuid() → W 写文件 → adb 读 0 ⇒ **判据 B 达成**
 ```
+
+## A340–A342（round 1087）：cred 换上已可**复现**；与 DEFEX 抢时间是最后一道坎
+
+### A340 第二次独立证实 cred 换上成功（KP1711）
+```
+defex[1]: credential violation [task=glfZ, filename=/data/local/tmp/glfZ, uid=-64, tgid=7169, pid=7169, ppid=7164]
+defex[1]: stored [euid=2000 fsuid=2000 egid=2000] current [uid=-64 euid=0 fsuid=0 egid=0]
+Kernel panic - not syncing: RKP CRED PROTECTION VIOLATION
+trace: panic ← security_integrity_current+0x4d0 ← ... ← task_defex_enforce+0xc10 ← defex_report_violation
+⇒ 与 KP1702 完全一致 ⇒ **fake cred 注入是稳定可复现的**
+```
+
+### A341 但 DEFEX 触发得极快（几毫秒内）
+```
+它挂在 task_defex_enforce / security_integrity_current 上（socket/file 等路径）
+⇒ cred 换掉之后，**同一个进程任何 syscall 都可能几毫秒内引爆 RKP panic**
+⇒ 我们的时序：main 触发 → 放行 W → W 补喷（把 uid 从 -64 清成 0）→ main getuid() → W 写文件
+   这条链只要慢一步（补喷/spin 同步），DEFEX 就先爆了
+```
+
+### A342 本轮 8 次尝试的两种结局
+```
+① 链没走干净：rt_mutex_adjust_prio_chain+0x838（top_waiter 断言）——仍然是概率性
+② 链走干净：直接 RKP CRED PROTECTION VIOLATION（defex），轮不到我们读 uid
+⇒ 下轮二选一：
+   A. 把**补喷去掉**，改成"两次 erase"：第一次装 fake cred（uid 被 pc 清成 -64），
+      第二次 NULL 写 fake_cred+4 ⇒ uid=0。两次都由 main 触发，间隔最短
+      （第二次需要 W 重新喷涂 tree 字段；若 W 来不及，可用 G12_SPRAY_LOOP 让 W 持续喷涂、
+        main 连续触发两次 —— 参考实现就是"持续喷涂 + 多次触发"）
+   B. 保留补喷但把同步做到最短：main 触发后立即 getuid（不等 W），
+      再把 uid 写共享内存；W 之后才补喷+写文件 ⇒ 但此时 uid 已是 -64，不满足判据 B
+```

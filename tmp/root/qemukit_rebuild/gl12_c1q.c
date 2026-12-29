@@ -2551,7 +2551,7 @@ static void *w_thr(void *a)
                     long _nf = 320; size_t _sz = 40;
                     unsigned char *_z = (unsigned char *)calloc(1, _sz * 3);
                     if (_z) { int _r2; struct timeval _tv; _tv.tv_sec = 0; _tv.tv_usec = 0;
-                        for (_r2 = 0; _r2 < 3; _r2++)
+                        for (_r2 = 0; _r2 < 1; _r2++)
                             syscall(SYS_pselect6, (int)_nf, _z, _z + _sz, _z + 2 * _sz, &_tv, (void *)0);
                         free(_z); }
                 }

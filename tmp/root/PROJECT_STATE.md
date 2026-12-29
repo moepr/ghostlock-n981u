@@ -74634,3 +74634,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★★★ KP1702 证实 fake cred 已装上（defex: current [uid=-64 euid=0 fsuid=0 egid=0]）；uid=-64=0xffffffc0 正是 clobber 预期值。
 - 三星 **DEFEX**（security_integrity_current）在后续 syscall 比对凭据 ⇒ RKP panic；⇒ cred 换掉后 main 不得再 syscall。
 - 已把 getuid() 提到所有 mark 之前；但链仍概率性撞 top_waiter（真锁树里还挂着悬垂 waiter）。
+
+
+## round 1087（A340–A342）
+- KP1711 第二次证实 fake cred 注入稳定可复现（defex: current [uid=-64 euid=0 fsuid=0 egid=0]）。
+- DEFEX 在 cred 变更后几毫秒内于 task_defex_enforce 引爆 ⇒ 与它抢时间。
+- 8 次尝试：要么链失败（+0x838），要么成功但被 RKP panic 抢先 ⇒ 下轮改“两次 erase 把 uid 清 0”（去掉补喷）。
