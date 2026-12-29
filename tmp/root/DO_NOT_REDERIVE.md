@@ -2146,3 +2146,13 @@ sys_rt_sigreturn 把用户 sigframe 里的 512B FP/SIMD 寄存器拷到内核栈
    然后量落点（用标签法：vregs 每 8B 编码偏移，KP 的 x0 直接给出落点）
    ⇒ 落点确定后：pc/right/left/task/lock/pi.* 全部可控 ⇒ 写原语 + selinux_enforcing/core_pattern
 ```
+
+### A172 附：本机（N981U）对应的写目标符号（syms.txt）
+```
+selinux_enforcing  0xffffff800a4e5200   off 0x2465200   ← 写 0 ⇒ getenforce = Permissive（验收标准之一）
+core_pattern       0xffffff800ac70238   off 0x2bf0238   ← 写 "|/path/helper"
+core_pipe_limit    0xffffff800b39d8e8   off 0x331d8e8
+core_uses_pid      0xffffff800b39d8ec   off 0x331d8ec
+core_name_size     0xffffff800ac702b8   off 0x2bf02b8
+⇒ 判据 B 的最短路径：只写 4 字节到 selinux_enforcing（写原语一次就够）
+```
