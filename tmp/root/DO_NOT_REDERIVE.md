@@ -3896,3 +3896,20 @@ tmp/root/a32/gl32.c：mmap(MAP_SHARED) + FUTEX_LOCK_PI + fork + FUTEX_WAIT_REQUE
 ⇒ 32 位下之前所有 MCAST 变体 -99 的原因就是"用了 64 位偏移"（现已修正为 0x04/0x84）
 ⇒ 且转换是逐段 copy_in_user：我们的 X 偏移 → 内核 gsr 的 X+4（除头部 4B）
 ```
+
+## A271/A272（round 1065）：32 位 MCAST 喷涂**成功**；三任务环拓扑待调试
+
+### A271 32 位（compat）下 MCAST 喷涂成立 ✓
+```
+gl32（单 waiter 版）：parent owns F / child wait / r1=01 / r2=00 / child back / **child stamped** / trg r=0
+⇒ 用修正后的 compat 布局（gsr_group@0x04 / gsr_source@0x84）后，32 位 setsockopt(MCAST) 返回 0 ✓
+⇒ 且 sched_setattr 自触发后**内核不崩**（因为 r1=01 = requeue 成功、没有悬垂，链无 waiter 可走）
+```
+
+### A272 三任务环拓扑（32 位版 gl32b）尚未造出悬垂
+```
+gl32b：W 持 M2→WAIT_REQUEUE_PI(L2→L)；T2 持 M1→等 M2；T1 持 L→等 M1；main 做 RQ1(L2→L)
+实测：r1=01（仍是"成功"），没有 -EDEADLK ⇒ 环没建立/未被检测到
+待查：① 三个 fork 是否都真的持好锁（打印 rdy 与各 helper 的返回码）
+      ② 64 位原版里环成立还依赖 W 同时持有 Bf 且 T1 的 pi_waiters 结构（top_waiter 条件）
+```

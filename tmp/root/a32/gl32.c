@@ -22,6 +22,7 @@ static inline long sc(long n, long a, long b, long c) { return sc6(n, a, b, c, 0
 #define SYS_socket 281
 #define SYS_setsockopt 294
 #define SYS_sched_setattr 380
+#define SYS_nanosleep 162
 
 #define FUTEX_WAIT_REQUEUE_PI 11
 #define FUTEX_CMP_REQUEUE_PI 12
@@ -89,13 +90,13 @@ void _start(void)
         }
         for (;;) {}
     }
-    /* 父：RQ1（期望 -EDEADLK），清 F2，50ms，RQ2 */
-    { long k; for (k = 0; k < 2000000; k++) __asm__ volatile("" ::: "memory"); }
+    /* 父：等 200ms 让 child 真正阻塞，然后 RQ1（期望 -EDEADLK），清 F2，50ms，RQ2 */
+    { unsigned int ts[2]; ts[0] = 0; ts[1] = 200000000u; sc(SYS_nanosleep, (long)ts, 0, 0); }
     r = sc6(SYS_futex, (long)F2, FUTEX_CMP_REQUEUE_PI, 1, 1 /*nr_requeue*/, (long)F, 0);
-    puts_("rq1 done\n", 9);
+    { char m[16]; int n=0; long e=r; m[n++]='r'; m[n++]='1'; m[n++]='='; if(e<0){m[n++]='-';e=-e;} m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; puts_(m,n); }
     *F2 = 0;
-    { long k; for (k = 0; k < 5000000; k++) __asm__ volatile("" ::: "memory"); }
+    { unsigned int ts[2]; ts[0] = 0; ts[1] = 50000000u; sc(SYS_nanosleep, (long)ts, 0, 0); }
     r = sc6(SYS_futex, (long)F2, FUTEX_CMP_REQUEUE_PI, 1, 1, (long)F, 0);
-    puts_("rq2 done\n", 9);
+    { char m[16]; int n=0; long e=r; m[n++]='r'; m[n++]='2'; m[n++]='='; if(e<0){m[n++]='-';e=-e;} m[n++]=(char)('0'+(e/10)%10); m[n++]=(char)('0'+e%10); m[n++]='\n'; puts_(m,n); }
     for (;;) {}
 }
