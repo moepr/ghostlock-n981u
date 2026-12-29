@@ -3867,3 +3867,32 @@ KP1658: x0 = 0x0000002000000020（= 两个 0x20 ⇒ 内核局部量 nsops=32 之
         ⇒ family@0x88 落到 waiter+0x28~0x48（pi_tree/prio 区），**不碰 rb_right** ✓✓
       （这正是参考仓库能成的原因：他们的 waiter 在 gsr+0xa0）
 ```
+
+## A268–A270（round 1064）：★★ 32 位（compat）路线打通 + compat 结构布局差异
+
+### A268 工具链打通（186）
+```
+clang-14 + ld.lld 可出 armv7a 静态 ELF ✓（`--target=armv7a-linux-gnueabihf -nostdlib -static -fuse-ld=lld`）
+另装了 binutils-arm-linux-gnueabihf（arm-linux-gnueabihf-ld 可用）
+设备验证：/data/local/tmp/arm32test → "arm32-ok" ✓（CONFIG_COMPAT 开启，32 位可执行）
+```
+
+### A269 32 位 GhostLock 舞蹈（freestanding，raw syscall）
+```
+tmp/root/a32/gl32.c：mmap(MAP_SHARED) + FUTEX_LOCK_PI + fork + FUTEX_WAIT_REQUEUE_PI +
+  CMP_REQUEUE_PI(RQ1) + 清词 + CMP_REQUEUE_PI(RQ2) + MCAST 喷涂 + sched_setattr 自触发
+设备实测串口：parent owns F / child wait / rq1 done / rq2 done / child back
+⇒ **32 位下整套 futex-requeue-PI 舞蹈可用**（cross-process + shared futex 也行）
+```
+
+### A270 ★ compat 下 `group_source_req` 布局与 64 位差 4 字节
+```
+源码（net/compat.c: compat_mc_setsockopt）：32 位 MCAST_* 会被**转换成内核 struct**
+  并在用户空间临时缓冲里重建 ⇒ 我们用户缓冲的字段需按 **compat 布局**摆放：
+     gsr_interface @0x00(4B)
+     gsr_group     @0x04（不是 0x08！compat 里 _K_SS_ALIGNSIZE=4）
+     gsr_source    @0x84（不是 0x88！）
+  转换后内核 struct 才是 0x08/0x88 布局
+⇒ 32 位下之前所有 MCAST 变体 -99 的原因就是"用了 64 位偏移"（现已修正为 0x04/0x84）
+⇒ 且转换是逐段 copy_in_user：我们的 X 偏移 → 内核 gsr 的 X+4（除头部 4B）
+```
