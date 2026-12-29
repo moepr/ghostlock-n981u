@@ -2038,3 +2038,29 @@ KP1578（每字段不同标签 aa…40/48/50/58/60）：
 2) 用"一字段一标签"扫 NM_BASE ∈ {0x40,0x48,0x50,0x58}，一次一个值，直到 fault 地址出现我们的标签
 3) 基数确定后回到写原语：pc=0/right=0/left=只读靶 ⇒ 期望 "write to read-only memory"
 ```
+
+## A170 sendmmsg 通道标定未成功：waiter->lock 读到 0x80（不是我们的标签）
+
+### KP1579（SKIP_RQ2 + sched_setattr + 每字段标签）
+```
+Unable to handle kernel NULL pointer dereference at virtual address 0000000000000080
+pc : _raw_spin_trylock+0x1c/0xa0     lr : rt_mutex_adjust_prio_chain+0x10c/0x858
+x0 : 0000000000000080               x4 : ffffff8034a5bb18   （waiter = 栈基+0x3b18 再次一致）
+Call trace: task_blocks_on_rt_mutex+0x190 → __rt_mutex_start_proxy_lock → futex_lock_pi
+```
+### 判读
+```
+· 0x80 = 128 = msg_namelen 的值 ⇒ 说明 sendmmsg 的 ___sys_sendmsg 帧里"长度字段"落到了 waiter+0x38
+  ⇒ 我们把 G12_NM_BASE 设成 0x48 后，实际落点比预期**偏移了很多**，我们的字段没落到 lock 上
+· 通道确实是 sendmmsg 那条（不是 MCAST：MCAST 那条会返回 -99 且不改内存）
+```
+### 下一轮：系统扫 NM_BASE
+```
+1) 先把 nm 里所有字段都设成同一个易识别值 V=0xdead00000000c1c1（G12_PC_ABS/RIGHT_ABS/R1_LEFT/TASK_ABS/FLOCK 全设 V）
+   ⇒ 只要任一字段落到 waiter 的任一字上，KP 的 x0/地址就会出现 V ⇒ 确认"能落进来"
+2) 再二分：只设一个字段为 V，其余 0，扫 G12_NM_BASE ∈ {0x00,0x10,…,0x80}
+   ⇒ 找到 lock 命中时，即可反推真实基数
+3) 若 sendmmsg 实在对不上，最后一条路：**改用 pselect 覆盖 left/lock/prio/task（字2..9 可控）**
+   + 用 MCAST 只覆盖 pc（buf+0x80，与 family 不冲突）
+   ⇒ 两个通道**组合**出完整 fake waiter（right 保持内核遗留的 0）
+```
