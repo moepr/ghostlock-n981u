@@ -19,3 +19,21 @@
 #define SYM_RT_MUTEX_CLEANUP_PROXY_ABS   0xffffff80081480b4ULL
 #define SYM_RT_MUTEX_START_PROXY_ABS     0xffffff8008147d14ULL
 #define SYM_FUTEX_REQUEUE_ABS            0xffffff8008190864ULL
+
+/* pselect fd_set 重映射（A147，nfds=320）：
+ *   内核 buf 240B；buff[0..39]←fs[0..39]  buff[40..79]←fs[64..103]  buff[80..119]←fs[128..167]
+ *   waiter = buf - 0x10  ⇒ 各字段的用户 fs 偏移：
+ *   waiter+0x10 left    → fs+0x00      waiter+0x18 pi.pc   → fs+0x08
+ *   waiter+0x20 pi.right→ fs+0x10      waiter+0x28 pi.left → fs+0x18
+ *   waiter+0x30 task    → fs+0x20      waiter+0x38 lock    → fs+0x40
+ *   waiter+0x40 prio    → fs+0x48      waiter+0x48 deadline→ fs+0x50
+ *   （waiter+0x00 tree.pc / +0x08 tree.right 在 buf 之前，pselect 覆盖不到）
+ */
+#define PS_FS_LEFT    0x00
+#define PS_FS_PIPC    0x08
+#define PS_FS_PIR     0x10
+#define PS_FS_PIL     0x18
+#define PS_FS_TASK    0x20
+#define PS_FS_LOCK    0x40
+#define PS_FS_PRIO    0x48
+#define PS_FS_DL      0x50

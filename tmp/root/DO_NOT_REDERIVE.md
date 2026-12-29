@@ -1247,3 +1247,52 @@ A132：把**每个 fs 槽**写成 0xdead…|fs_offset，KP 命中 x0=dead…0040
 pw16 首跑：M REQ#1(L2->L)=0 ⇒ 没有 -EDEADLK ⇒ 因为 HB 尚未真正阻塞在 Bf 上就 requeue 了
    ⇒ 必须等 W 进入 WAIT、HB 进入阻塞（各 ~300ms）后再 requeue
 ```
+
+## A148 ★★★★★★★ 三条新事实（含一个 API 语义坑）+ pw20/pw21 仍未命中
+
+### 事实 1：`FUTEX_WAIT_REQUEUE_PI` 的 timeout 是**绝对 CLOCK_REALTIME**
+```
+pw18 用相对 timespec(12s) ⇒ +1ms 立刻返回 -110(ETIMEDOUT)
+pw19 改用 clock_gettime(CLOCK_REALTIME)+12s ⇒ 正常进入等待
+（与 gl12g 注释里 FUTEX_LOCK_PI 同源的坑）
+```
+
+### 事实 2：时序修好后，回滚终于"在 W 真的等待时"发生
+```
+[pw19] +0ms   W lock_pi(Bf)=0
+[pw19] +0ms   HB lock_pi(L)=0
+[pw19] +304ms M REQ#1(L2->L)=-35      ← 真正的 -EDEADLK 回滚
+```
+
+### 事实 3：回滚后 **W 再也回不来**
+```
+pw19 之后 W 的 WAIT 没有返回（12s 绝对超时也不返回）；
+pw19 进程仍在（ps 显示 pw19 处于 hrtimer_nanosleep），但 W 的 futex 没退出
+⇒ 与 a71 文档的 teardown 崩溃同源：回滚破坏了 W 的退出路径
+⇒ **"W 返回后自己 stamp" 这条路不可行**
+```
+
+### pw20 / pw21（按 A147 正确映射，M 侧 stamp）仍未命中
+```
+pw20：P6 阻塞 Bf（W 的树）  ⇒ M REQ=-35, pselect=-9, 无 KP
+pw21：P6 阻塞 L（HB 的树）+ prio=200 让树比较走 left 毒指针 ⇒ 仍无 KP
+```
+⇒ 尚未证明「M 的 pselect 覆盖到 M 栈上那个陈旧 proxy waiter」。
+   A132 的标定来自 **W 线程**的 pselect（gl12g 的 stamp_waiter 在 w_thr 里），
+   **不能直接外推到 M 线程**（不同线程的栈基不同，但缓冲相对栈顶的偏移应相同 → 理论上可外推，
+     实际不成立 ⇒ 说明覆盖与否还取决于该线程当时的内核栈使用深度）。
+
+### 下一步（唯一可判定：直接量 M 的覆盖窗口）
+```
+pw22（设备）：单线程 M
+ 1) M 先 lock_pi(A)（拥有一把锁）
+ 2) M pselect(每槽编码 0xdead…|offset)
+ 3) M 再 lock_pi(B)（B 由另一线程持有）⇒ 内核在 M 栈 +0x3c38 新建 waiter
+    ⇒ **新建会覆盖**，所以改为：
+ 1) M 先 lock_pi(B)（被阻塞，waiter 建于 +0x3c38）
+ 2) 另一线程释放 B ⇒ M 的 waiter 死亡但内存留存
+ 3) M 立刻 pselect(每槽编码)
+ 4) 再让第三个线程阻塞在 **M 拥有的 A** 上 ⇒ chain 以 task=M 走 ⇒ 读 M->pi_blocked_on*
+    （*需 M 的 pi_blocked_on 仍指向旧 waiter —— 校验项）
+ ⇒ 若命中，KP 的 fault 地址 = 0xdead…|<fs offset> ⇒ 直接得到 M 线程的覆盖窗口
+```
