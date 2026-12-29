@@ -3102,3 +3102,54 @@ run_stage 默认创建 H/T1/T2/W/H_B；T1 阻塞 M1、T2 阻塞 M2、H_B 阻塞 
      ⇒ `id` 应显示 uid=0（判据 B）
 若 init_user_ns 页也报 "write to read-only memory" ⇒ .data 整体只读，转 PTE/cred 路线
 ```
+
+## A222 ★★★★★ 找到同 build 公开参考：thedavidweng/ghostlock-z3q（Samsung z3q，**4.19.113-27095354**，与我们完全相同）
+
+### ① 偏移（他们的 target.h，boot.img kallsyms + pahole 标注）
+```
+TASK_PI_LOCK_OFF        0x8c8
+TASK_PI_WAITERS_OFF     0x8e0
+TASK_PI_TOP_TASK_OFF    0x8f0
+TASK_PI_BLOCKED_ON_OFF  **0x8f8**   ← 我们头文件里的 0x8d8 是错的（反汇编 ldr x25,[x19,#2296]=0x8f8 也对上）
+TASK_REAL_CRED_OFF      0x7f0 ; TASK_CRED_OFF 0x7f8
+INIT_TASK_OFF           0x02baf980  ⇒ init_task = 0xffffff800ac2f980（与我们 KP 一致）
+SELINUX_ENFORCING_OFF   0x02456200  ⇒ 0xffffff800a4e5200（与我们完全一致；pre-5.6 扁平全局）
+CRED: uid 4 / securebits 0x24 / caps 0x28 / security 0x78
+rt_mutex_waiter: tree@0, pi_tree@0x18, task@0x30, lock@0x38, prio@0x40, deadline@0x48 (0x50)
+```
+
+### ② 栈几何（他们 §7，disasm 推导）与我们实测完全吻合
+```
+waiter = SP0-0x190 ; pselect fd buf = SP0-0x210  ⇒ **DELTA = 0x80**
+我们设备：waiter = base+0x3ce0 ; MCAST buf = base+0x3c60 ⇒ delta = 0x80 ✓✓
+pselect 只能喷到 word 10..14（tree pc/right/left、pi pc/right），
+  **task(word22)/lock(word23) 落在 res_out/res_ex，不可喷** ⇒ pselect 路线不可行（我们也实测到了）
+```
+
+### ③ RKP / KDP 的硬事实（决定终局路线）
+```
+· KDP_CRED：cred 页在 EL2 保护；**直接写 cred 会 fault**（与我们 A163 的 RKP CRED VIOLATION 一致）
+· **`commit_creds(&init_cred)` 被显式白名单**（rkp_init_data+0xd0 的比较解析到 &init_cred）
+  ⇒ 三星 4.19 上 **唯一 RKP 合法的 root 路径 = 调用 commit_creds(&init_cred)**（不是裸写）
+· CFP_JOPP：间接调用要经过 springboard，要求目标前 4 字节 == 0x00be7bad；
+  但**真实函数入口**自带该 magic ⇒ 伪造 fops 指向真实函数可行
+· 他们的链：一次受控写 → configfs_buffer/fops 拿到读窗口 → pipe/vmemmap 读 → 调 commit_creds(&init_cred)
+· 假锁放置：`.bss` 尾部全零页（KIMAGE_TEXT_BASE+0x04070000），只作为"空 rt_mutex"被 deref
+```
+
+### ④ z3s（4.19.87，已拿到 uid0）的 SELinux 绕过（另一条可借鉴路线）
+```
+CONFIG_ALWAYS_ENFORCE=y ⇒ sel_write_enforce() 恒写 1，写 selinux_enforcing 无意义
+他们改的是 **堆上的 policydb**：policydb.allow_unknown=1 且 map.mapping[tclass].perms[] 清零
+  ⇒ map_decision() 全放行 → 写 /sys/fs/selinux/enforce 触发 avc_ss_reset 刷新缓存
+（policydb 是 kmalloc 堆 ⇒ 不受 RKP 只读 .data 限制，但需要先有"读"来定位）
+```
+
+### ⑤ 结论：我们当前缺的是"读原语"，不是写原语
+```
+写原语：✅ 受控（KP1613 精确命中 selinux_enforcing）
+下一步要么
+  (i) 用一次写把某个 **可写** 结构改成读窗口（configfs_buffer.needs_read_fill=0 等，需先拿到其地址）；
+  (ii) 或者走 z3s 的 policydb 路线（需读）；
+  (iii) 或用假 task + fake lock(.bss) 让链干净返回，把"一次写"变成"可重复写"，再用多次写逐步搭出读原语。
+```
