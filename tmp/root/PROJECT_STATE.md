@@ -74663,3 +74663,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 修正 perf 采样的过滤条件（(sp>>32)==0xffffff80 只留 vmalloc/内核栈）⇒ 干净写**再次复现**（第 2 次尝试即成功）。
 - cred 变体（child≠0）仍 0/N，崩因是 _raw_spin_trylock + 垃圾（喷涂未落地），不是 DEFEX；加大样本/门槛无效。
 - 下一步：区分"泄漏错"与"waiter 偏移不同"——用 FX1 填充标记把落点变成可观测量。
+
+## round 1092（A356–A358）
+- 20 次 cred 尝试：19 崩 + 1 次「进程被 timeout 杀、设备存活但没有 uid 文件」。
+- 那次不崩更像链在 [6] -EDEADLK 早退（A306 型），现有 marks 无法区分。
+- 下轮：W 把执行步骤写 /sdcard/gl_w.txt（重启不清）；并评估直接移植参考实现（/tmp/gz3q）。
