@@ -3620,3 +3620,14 @@ A CLEAN1 自检 → B 起 credstamp（拿 cred_addr）→ C 一次写 *(task->cr
 （B/C 之间的"读通道"降级为可选验证，不再是必需）
 新二进制：glf.d4 = 43190ccb
 ```
+
+### A246 离线验证（tmp/root/sim/cred_sim.py，exit=0）
+```
+cred.user_ns = 0xffff000000003ce8  (期望 0xffff000000003ce8) ✓
+cred.uid=0 euid=0 fsuid=0
+from_kuid(ns, cred.uid) = 0          ⇒ getuid() == 0 ✓
+from_kuid(ns, 2000)     = 4294967295 ⇒ 非映射 uid 回落 overflowuid（符合 4.19 行为）✓
+from_kgid(ns, 0)        = 0          ⇒ getgid() == 0 ✓
+cred.security = ...3ce0 -> sid=1 (SECINITSID_KERNEL) ✓
+判定: ✅ 布局成立
+```
