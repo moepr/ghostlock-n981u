@@ -74548,3 +74548,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - W 喷讥后 `pause()` 的调度器帧会毁掉 tree 三字段 ⇒ 新增 `G12_PARK_SPIN`（纯用户态自旋）。
 - 新增 `G12_STAMP_FX1`：假锁@bits+0x58 + 红节点 + parent=target−8 ⇒ rb_erase 受控写；KP1665/1667/1668 三次确认链用的是我们的假锁。
 - `dac_mmap_min_addr` 那次是页未映射（translation fault），换 `panic_on_oops` 后无崩溃、改为 `rtmutex_common.h:60` 的 top_waiter 一致性 BUG —— 下一道门槛已明确。
+
+
+## round 1073（A289–A292）
+- 假锁整体移入可控窗口 bits+0x50（owner 不再落在 res_* 结果区）；喷涂后加 g_w_stamped 同步。
+- **任意地址 NULL 写可观测成立**：KP1672 里 `Process` 行 comm 为空（靶 = task+0x800）。
+- 判据 B 剩余：fake cred（uid/euid=0 + user_ns@+0x88 有效 identity map）落地 + 指针写。

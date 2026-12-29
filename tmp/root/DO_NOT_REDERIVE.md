@@ -4149,3 +4149,41 @@ KP1668: ------------[ cut here ]------------
      假 cred 需要 0x90B 连续可控区 ⇒ 仍缺一段（0x3d50..0x3de0 目前是 zero_fd_set 清零区）
      ⇒ 需找一个落点 ≈0x3d50 的载体（候选：recvmsg / TCP_MD5SIG(216B) / rt_sigqueueinfo(128B)）
 ```
+
+## A289–A291（round 1073）：★★★ 受控 NULL 写**可观测成立**（task->comm 被清零）
+
+### A289 假锁必须整体落在**完全可控**的 0x50..0x78 窗口
+```
+原布局把 owner 放在 bits+0x78（zero_fd_set 区）——但 core_sys_select 会把**结果**写回 res_in/res_out/res_ex
+⇒ owner 变成结果位图（垃圾非零）⇒ 链走到 [10] 才炸（KP1668/1669 的 rtmutex_common.h:60 BUG）
+改为：lk = bits+0x50（wait_lock@+0 / rb_root@+0x10 / leftmost@+0x18 / owner@+0x20 全在 0x50..0x78 内）
+KP1669 佐证：x3 = ffffff8014413d28 = bits+0x50 ✓ 我们的假锁
+```
+
+### A290 ★ 写落地证据：`task->comm` 被 NULL 清空
+```
+靶 = g_task + 0x800（comm），child=NULL、parent=target−8、RED 位 ⇒ rb_erase 的
+   __rb_change_child 写 *(target) = NULL
+KP1672 原始：
+  glfZ 进程名消失：  <4>[ 70.894471]  [3:               :10637]     ← comm 为空！(之前都是 glfZ:xxxxx)
+  pc : rb_erase_cached+0x200  x0 = waiter(0x2afdbce0)  x1 = lock+0x10(0x2afdbd38 ⇒ lk=bits+0x50)
+mark: fx1-stamped ok
+⇒ **任意地址 NULL 写：地址由 payload 指定、副作用可见** ✓✓
+```
+
+### A291 喷涂/触发的竞态会被放大成"喷涂丢失"（必须显式同步）
+```
+无同步时偶发：x0 = 0x7acdb88e24282e00（未喷涂的栈垃圾）⇒ 链读到假锁前就崩（KP1671）
+修复：FX1 末尾置 g_w_stamped，main 侧 waitms(&g_w_stamped,3000) 再触发 ⇒ 稳定拿到 "fx1-stamped ok"
+```
+
+### A292 下一轮（判据 B 的拼图，已算好偏移）
+```
+target 仍用 task->cred（g_task+0x7f8）或 real_cred(+0x7f0)，但 child≠0 会写 child+0
+⇒ 需要 fake cred，且 user_ns@+0x88 必须是有效 user_ns（含 identity uid_map：nr_extents=1,{0,0,1}）
+可行拼法（全部落在已知地址）：
+   cred 基址取 bits+0x00 附近使 uid@+4 / euid@+0x14 落在 pselect 可控区（0x3cd8..0x3d50），
+   user_ns@+0x88 落在 sendmsg 车窗（0x3d08..0x3d87）——需精确排布并与 waiter/假锁字段共用同一批字节
+备选更省事：找一个落点 ≈0x3d50、长度 ≥0x90 的载体（TCP_MD5SIG 216B / rt_sigqueueinfo 128B / recvmsg），
+   把 fake cred(0x90B)+fake user_ns(0x20B) 整块放进去，pselect 只负责 waiter+假锁
+```
