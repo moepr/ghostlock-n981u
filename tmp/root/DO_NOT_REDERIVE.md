@@ -1722,3 +1722,42 @@ KP1572 (每槽编码):           sp=0xffffff801fa53990  x4=0xffffff801fa53b18  �
    ⇒ 下一轮：SR 模式改为"先按 MARK 填毒，再覆盖关键字段"，逐步逼近，
       或者直接用 MARK 的 payload 做为基线，只改 lock 为毒/合法值做 A/B 对比
 ```
+
+## A160 ★★★★★★★★★★★★ 判据 A 达成（设备侧）：[7] rt_mutex_dequeue → rb_erase_cached 用我们 stamp 的节点
+
+### 触发条件（本轮修的关键）
+```
+G12_SR 分支末尾原本有 return，把 stamp_waiter() 后面的 **MCAST 涂写**整段跳过了
+⇒ 删掉 return 让 pselect 与 MCAST 联合涂写后，链首次在设备上走到 [7]
+```
+
+### 设备 KP 1573（原始输出）
+```
+Unable to handle kernel NULL pointer dereference at virtual address 0000000000000214
+pc : rb_erase_cached+0x20/0x3f8
+lr : rt_mutex_adjust_prio_chain+0x330/0x858
+sp : ffffff802059b9a0
+x25: ffffff8020533ce0   x0 : ffffff8020533ce0   x21: (lock)
+```
+### 设备反汇编对上（kernel.bin, adjust_prio_chain 起点 0xffffff8008146ca4）
+```
++0x31c: ldr  x8,[x25]         ; waiter->tree_entry.__rb_parent_color
++0x320: cmp  x8,x25           ; RB_EMPTY_NODE(waiter)?
++0x324: b.eq +0x338
++0x328: add  x1,x21,#0x10     ; &lock->waiters
++0x32c: mov  x0,x25           ; node = waiter
++0x330: bl   rb_erase_cached  ; ⇐ KP 的 lr=+0x330
++0x338: str  x25,[x25]        ; RB_CLEAR_NODE(waiter)
+```
+⇒ 这正是 rtmutex.c:665 的 `rt_mutex_dequeue(lock, waiter)`：
+   **erase 执行了，且 node = 我们 stamp 的 waiter（0xffffff8020533ce0）**
+⇒ 与 A151（QEMU 用注入模拟）不同，这次是**设备上真实投递**的字段产生的 erase
+
+### 现在的能力边界
+```
+✔ 设备上可控：waiter->lock（fs+0x40）、tree_entry.left（fs+0x00）、pi_tree 全字段（fs+0x08/0x10/0x18）、
+             task/owner（fs+0x20）、prio（fs+0x48）
+✘ 不可控：tree_entry.pc / tree_entry.right（在缓冲之前）
+⇒ 目前 erase 的走向由 pc（内核遗留）与 left（可控）决定；要变成"写指定地址"，
+   需要让 pc 可控（或利用 pi_tree 路径的 [11]）
+```
