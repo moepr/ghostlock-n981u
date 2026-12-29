@@ -1134,3 +1134,37 @@ pw13：W 的 WAIT_REQUEUE_PI 带 22s 超时 ⇒ 返回 -110(ETIMEDOUT)，W 正�
     · 或 HB 释放 L（若 L 的 waiters 非空则 mark_wakeup_next_waiter → dequeue_pi(HB, top)）
  3. 观察是否在 rb_erase/rb_insert 内部踩到我们填的毒地址 ⇒ **判据 A**
 pw14 设计：M 回滚 → pselect(payload: pc=0, right=0xdead…beef) → 放行 HB 去 lock_pi(新锁)
+
+## A145 设备负结果：requeuer 侧 pselect 未覆盖陈旧节点（pw14 两次）
+
+### 原始输出
+```
+PW_LEFT=0xdead00000000beef PW_RIGHT=0xdead00000000beee（毒值，按 A132 映射 buf+0x10/+0x18）
+[pw14] W lock_pi(Bf)=0
+[pw14] HB lock_pi(L)=0
+[pw14] M CMP_REQUEUE_PI=-35      ← 回滚成立
+[pw14] pselect(payload)=0        ← stamp 执行
+（P5 阻塞在 L 上，未打印返回 ⇒ enqueue 发生过）
+⇒ **无 KP**
+
+PW_FILL=0xdead00000000abc8（全填充）
+[pw14] pselect(payload)=-9       ← -EBADF（fd_set 里有非法 fd），但 copy-in 已发生
+⇒ **仍无 KP**
+```
+### 判读
+```
+· P5 阻塞成功 ⇒ task_blocks_on_rt_mutex(L, P5_waiter, P5) 必然执行过 enqueue_pi(owner=HB, P5_waiter)
+· 若 HB->pi_waiters.rb_node 仍指向被我们覆盖的陈旧节点，find_links 必踩 0xdead…abc8 ⇒ 应 KP
+· 结果无 KP ⇒ 两条之一：
+   (a) requeuer(M) 的 pselect 缓冲**没有**覆盖 M 栈+0x3c38 的那个陈旧节点；
+   (b) HB 的 pi_waiters.rb_node 已不再指向陈旧节点（被别的路径修正）
+```
+### 下一步（可判定，不再靠猜）
+```
+实验 pw15（设备上直接量 pselect 缓冲的覆盖窗口）：
+ 1. 单线程：先 pselect(320, 全填充 0xdead…|offset 的"每槽编码"模式)，再立刻 lock_pi(一把别人持有的 PI 锁)
+    ⇒ 内核在同一线程的栈上新建 waiter；若缓冲覆盖到它，后续链/树操作会踩到某个编码值
+    ⇒ KP 的 fault 地址 = 0xdead…|<offset> ⇒ **直接读出覆盖窗口的起止**
+ 2. 用同一个窗口去覆盖 requeuer 的陈旧节点（按读出的 delta 调 PW_* 偏移）
+ 3. 覆盖成立后，用 pw14 的毒值手法拿判据 A
+```
