@@ -1630,6 +1630,27 @@ static void stamp_waiter(void)
                     ? (uint64_t)strtoull(getenv("G12_W_OWNER"), NULL, 0)
                     : (getenv("G12_W_OWNER_CUR") ? g_task : 0);   /* owner */
             }
+            if (getenv("G12_PS_W2")) {   /* \u2605A212: \u8bbe\u5907\u5b9e\u6d4b\u51e0\u4f55\u2014\u2014waiter = pselect \u6808\u7f13\u51b2 + 0x18
+                                          * (KP1602: node=base+0x3ce0, buf=base+0x3cc8, lock->waiters=lock+0x10) */
+                long boff2 = getenv("G12_BUF_OFF") ? strtol(getenv("G12_BUF_OFF"), NULL, 0) : 0x3cc8;
+                uint64_t bufabs2 = (uint64_t)g_stack_base + (uint64_t)boff2;
+                uint64_t wr2 = bufabs2 + 0x18;          /* waiter \u7edd\u5bf9\u5730\u5740 */
+                uint64_t lk2 = wr2 + 0x50;              /* \u5047 rt_mutex\uff08\u5728\u7f13\u51b2\u5185\uff09 */
+                int W2 = 0x18;
+                *(uint64_t *)(fs + W2 + 0x00) = getenv("G12_W_PC")
+                    ? (uint64_t)strtoull(getenv("G12_W_PC"), NULL, 0) : 0;
+                *(uint64_t *)(fs + W2 + 0x08) = getenv("G12_W_RIGHT")
+                    ? (uint64_t)strtoull(getenv("G12_W_RIGHT"), NULL, 0) : g_right;
+                *(uint64_t *)(fs + W2 + 0x10) = 0;
+                *(uint64_t *)(fs + W2 + 0x18) = 0;
+                *(uint64_t *)(fs + W2 + 0x20) = 0;
+                *(uint64_t *)(fs + W2 + 0x28) = 0;
+                *(uint64_t *)(fs + W2 + 0x30) = g_task;
+                *(uint64_t *)(fs + W2 + 0x38) = lk2;
+                *(uint64_t *)(fs + W2 + 0x40) = 110;
+                *(uint64_t *)(fs + W2 + 0x48) = 0;
+                memset(fs + 0x68, 0, 0x40);             /* \u5047\u9501\u5b57\u6bb5\u5168\u96f6\uff08lk+0/0x10/0x18/0x20\uff09 */
+            }
             if (getenv("G12_PS_WAITER")) {   /* â2653: ææ å®ç»ææé  waiterï¼ç¼å²åç§» 0x40 == waiter->lock */
                 uint64_t _w = (uint64_t)(uintptr_t)fs;
                 (void)_w;
@@ -1703,6 +1724,32 @@ static void stamp_waiter(void)
         for (i2 = 0; i2 < n; i2++) { errno = 0; rr = (int)syscall(171 /*adjtimex*/, tb); }
         g_stamp_ret = rr;
         printf("[stamp-adj] r=%d errno=%d n=%ld\n", rr, errno, n);
+        return;
+    }
+    if (getenv("G12_STAMP_PPOLL")) {   /* \u2605A210: ppoll \u8f7d\u4f53\u2014\u2014do_sys_poll \u7684 stack_pps[256]\uff08\u7528\u6237 pollfd
+                                        * \u6570\u7ec4\u76f4\u63a5\u62f7\u8d1d\uff0c\u5168\u5b57\u8282\u53ef\u63a7\uff09\uff0c\u6846\u6bd4 pselect \u66f4\u6df1 */
+        struct _g12_pollfd { int fd; short events; short revents; } pf[30];   /* \u907f\u514d <poll.h> */
+        struct timespec _ts0; int _i, _n = getenv("G12_PP_N") ? atoi(getenv("G12_PP_N")) : 30;
+        unsigned char *_pb = (unsigned char *)pf;
+        _ts0.tv_sec = 0; _ts0.tv_nsec = 0;
+        if (_n < 1) _n = 1; if (_n > 30) _n = 30;
+        memset(pf, 0, sizeof pf);
+        if (getenv("G12_PP_MARK")) {
+            for (_i = 0; _i + 8 <= _n * 8; _i += 8)
+                *(uint64_t *)(_pb + _i) = 0xdead000000000000ULL | (uint64_t)_i;
+        } else {
+            int _off = getenv("G12_PP_OFF") ? (int)strtol(getenv("G12_PP_OFF"), NULL, 0) : 0x40;
+            if (_off >= 0 && _off + 0x40 <= _n * 8) {
+                *(uint64_t *)(_pb + _off + 0x00) = g_pc;
+                *(uint64_t *)(_pb + _off + 0x08) = g_right;
+                *(uint64_t *)(_pb + _off + 0x10) = 0;
+                *(uint64_t *)(_pb + _off + 0x30) = g_task;
+                *(uint64_t *)(_pb + _off + 0x38) = g_lock;
+            }
+        }
+        errno = 0;
+        { long _rr = syscall(SYS_ppoll, pf, (unsigned long)_n, &_ts0, NULL, 0);
+          g_stamp_ret = (_rr < 0) ? -errno : (int)_rr; g_stamp_errno = errno; }
         return;
     }
     if (getenv("G12_STAMP_SM")) {
