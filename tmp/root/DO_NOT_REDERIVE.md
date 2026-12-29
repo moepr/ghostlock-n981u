@@ -2267,3 +2267,31 @@ vregs[16] = task         vregs[17] = lock         vregs[18] = prio   vregs[19] =
 G12_SIG_PC / RIGHT / LEFT / PIPC / PIR / PIL / TASK / LOCK / PRIO（全部写进 vregs[10..19]）
 重要：raise() 与 park 之间**不得有任何 syscall**（write/mark 会覆盖喷涂）——已删掉中间 mark()
 ```
+
+## A177 即使跳过 H_B 触发，崩溃仍在 cleanup 路径 ⇒ glf 的 stage 本身与喷涂冲突，需最小化程序
+
+### 本轮实现
+```
+新增 G12_SKIP_TRIGGER（原 `if (0 && G12_NO_TRIGGER)` 启用）：跳过 H_B 触发，只由 sched_setattr 驱 walk
+sigreturn 字段开关：G12_SIG_PC/RIGHT/LEFT/PIPC/PIR/PIL/TASK/LOCK/PRIO（写 vregs[10..19]）
+```
+### 设备结果（KP1583/1584，原文）
+```
+两次都崩在：
+  _raw_spin_trylock+0x1c
+  rt_mutex_adjust_prio_chain+0x2d4
+  remove_waiter+0x1a4
+  rt_mutex_cleanup_proxy_lock+0x50
+  futex_lock_pi+0x67c
+⇒ 不是我们 sched_setattr 驱的主链，而是 **stage 自己的 futex 活动**（cleanup_proxy_lock）
+  撞上了被我们喷涂污染的 waiter
+```
+### 结论
+```
+glf 的 stage 有 H_B/T1/T2/W 四条线程 + 多次 requeue，喷涂后任何一次 futex_lock_pi/cleanup
+都会先撞上污染数据 ⇒ 必须在 **最小程序** 里隔离这条链：
+   ① 单进程：O 持锁、W 等待 → CMP_REQUEUE_PI 得 -EDEADLK（ghost 就位）
+   ② W: rt_sigreturn 喷涂（shift=10，vregs[10..19] 写全 10 字）
+   ③ W: 立即 park（FUTEX_WAIT，中间不得有 syscall）
+   ④ 另一线程: sched_setattr(W, SCHED_BATCH, nice) 驱 walk ⇒ [7] rb_erase 用我们的字
+```

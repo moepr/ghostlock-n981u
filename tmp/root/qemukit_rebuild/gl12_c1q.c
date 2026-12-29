@@ -2429,7 +2429,7 @@ static int run_stage(uint64_t pc, uint64_t right)
     { char _b[80]; snprintf(_b, sizeof _b, "stamp-done ret=%d rr=%d errno=%d off=0x%x lock=%llx",
                             g_stamp_ret, g_stamp_rr, g_stamp_errno, g_soff_base,
                             (unsigned long long)g_lock); mark(_b); }
-    if (0 && getenv("G12_NO_TRIGGER")) {   /* ★2605: QEMU 里必须跑 trigger，禁用此早退 */ meas_stop(); mark("no-trigger: exiting"); return 0; }
+    if (getenv("G12_SKIP_TRIGGER"))   /* ★A177: 只让 sched_setattr 驱 walk，跳过 H_B 触发 */ {   /* ★2605: QEMU 里必须跑 trigger，禁用此早退 */ meas_stop(); mark("no-trigger: exiting"); return 0; }
     { char _p[64]; int _fd; snprintf(_p, sizeof _p, "/proc/self/task/%d", (int)g_tid_w);
       _fd = open(_p, O_RDONLY);
       mark(_fd >= 0 ? "W_alive=1" : "W_alive=0");
