@@ -1385,3 +1385,56 @@ Call trace:
    内核会在同一地址（+0x3c38）新建 waiter，其 lock 由我们选择的 futex 决定 ⇒
    W 的悬垂 pbo 就"指向"一个 lock 可控、且合法在树中的 waiter ⇒ 链可用它走到 [7]
 ```
+
+## A151 ★★★★★★★★★★ 判据 A 达成（QEMU）：[7] rt_mutex_dequeue → rb_erase 用我们控制的节点写未映射地址
+
+### 关键门控（源码原文，之前一直搞错的地方）
+```c
+struct rt_mutex_waiter *waiter, *top_waiter = orig_waiter;   /* ★top_waiter 初值 = orig_waiter */
+bool requeue = true;
+...
+if (top_waiter) {
+    if (!task_has_pi_waiters(task)) goto out_unlock_pi;
+    if (top_waiter != task_top_pi_waiter(task)) {
+        if (!detect_deadlock) goto out_unlock_pi;
+        else requeue = false;        /* ← 我们一直掉进这里 */
+    }
+}
+...
+if (!requeue) { ... return; }        /* [7] 被跳过 */
+prerequeue_top_waiter = rt_mutex_top_waiter(lock);
+rt_mutex_dequeue(lock, waiter);      /* [7] ⇐ 目标 */
+```
+⇒ 要 `requeue` 保持 true：**新 proxy waiter 必须是 task(=W) 的 pi_waiters 最左节点**。
+
+### 解法（设备上合法可用）
+```
+把 HB 的优先级降到最低（setpriority 19）⇒ HB 的 waiter 在 W 的 pi_waiters 里排到后面
+⇒ 新 proxy waiter 成为最左 ⇒ top_waiter == task_top_pi_waiter(W) ⇒ requeue=true ⇒ [7] 执行
+（提升 P6 优先级需 CAP_SYS_NICE，设备 uid 2000 没有；降 HB 的优先级不需要权限）
+```
+
+### 原始输出（pw23 = pw22 + HB nice 19；probe15 注入 pc=0 / right=0 / left=0xdead…bb / lock=empty_zero_page / prio=0）
+```
+ch30: RMW waiter=0xffff00000b0bbc38 task=0xffff80007b2a5cc0
+      TB injected fake node: [True, True, True, True, True]
+内核：
+[22.324694] Unable to handle kernel paging request at virtual address dead0000000000bb
+[22.341393] pc : rb_erase_cached+0x31c/0x440
+[22.341516] lr : rt_mutex_adjust_prio_chain+0x154/0x564
+Call trace:
+  rb_erase_cached+0x31c/0x440
+  task_blocks_on_rt_mutex+0x11c/0x1cc
+  __rt_mutex_start_proxy_lock+0x54/0x7c
+```
+⇒ fault 地址 = 我们注入的 `tree_entry.rb_left`；`lr = adjust_prio_chain+0x154` = **[7] 的 rt_mutex_dequeue**
+⇒ **判据 A（写原语成立）在 QEMU 达成：rb_erase 用我们控制的节点写我们指定的地址**
+
+### 设备侧仍缺的一环（明确）
+```
+[7] 的 rt_mutex_dequeue 若 RB_EMPTY_NODE(waiter) 为真则跳过；
+pc 在 waiter+0x00，而 pselect 缓冲从 waiter+0x10 开始（A132/A147 的 remap 反推）
+⇒ 设备上必须找到能写 waiter+0x00..+0x0f 的"更深"原语，或让内核替我们把 pc 置成非自身
+   （例如槽位复用：M 再阻塞一次，rb_link_node 会把 pc 写成 parent=NULL、left/right=NULL；
+     但解锁/唤醒路径又会 RB_CLEAR_NODE 把 pc 写回自身 ⇒ 需要"仍然阻塞时"的时间窗）
+```

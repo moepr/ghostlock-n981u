@@ -74506,3 +74506,18 @@ TB   wrote poison=0xdead0000000000aa -> W.pbo+0x38
 ```
 ⇒ 链以 task=W、requeue=true 走过 [4]/[5]，毒值被解引用。
 ⇒ 缺口只剩"投递到 proxy waiter"；下一步走槽位复用（免投递）。
+
+## §二六八七（round 1008）：判据 A 达成（QEMU）——[7] rb_erase 用控制节点写指定地址
+
+### 门控真相
+`top_waiter = orig_waiter`（初值），若 `top_waiter != task_top_pi_waiter(task)` 则 `requeue=false` ⇒ [7] 跳过。
+解法：让新 proxy 成为 W 的 pi_waiters 最左 ⇒ **把 HB 降到 nice 19**（设备合法）。
+
+### 实测（pw23 + probe15 注入）
+```
+注入：pc=0, right=0, left=0xdead0000000000bb, lock=empty_zero_page, prio=0
+内核：Unable to handle kernel paging request at virtual address dead0000000000bb
+      pc : rb_erase_cached+0x31c/0x440   lr : rt_mutex_adjust_prio_chain+0x154/0x564
+```
+⇒ **[7] 执行，rb_erase 以我们的左子为 child 写目标地址** ⇒ 判据 A 成立（QEMU）。
+设备侧缺口：pc 位于 waiter+0x00，pselect 覆盖不到（缓冲自 waiter+0x10 起）。
