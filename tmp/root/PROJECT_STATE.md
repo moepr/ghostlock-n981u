@@ -74561,3 +74561,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - pselect 的 res_in/res_out = 传入位图 & 就绪掩码 ⇒ 可控区扩到 bits+0x00..0xc8。
 - 新增 `G12_STAMP_FX2`（写 task->cred + W 侧 getuid 回报）；KP1673 需重排 owner 位置。
 - 下一步走“不要求链存活”的两步：先零 panic_on_oops，再换 cred 并由 W 自计时报 getuid()。
+
+
+## round 1075（A297–A300）
+- KASLR slide 实测 = 0（KP1613 的只读页地址=链接地址；perf 泄漏的 +0x800000 是假值）。
+- /proc 多个 sysctl 与 kallsyms 对 shell 不可读 ⇒ 写验证只能用 task 相对地址/comm。
+- 同一 payload 有时走到 erase（KP1672 写✓）有时在 prerequeue 撞 rtmutex_common.h:60（KP1675）⇒ flaky 点在喷涂/栈泄漏，下轮先做可靠性统计。

@@ -4227,3 +4227,40 @@ Run B：target = task->cred（fake cred，uid=0）；链若 oops 只杀触发线
        ⇒ adb 读该文件：0 ⇒ 判据 B 达成
 （若 Run B 里 W 因 pi_lock 残留而死锁，则回到"让链活到 [9] 收尾"的路线，需要 3 节点 case-3 payload）
 ```
+
+## A297–A299（round 1075）：★ KASLR slide 实测为 **0**；当前不稳的是"喷涂是否落在 W 的栈上"
+
+### A297 slide 校准（用 KP 的绝对地址交叉核对）
+```
+历史 KP1613：写只读页时内核报的地址 = 0xffffff800a4e5200 = **链接地址**（syms 里 selinux_enforcing）
+ ⇒ 那次开机 slide = 0
+KP1674（用了 perf 泄漏出的 g_text=link+0x800000）：崩在 rb_erase_cached+0x174
+   读 target+8 = 0xffffff800acb6bd0 ⇒ translation fault（未映射）
+ ⇒ +0x800000 是错的；**.data 在 link 地址（slide=0）**
+结论：perf 的 slide 泄漏会给出假值（0x800000），一律用 `G12_TEXT_BASE=0xffffff8008080000` 覆盖
+```
+
+### A298 `/proc/sys/kernel/panic_on_oops`、`/proc/sys/vm/mmap_min_addr` 对 shell **不可读**
+```
+cat: /proc/sys/vm/mmap_min_addr: Permission denied
+cat: /proc/sys/kernel/panic_on_oops: Permission denied
+（/proc/kallsyms 也 Permission denied）
+⇒ 只能用「task 相对地址」或「comm 类可读字段」做写验证
+```
+
+### A299 同一 payload 的两种结局 —— 说明 flaky 点在喷涂/栈泄漏
+```
+KP1672（target=comm，未覆盖 TEXT_BASE）：erase 真的跑了，comm 被清空 ⇒ 写✓
+KP1675（target=panic_on_oops，TEXT_BASE=slide 0）：**没走到 erase**
+    kernel BUG at rtmutex_common.h:60 (adjust_prio_chain+0x838)，紧接着 Kernel panic
+    x3 = ffffff801c6a3d28 = bits+0x50（假锁地址对）  x8 = ffffffff0000ff00
+⇒ 假锁地址正确但 leftmost->lock != lock ⇒ **假锁/waiter 的某些字段读到的是未喷涂内容**
+⇒ 下轮先做「可靠性」：连续 5 次 comm 靶统计成功率；并收紧 perf 栈泄漏（更多样本/更高票数）
+```
+
+### A300 下一轮执行顺序
+```
+1) 可靠性：comm 靶 ×5（判据=KP 的 Process 行 comm 是否为空）→ 得成功率
+2) 若 <100%：把 pselect 喷涂改成"连打 3 次"、并在喷涂后把 g_stack_base 也写进共享内存以便事后核对
+3) 可靠后：target = task->cred（fake cred，uid=0@+4）+ W 自计时 getuid() 写文件
+```
