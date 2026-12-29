@@ -3333,3 +3333,34 @@ stamp_waiter 的 MCAST 分支新增 G12_CLEAN1：
   G12_TASK_FROM_CUR=1（owner 必须是 main 的 task）  G12_WALK_SCHED=1 G12_SKIP_TRIGGER=1 G12_R1ONLY=1
 判据：设备存活 + marks 出现 r1-single-done ⇒ 干净写成立（之后换成真实靶，如 core_pattern/cred 指针）
 ```
+
+## A236（round 1053）：CLEAN1 设计的**离线模拟验证通过**
+
+### 模拟器 `tmp/root/sim/chain_sim.py`
+把 4.19 `rt_mutex_adjust_prio_chain` 的 [5]–[13] 与 `rb_erase_cached`(!tmp 分支)、`rb_add_cached`
+（含 prio 比较与 leftmost 更新）按源码语义写成 Python 模型，输入即 G12_CLEAN1 的假结构。
+
+### 原始输出（用例1：写 0 到栈内靶）
+```
+[5] trylock(&lock->wait_lock) → ok
+[6] owner=0xffff0000dead0000 != top_task=0xffff0000c1c10000 → ok
+[7] prerequeue_top_waiter=0xffffffff81003c90
+    erase: node=0xffffffff81003ce0 left=0x0 right=0x0
+    **write: *(0xffffffff81005c60) = 0x0**          ← 写落地
+    enqueue: parent=0xffffffff81003c90 went_left=False
+    after: root=0x...c90 leftmost=0x...c90          ← leftmost 保持 X（未被 waiter 抢走）
+[9] owner != 0 ⇒ 不 wake ✓
+[11] waiter(0x...ce0) != top(0x...c90) 且 pre(0x...c90) != waiter ⇒ 空操作 ✓
+[12] next_lock = task_blocked_on_lock(main) = NULL ⇒ [13] 双 unlock → out_put_task → return 0 ✓
+结果: clean0   目标值 = 0x0 ✓
+```
+三例判定：`✅ 设计成立（写落地 + 干净 return 0）`，脚本 `exit=0`。
+
+### 结论
+```
+CLEAN1 的字段布局（lock@buf+0x00 / X@buf+0x30 / waiter@buf+0x80）在源码语义上自洽
+⇒ 设备一回来就能直接跑：
+   G12_CLEAN1=1 G12_R1_PC_SB=0x2ff8 G12_R1_RIGHT=0 G12_TASK_FROM_CUR=1 \
+   G12_WALK_SCHED=1 G12_SKIP_TRIGGER=1 G12_R1ONLY=1
+   预期：设备存活 + marks 有 r1-single-done（干净写里程碑）
+```
