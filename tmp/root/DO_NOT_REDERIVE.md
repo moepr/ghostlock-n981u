@@ -4264,3 +4264,42 @@ KP1675（target=panic_on_oops，TEXT_BASE=slide 0）：**没走到 erase**
 2) 若 <100%：把 pselect 喷涂改成"连打 3 次"、并在喷涂后把 g_stack_base 也写进共享内存以便事后核对
 3) 可靠后：target = task->cred（fake cred，uid=0@+4）+ W 自计时 getuid() 写文件
 ```
+
+## A301–A303（round 1076）：★ **悬垂 waiter->lock 内核留的是 NULL**；新载体 FX3（只写 tree 三字段）
+
+### A301 栈泄漏改为线程级（原先会混入 main 的栈）
+```
+原：perf_event_open(pid=0) 采到整个进程（main+W 混合）⇒ 票选可能落到 main 的栈基
+改：pid=tid_of()（只采 W）；样本 4000→12000；票数门槛 3→8（G12_LEAK_N / G12_LEAK_MIN 可调）
+FX1 喷涂改为连打 3 次（G12_SPRAY_REP）
+```
+
+### A302 ★ 关键新事实：悬垂状态下 **waiter->lock == NULL**（KP1681）
+```
+FX3（nfds=64，只写 bits+0x08..0x18，保留内核的 task/lock/prio）：
+  Unable to handle kernel NULL pointer dereference at virtual address 0
+  pc : _raw_spin_trylock+0x1c   x3 : 0   Process glfZ (pid: 15131)
+⇒ 链读到 waiter->lock = NULL 后再 trylock(NULL->wait_lock) 而崩
+⇒ **RQ1 回滚后内核把 waiter->lock 清成了 NULL**（所以我们必须自己填一个非零假锁）
+⇒ "保留真锁"这条捷径不存在；一致性只能靠自造的假锁满足
+```
+
+### A303 FX3 载体（保留备用的"最小覆盖"工具）
+```
+G12_STAMP_FX3=1：nfds=64 ⇒ 每组 8B、6 组共 0x30 ⇒ 只覆盖 bits+0x00..0x30
+   bits+0x08 = (target-8)|RED   （out 组）
+   bits+0x10 = child            （exp 组）
+   bits+0x18/0x20/0x28 = res_*，in/out/exp 全 0 ⇒ 全 0
+   bits+0x38/0x40/0x48（task/lock/prio）保持内核原值
+用途：单独验证 tree 三字段是否足以驱动 erase（结合 G12_FX3_CHILD 指定 child）
+```
+
+### A304 下一轮（把 prerequeue BUG 的"哪个 lock"钉死）
+```
+现象回顾：FX1（leftmost=waiter、waiter->lock=假锁）有时走到 erase（KP1672 写✓），
+          有时在 rtmutex_common.h:60 BUG（KP1668/1669/1675/1677）
+ ⇒ 差别只在"假锁里的 leftmost 指向的 waiter 的 lock 字段是否等于该假锁"
+ ⇒ 下一轮直接在 FX1 里把 leftmost 指向**窗口内的假 waiter X**（代码里 CLEAN1 已有 X 的布局），
+    并给 X.lock = 假锁、X.task = 0（不会被 wake）⇒ rt_mutex_top_waiter 恒一致
+ 另一条：把 G12_CLEAN1 的 X 布局搬进 FX1（X@bits+0x88，prio=50 < waiter 的 110）
+```

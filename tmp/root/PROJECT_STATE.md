@@ -74567,3 +74567,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - KASLR slide 实测 = 0（KP1613 的只读页地址=链接地址；perf 泄漏的 +0x800000 是假值）。
 - /proc 多个 sysctl 与 kallsyms 对 shell 不可读 ⇒ 写验证只能用 task 相对地址/comm。
 - 同一 payload 有时走到 erase（KP1672 写✓）有时在 prerequeue 撞 rtmutex_common.h:60（KP1675）⇒ flaky 点在喷涂/栈泄漏，下轮先做可靠性统计。
+
+
+## round 1076（A301–A304）
+- 栈泄漏改为 tid 级（只采 W）+ 样本 12000 + 票数 8；FX1 喷涂连打 3 次。
+- **悬垂状态下 waiter->lock 内核留的是 NULL**（KP1681：trylock(NULL)）⇒ 必须自造假锁。
+- 新增 FX3 最小覆盖载体（nfds=64，只写 tree 三字段）。
+- 下轮：假锁 leftmost 指向窗口内假 waiter X（X.lock=假锁）以满足 rt_mutex_top_waiter 一致性。
