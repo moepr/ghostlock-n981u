@@ -74694,3 +74694,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 tmp/root/sim/two_paths_sim.py：零缓冲重喷（路径A）与结构化 phase2（路径B）都能把 uid 清 0，
   A 会清掉 waiter/lock（链不可复用），B 保持结构自洽。exit=0。
 - 设备 192.168.31.142 仍不可达（第三轮未恢复）。
+
+## round 1099（A373–A374）
+- ★ 完成 R3 指定量测：QEMU 64 位 guest 的 WAITER_DEPTH = 0x3c38（断点法，原始输出已贴），
+  已写回 tmp/root/qemukit_rebuild/target_c1q.h（新增 QEMU_WAITER_DEPTH 宏）；设备侧仍为 0x3ce0。
+- 设备 192.168.31.142 仍不可达（第四轮）。

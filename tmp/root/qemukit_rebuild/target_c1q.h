@@ -57,3 +57,17 @@
 extern int g_stamp_shift;
 #define STAMP_OFF(f) (g_soff_base + g_stamp_shift + (f))   /* G12_SOFF / G12_STAMP_SHIFT 可运行时覆盖 */
 extern int g_soff_base;
+
+/* ── R3 量测结果（QEMU fidelity 内核，4.19.113，nokaslr）──────────────────
+ * 方法：硬件断点 rt_mutex_adjust_prio_chain，读 $x0(task)->pi_blocked_on 与 ->stack
+ * 原始输出（round 1099）：
+ *   DEPTH64#1 task=0xffff80007ac0cf80 pid=1374 comm=init
+ *             pbo=0xffff00000acd3c38 stack=0xffff00000acd0000 depth=0x3c38
+ * 结论：QEMU 64 位 guest 的 WAITER_DEPTH = 0x3c38
+ *      （与 round 1069 实测的 32 位 compat 深度 0x3c38 相同）
+ * 注意：**设备实测是 0x3ce0**（KP1602/1613/1616 的 x0 三次确认），
+ *      说明设备与该 QEMU 构建的帧深不同，设备侧仍需用 0x3ce0。
+ */
+#ifndef QEMU_WAITER_DEPTH
+#define QEMU_WAITER_DEPTH   0x3c38   /* QEMU fidelity guest（量测值） */
+#endif

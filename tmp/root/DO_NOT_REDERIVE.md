@@ -4983,3 +4983,27 @@ PASS B  owner=0
 ping 100% 丢包、adb No route to host（连续三轮未恢复）
 ⇒ 真机验证仍待设备恢复；恢复后 `bash tmp/root/try_two.sh`
 ```
+
+## A373–A374（round 1099）：★ 完成 AGENTS.md R3 指定的 WAITER_DEPTH 量测
+
+### A373 QEMU 64 位 guest 量测（硬件断点法）
+```
+脚本 tmp/root/qemu_probe/depth64.py：在 rt_mutex_adjust_prio_chain 下硬件断点，
+读 $x0(task) 的 ->pi_blocked_on(0x6e8) 与 ->stack(0x20)，算差值。
+
+原始输出：
+  DEPTH64#1 task=0xffff80007ac0cf80 pid=1374 comm=init
+            pbo=0xffff00000acd3c38 stack=0xffff00000acd0000 depth=0x3c38
+
+⇒ **QEMU fidelity 内核（4.19.113, nokaslr）WAITER_DEPTH = 0x3c38**
+   （与 round 1069 的 32 位 compat 量测值相同）
+⇒ 已写回 tmp/root/qemukit_rebuild/target_c1q.h（新增 QEMU_WAITER_DEPTH 宏 + 原始输出注释）
+⚠ 设备实测是 **0x3ce0**（KP1602/1613/1616 的 x0 三次确认）⇒ 设备与 QEMU 构建帧深不同，
+   设备侧必须继续用 0x3ce0；QEMU 值只用于交叉验证与逻辑实验
+```
+
+### A374 设备状态
+```
+ping 100% 丢包 / adb No route to host（第四轮未恢复）
+⇒ 真机实验继续等待；恢复后 `bash tmp/root/try_two.sh`
+```
