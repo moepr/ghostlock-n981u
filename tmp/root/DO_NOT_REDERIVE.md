@@ -3979,3 +3979,30 @@ KP 内 "aa0000" 命中 0 次
 3) gdb 在子做 setsockopt 时下断（do_ip_setsockopt 的 copy_from_user）读其 x0（目标地址）⇒ **gsr 地址**
 ⇒ 两者的差就是 compat DELTA；再回到设备按此布置 payload
 ```
+
+## A278（round 1069）：QEMU 量测台搭好；32 位 compat 的 waiter 深度 = 0x3c38
+
+### 32 位 init（tmp/root/a32/pi32_init.c）+ gdb 读 pbo
+```
+guest 串口：PI32 init / RQ1 now / r1=-35 / RQ1 done（W 阻塞中）
+gdb（同一 QEMU 内核，pbo@0x6e8）：
+  task=...pid=1375 comm=init pbo=0xffff00000b48bc38 stack=0xffff00000b488000 depth=0x3c38
+  task=...pid=1376 comm=init pbo=0xffff00000b68bc38 stack=0xffff00000b688000 depth=0x3c38
+  task=...pid=1377 comm=init pbo=0xffff00000b723c38 stack=0xffff00000b720000 depth=0x3c38
+⇒ **32 位 compat 下 rt_waiter 深度 = 0x3c38**（三个阻塞任务一致，L2/L 锁定都在此深度）
+```
+
+### 量 gsr 的两次尝试未成
+```
+break __arch_copy_from_user（软件断点）→ 不命中（RO 文本插不进）；改硬件断点 → 也不命中
+⇒ 该内核的 setsockopt 拷贝路径不走 __arch_copy_from_user（或符号不对），下轮换断点目标：
+   do_ip_setsockopt 内部的 `mov w2,#0x108; bl ...` 调用点（需先在反汇编里定位其 PC）
+```
+
+### 与设备的对照
+```
+设备 64 位（已证）：waiter = 0x3ce0、gsr = 0x3c60 ⇒ waiter = gsr + 0x80
+QEMU 32 位（本轮）：waiter = 0x3c38
+⇒ 还缺 "QEMU 32 位 gsr" 或 "QEMU 64 位 waiter" 才能算 DELTA；
+   但注意 QEMU 内核与设备内核 .config 不同，DELTA 只能作方向参考
+```
