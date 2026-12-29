@@ -2432,3 +2432,27 @@ pointer 形状：pc=0xdead…cc / right=0 / left=<只读靶>
 ⇒ 若 trylock 成功且到达 [7]，期望 "write to read-only memory at <只读靶>"
 ⇒ 那一步拿下后直接改 selinux_enforcing=0（判据 B 最短路径）
 ```
+
+## A183 empty_zero_page 假锁：trylock 过了但链卡在自旋锁（RCU stall），需换新槽/减少并发路径
+
+### KP1587（原始）
+```
+<4> I[0: glf] pc : queued_spin_lock_slowpath+0x190/0x298   lr : _raw_spin_lock+0x78/0x88
+<4> I[2: glf] pc : _raw_spin_unlock_irq+0x2c/0x68          lr : rt_mutex_adjust_prio_chain+0x2e0/0x858
+Call trace: dump_cpu_task → rcu_dump_cpu_stacks（RCU stall dump）
+```
+### 判读
+```
+· 假锁 0xffffff800a4e2020 的 trylock 通过了（没 fault），链继续执行到 +0x2e0
+· 但随后卡在 queued_spin_lock_slowpath（另一个线程在等同一把锁）⇒ RCU stall ⇒ panic
+· 这正是 kona 移植文档强调的坑：**fake lock 每次 attempt 必须用 empty_zero_page 的新槽**
+  （同一槽会被多路径复用，残留 waiters.root/leftmost 指向上一轮已释放的栈）
+· 另外我们这次让 owner=0（*(lock+0x20)=0）⇒ 链走 [9] 的 ownerless 返回，
+  但在这之前 [7] 的 enqueue 已把 waiter 写进 lock 的树 ⇒ 后续路径再进链就撞残留
+```
+### 下一轮（两条同时做）
+```
+1) 换新槽：lock = 0xffffff800a4e2000 + n*0x20，每次运行换 n（先 n=8 避开低地址的常用槽）
+2) 缩短并发窗口：G12_SKIP_TRIGGER=1（只让 sched_setattr 驱一次），避免 H_B 与 cleanup 同时进链
+3) 目标仍是：pointer 形状 pc=0xdead…cc / right=0 / left=只读靶 ⇒ 期望 write-to-RO 的 KP
+```
