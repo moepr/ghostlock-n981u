@@ -74541,3 +74541,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - sendmsg 的 msg_name(128B) 落点实测 = **waiter+0x28**（KP1661：x0/x21 = 标记|0x10）⇒ 覆盖 waiter+0x28..0xa7，且**无字段校验**。
 - 几何缺口收敛为 **waiter+0x00..0x27（tree 三字段）** 40 字节：需再找浅层载体或做双载体并集。
 - 标记前缀从 0xdead 改为 0x5b5b（0xdead 撞内核 LIST_POISON）。
+
+
+## round 1072（A283–A288）
+- pselect(nfds=320) 栈缓冲基址实测 = **waiter−0x08**（KP1663, x0=标记|0x40）⇒ waiter 全字段可控；默认 G12_BUF_OFF 偏 0x10 是历史失败根因。
+- W 喷讥后 `pause()` 的调度器帧会毁掉 tree 三字段 ⇒ 新增 `G12_PARK_SPIN`（纯用户态自旋）。
+- 新增 `G12_STAMP_FX1`：假锁@bits+0x58 + 红节点 + parent=target−8 ⇒ rb_erase 受控写；KP1665/1667/1668 三次确认链用的是我们的假锁。
+- `dac_mmap_min_addr` 那次是页未映射（translation fault），换 `panic_on_oops` 后无崩溃、改为 `rtmutex_common.h:60` 的 top_waiter 一致性 BUG —— 下一道门槛已明确。

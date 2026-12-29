@@ -4083,3 +4083,69 @@ connect(128B)             本轮测试直接**硬挂无 KP**（看门狗复位�
    parent = target-8（低 2 位清 0）、rb_left = 0、rb_right = 要写的值
    ⇒ __rb_change_child 写 target；随后 rb_set_parent_color(child,...) 写 child+8
 ```
+
+## A283–A287（round 1072）：★★★ pselect(320) = 全 waiter 载体；erase 用我们的假锁跑通；卡在 top_waiter 一致性 BUG
+
+### A283 ★ pselect(nfds=320) 的栈缓冲基址 = **waiter − 0x08**（设备实测 KP1663）
+```
+标记法（0x5b5b5b5b5b5b0000|off 填满 3 个 fd_set）：
+pc : _raw_spin_trylock+0x1c/0xa0   lr : rt_mutex_adjust_prio_chain+0x2d4
+x0/x21 = 5b5b5b5b5b5b0040        ← 我们 off=0x40 的那 8 字节
+⇒ waiter+0x38(lock) 落在 bits+0x40 ⇒ **bits = waiter − 0x08 = 栈基+0x3cd8**
+   覆盖：bits[0..0x140) = waiter−0x08 .. waiter+0x138
+   其中 bits[0..0x78) 由 3 个 fd_set 拷贝（**任意字节**，位图可表达任意值）
+        bits[0x78..0x140) 由 zero_fd_set 清零
+⇒ waiter 的 tree(0x00..0x17)/pi_tree/task(0x30)/lock(0x38)/prio(0x40) **全部可控**
+⚠ 代码里默认 G12_BUF_OFF=0x3cc8 偏 0x10（历史 pselect 路线全因此失败）
+⚠ 必须 nfds=320：nfds=1024 ⇒ size=128B ⇒ 6*128 > 256 ⇒ 走 kmalloc，根本不落栈
+```
+
+### A284 ★ W 喷涂后**任何 syscall 都会毁掉 tree 三字段**（pause() 也不行）
+```
+KP1665（喷涂后 park 用 pause()）：rb_erase 走了 case3（rb_left≠0）⇒ rb_left 被调度器帧写坏
+修复：G12_PARK_SPIN=1 —— W 纯用户态 `yield` 自旋 park，零 syscall
+KP1667（PARK_SPIN）：erase 走 case1（rb_left=0 ✓），x8 = parent = target−8 ✓（我们的值）
+```
+
+### A285 ★ erase 完全按我们的假锁执行（KP1665/KP1667/KP1668 三次一致）
+```
+x0 = waiter（栈基+0x3ce0）      x1 = lock+0x10（root=&lock->waiters）
+x3/x21 = bits+0x58 = 我们的假 rt_mutex     x8 = target−8（我们写的 __rb_parent_color）
+lr = rt_mutex_adjust_prio_chain+0x330 = rtmutex.c:665 的 rt_mutex_dequeue
+⇒ 「任意地址写」的机械部分已经通了；剩下全是**取哪个 target / 满足哪个断言**的问题
+```
+
+### A286 dac_mmap_min_addr 那次崩 = **该页未映射**（不是写原语失败）
+```
+KP1667: 读 target+8 时 ESR=0x96000007（translation fault, WnR=0）
+target = g_text + 0x2c068e8 = 0xffffff800ac868e8
+⇒ 要么该符号不在运行内核的映射内，要么 g_text/slide 与实际不符（本轮 oZ.txt 被设备重启清空、
+   没能拿到 "kaslr slide=" 那行 ⇒ 下轮必须先把它落到 mark 里再判）
+```
+
+### A287 换成 panic_on_oops（同 .data 段）后：**erase 不再崩**，改成干净 BUG
+```
+KP1668: ------------[ cut here ]------------
+        kernel BUG at kernel/locking/rtmutex_common.h:60!     ← rt_mutex_top_waiter() 里的
+        BUG_ON(w->lock != lock)                                 （源码 186: rtmutex_common.h:52-63）
+        pc : rt_mutex_adjust_prio_chain+0x838   lr : +0x2d4
+⇒ 说明：① 目标页这次是映射的（否则又是 translation fault）
+        ② erase 走完、链继续走 ⇒ 我们的假锁/waiter 被当作**合法结构**继续使用
+        ③ 下一个门槛：任何一次 rt_mutex_top_waiter(lock) 都要求
+           lock->waiters.rb_leftmost 对应的 waiter->lock == lock
+```
+
+### A288 下一轮三件事（按顺序）
+```
+① 先把 slide 落到 mark（或直接用 G12_TEXT_BASE=0xffffff8008080000 硬指）确认 g_text 正确
+② 满足 top_waiter 一致性：假锁 leftmost 必须指向一个 lock 字段 == 假锁 的 waiter；
+   erase 后 rb_leftmost 会被重算 ⇒ 需要让 dequeue 后 enqueue 的节点仍是它（默认如此）
+   若 +0x838 那处是 `prerequeue_top_waiter != rt_mutex_top_waiter(lock)` 分支，
+   则让 owner=0 使链在 [8] 立即退出（本轮 x1=0/x8=0 提示 owner 已是 0，需核对）
+③ 目标地址：优先 task->cred（g_task+0x7f8）—— task 地址是我们已知且必映射的；
+   但 child≠0 会写 child+0 ⇒ 必须先准备 fake cred（含 user_ns@+0x88）
+   双载体方案（已算好偏移）：
+     pselect(320) 写 0x3cd8..0x3d50（waiter 低段）→ sendmsg 写 0x3d08..0x3d88（waiter 高段 + 假锁）
+     假 cred 需要 0x90B 连续可控区 ⇒ 仍缺一段（0x3d50..0x3de0 目前是 zero_fd_set 清零区）
+     ⇒ 需找一个落点 ≈0x3d50 的载体（候选：recvmsg / TCP_MD5SIG(216B) / rt_sigqueueinfo(128B)）
+```
