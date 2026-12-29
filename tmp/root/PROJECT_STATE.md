@@ -74411,3 +74411,30 @@ fops:  见上表（全部）
 misc:  fops 0x10
 waiter: tree@0 / pi_tree@0x18 / task@0x30 / lock@0x38 / prio@0x40 / deadline@0x48
 ```
+
+## §二六八一（目标续期后第 1 轮）：WAITER_DEPTH 实测 + 链门控对齐
+
+### 1. 目标状态
+`get_goal` → 旧目标 blocked(round-limit 1000/1000)；已 `update_goal(edit+resume)` → revision 55、
+phase=active、maxGoalRounds=**3000**、armed。
+
+### 2. 实测 WAITER_DEPTH（QEMU 4.19.113，方法见 A135）
+```
+T pid=1413 comm=PWB state=0x1 stack=0xffff00000b670000 pbo=0xffff00000b673c38 DELTA=0x3c38
+ENQ01 waiter=0xffff80007a765c90 rbnode=0xffff00000be23c38   ← 交叉验证，同一深度
+```
+
+### 3. 链门控（设备反汇编 + 源码逐条对齐，见 A136）
+```
++0x108 bl _raw_spin_trylock(x21=waiter->lock)   ← [5]
++0x10c cbnz w0 → 继续
+[6] lock==orig_lock || rt_mutex_owner(lock)==top_task ⇒ -EDEADLK
+[7] rt_mutex_dequeue(lock, waiter)  ← rtmutex.c:665 = 判据 A
+```
+
+### 4. 解释 A134 的四种「无崩溃」
+自引用假锁/owner=current 都命中 [6] 的死锁条件；假锁内容非零则 [5] 死循环。
+
+### 5. 新打法
+`lock = empty_zero_page(0xffffff800a4e2000)`（恒零可写，trylock 必成、owner=0），
+`waiter->tree_entry.rb_right = 只读靶`（buf 0x10）⇒ rb_erase 写只读页 fault ⇒ 判据 A。
