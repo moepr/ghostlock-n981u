@@ -74586,3 +74586,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 确认 [6] `lock == orig_lock` 无条件命中 ⇒ adjust_pi 若抓到我们种下的假锁就直接 -EDEADLK（A306 的“不崩但没写”）。
 - ★ 参考实现（/tmp/gz3q，同内核版本）用 [2]→[4] 的 TOCTOU：旧值 → 链中点改成全零镜像。已抄录原文注释。
 - 实现 SPRAY_LOOP + TRIG_N（边喷边触发）；本轮仍撞 top_waiter 断言，下轮按 A312 三条重写。
+
+
+## round 1079（A313–A316）
+- 参考实现几何：waiter=SP0-0x190、gsr=SP0-0x230 ⇒ **waiter-gsr=0xa0**（同内核版本，disasm 验证）。
+- 参考实现明确说 z3q 上 pselect 覆盖不到 waiter；我们设备实测相反（bits=waiter-0x08）⇒ 两边帧深度不同。
+- 实现 MCAST springboard（0x20 帧）+ G12_SOFF=0xa0/G12_BUF_OFF=0x3c40；不触发时无崩溃（md5=a94cc03e）。
+- 下轮：MCAST+springboard 单次 264B 拷贝 + W 循环喷涂 + consumer 只触发一次，先做覆盖标记验证。
