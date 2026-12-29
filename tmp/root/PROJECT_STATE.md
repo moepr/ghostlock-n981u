@@ -74438,3 +74438,16 @@ ENQ01 waiter=0xffff80007a765c90 rbnode=0xffff00000be23c38   ← 交叉验证，�
 ### 5. 新打法
 `lock = empty_zero_page(0xffffff800a4e2000)`（恒零可写，trylock 必成、owner=0），
 `waiter->tree_entry.rb_right = 只读靶`（buf 0x10）⇒ rb_erase 写只读页 fault ⇒ 判据 A。
+
+## §二六八二（round 1001）：remove_waiter 打通；pselect 覆盖不到 proxy waiter（A139）
+
+### 正向（QEMU，原始输出见 A139）
+自写最小触发 pw5.c（raw futex，无泄漏）⇒ `CMP_REQUEUE_PI=-35` ⇒ 断点序列：
+`START_PROXY → ADJ_CHAIN(rq=1) → REMOVE_WAITER → ADJ_CHAIN(rq=0)`，waiter 在 requeuer 栈 +0x3c38。
+
+### 负向（QEMU 几何 + 设备两次实测）
+pselect 缓冲 [0x3cc8,0x3de8) 与 waiter [0x3c38,0x3c88) 不相交；设备全填充毒值与只读靶均无 KP。
+
+### 结论与新方向
+pselect 通道作废（对 erase 而言）；改 **waiter 槽位复用**：回滚后 requeuer 再阻塞一次，
+在同深度重建 waiter，字段由参数决定 ⇒ W 的悬垂指针指向可控 waiter。

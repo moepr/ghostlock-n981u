@@ -918,3 +918,49 @@ futex_requeue 回滚 → rt_mutex_cleanup_proxy_lock → remove_waiter(lock, wai
 QEMU 侧对应验证方法：attach 运行中的 VM（**不要用 -S**）+ bp remove_waiter，
    打印 lock / waiter / waiter->tree_entry.* 与 current->pi_blocked_on。
 ```
+
+## A139 ★★★★★★★★★ QEMU 打出 remove_waiter；但 pselect 覆盖不到 proxy waiter（决定性负结果）
+
+### 正向：最小触发即可走到 CVE 的回滚路径（QEMU 4.19.113，raw futex）
+程序 `pw5.c`（无泄漏、无地址依赖）：W 持 Bf；HB 持 L 后阻塞在 Bf；W 做 WAIT_REQUEUE_PI(L2→L)；
+M 做 CMP_REQUEUE_PI(L2→L,val=1) ⇒ 环 ⇒ -EDEADLK ⇒ 回滚。断点原始输出：
+```
+START_PROXY lock=0xffff80007a5f9910 task=0xffff80007a8b9a80
+   waiter=0xffff00000b643c38
+ADJ_CHAIN#1 task=0xffff80007a8bea00 rq=0x1 lock=0xffff80007a5f9910
+REMOVE_WAITER lock=0xffff80007a5f9910 owner=0xffff80007a8bea00 lknode=0xffff00000b643c38 lklm=0xffff00000b643c38
+   waiter=0xffff00000b643c38
+ADJ_CHAIN#2 task=0xffff80007a8bea00 rq=0x0 lock=0xffff80007a5f9910
+```
+⇒ **remove_waiter 确实被调用**；proxy waiter 在 **requeuer 栈 +0x3c38**；
+   `lock->waiters.rb_node == rb_leftmost == waiter`（树里只有它一个）。
+
+### 负向：pselect 的栈缓冲**盖不到** proxy waiter
+```
+core_sys_select 的 stack_fds = 栈基+0x3cc8，向上覆盖 [0x3cc8, 0x3de8)
+proxy waiter               = 栈基+0x3c38，占 [0x3c38, 0x3c88)
+⇒ 两段**不相交**（waiter 比缓冲深 0x90）
+```
+设备实测（pw6，PW_PS=1）：
+```
+PW_FILL=0xdead00000000abc8（A131 同款全填充）⇒ **无 KP**
+PW_RIGHT=0xffffff800a4e5200（只读靶）+ lock=empty_zero_page ⇒ **无 KP**
+```
+⇒ `pselect` 这条路**不能**覆盖 proxy waiter。（A131/A132 命中的是**另一个** waiter：
+   W 自己的、深度更浅的那个；它与 erase 用的 proxy waiter 不是同一个对象。）
+
+### 由公开 PoC 反推的正确打法：**waiter 槽位复用**
+```
+dangling 指针 W->pi_blocked_on = requeuer 栈上的固定地址（+0x3c38）
+⇒ 让 requeuer 在回滚返回后再做一次 futex 阻塞，内核会**在同一深度**新建一个 waiter，
+   其字段由我们选择的参数决定（lock = 我们指定的 rt_mutex、prio = 我们的优先级…）
+⇒ W 的悬垂指针就"指向"这个新 waiter ⇒ 链/erase 用上我们可控的 lock/prio
+⇒ 不需要任何栈写原语；这是 4.19 公开 PoC（A130）实际使用的思路
+```
+### 下一步（明确、可验证）
+```
+1. pw7.c：回滚成功后，requeuer(M) 立刻 lock_pi(L3)（L3 由 M 或第三方持有）→ 在同一槽位建新 waiter
+2. 同时让 W 触发一次 adjust_prio_chain（例如 H_B 释放 Bf 使链重启）
+3. QEMU 断 adjust_prio_chain：确认 waiter == 0x...3c38 且 lock == L3
+4. 若成立 ⇒ 把 L3 换成"我们想要的假锁位置"（或直接用 L3 的真实 rt_mutex 做 erase 目标）
+```
