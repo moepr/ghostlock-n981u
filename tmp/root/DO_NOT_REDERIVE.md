@@ -4351,3 +4351,47 @@ G12_FX1_OWNER_REL=0x2baf980 跑出：kernel BUG at rtmutex_common.h:60
    （需要确认 adjust_pi 抓 next_lock 的时机——W 的喷涂必须早于 main 的 sched_setattr，已满足）
 3) 得到"写了 + 不崩"之后，立刻切 target=g_task+0x7f8 做 cred 指针写
 ```
+
+## A310–A312（round 1078）：★★★ 参考实现的触发配方（z3q，同 4.19.113-27095354）
+
+### A310 [6] `if (lock == orig_lock || rt_mutex_owner(lock) == top_task)` 是无条件的
+```
+kernel/locking/rtmutex.c:600（186 源码树）：
+  if (lock == orig_lock || rt_mutex_owner(lock) == top_task) { ... ret = -EDEADLK; goto out_unlock_pi; }
+rt_mutex_adjust_pi()（same tree, line 1126）：
+  next_lock = waiter->lock;  rt_mutex_adjust_prio_chain(task, MIN, NULL, next_lock, NULL, task);
+⇒ 若 adjust_pi 抓到 next_lock == 我们种下的假锁，则 [4] lock 也等于它 ⇒ [6] 命中 ⇒ **-EDEADLK 直接返回**
+  这正是 A306「不崩但也没写」的原因
+```
+
+### A311 ★ 正解是 [2] 与 [4] 之间的 TOCTOU（参考实现原文照抄）
+```
+slide.c 注释（thedavidweng/ghostlock-z3q，克隆在 /tmp/gz3q）：
+  "rt_mutex_adjust_pi reads waiter->lock up front and the walk re-reads it at step [3];
+   if the first stamp had not landed yet, the walk would compare a stale real lock
+   against the planted mirror and silently exit — the run-14 attempt-1 no-write signature"
+  "Planting the mirror as waiter->lock is what avoids step [11]'s
+   rt_mutex_dequeue_pi(owner, prerequeue_top_waiter=NULL) NULL-deref: with any lock that
+   HAS an owner ... step [11] dereferences address 0x18 and panics"
+  "NO logging inside the loop: every pr_info is a write+fsync syscall whose driver frames
+   plow through the stamped region ... Between two stamps the region now holds ONLY the planted values."
+⇒ 正确配方：
+   ① 悬垂 waiter 的 lock 字段先留**旧值**（他们的场景是真锁；我们是 NULL 也可以）
+   ② adjust_pi 抓到 next_lock = 旧值
+   ③ 喷涂在 [2] 之后、[4] 之前把它改成"全零镜像"
+   ④ [4] lock = 镜像 ≠ orig_lock ⇒ [6] 通过 ⇒ [7] erase ✓
+   ⑤ 镜像 owner=0 ⇒ [9] 退出（并 wake_up_process(waiter->task)）
+   ⑥ **循环里绝不能有 log/printf/syscall**（会冲掉喷涂区）
+```
+
+### A312 本轮实现与结果
+```
+已实现：G12_SPRAY_LOOP（W 循环 pselect N 次）+ G12_TRIG_N（main 反复 sched_setattr）+ comm2 复检
+实测（md5=5df12838，SPRAY_LOOP=400000，TRIG_N=300）：
+   仍撞 rtmutex_common.h:60（x3 = 我们假锁 3d28）⇒ 说明某次 top_waiter(假锁) 看到
+   leftmost 指向的 waiter->lock 与假锁不一致（喷涂期间被改写/被上一轮的 enqueue 改过）
+⇒ 下轮按 A311 第①③⑥条重写：
+   · waiter->lock 用"两段式"：先前置一个 **G12_FX1_STALE**（非零旧值），再用循环把它改成镜像
+   · leftmost 保持 0（不触发断言）且镜像其它字段全 0
+   · 循环里零 syscall、零 printf
+```

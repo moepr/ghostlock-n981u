@@ -74580,3 +74580,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★修掉颜色位反了：`__rb_is_black(pc)=pc&1`，以前 |1 是黑 ⇒ 进了再平衡才崩（KP1672/1683 的 +0x200）。改成 RED。
 - ★RED + leftmost=0 得到**第一次完全不崩**的运行（sched_setattr ret=0、无新 KP），但 comm 未改 ⇒ 链在 [6] `lock==orig_lock` 提前 -EDEADLK 返回。
 - owner=&init_task 可把链推过 [9]，但撞 rtmutex_common.h:60；下轮用“假锁2 作 orig_lock + owner=init_task”打通。
+
+
+## round 1078（A310–A312）
+- 确认 [6] `lock == orig_lock` 无条件命中 ⇒ adjust_pi 若抓到我们种下的假锁就直接 -EDEADLK（A306 的“不崩但没写”）。
+- ★ 参考实现（/tmp/gz3q，同内核版本）用 [2]→[4] 的 TOCTOU：旧值 → 链中点改成全零镜像。已抄录原文注释。
+- 实现 SPRAY_LOOP + TRIG_N（边喷边触发）；本轮仍撞 top_waiter 断言，下轮按 A312 三条重写。
