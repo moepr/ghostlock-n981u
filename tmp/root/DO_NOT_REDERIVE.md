@@ -1939,3 +1939,34 @@ Call trace:
 ⇒ 下一步：把触发顺序改成"先 stamp、再用 H_B 阻塞 Bf 触发"，并在 stamp 后禁止任何可能进入
    futex_lock_pi/cleanup 的操作（W 线程必须 park，不返回）；必要时用 sched_setattr 驱 walk。
 ```
+
+## A166 ★★★★★★★★ MCAST 通道与 `rb_right` 的结构冲突（-99 的真因）+ 应改用 sendmmsg 通道
+
+### 实测
+```
+[flock] slot=1 lock=0xffffff800a4e2020
+[mark] stamp-pre off=0x80 lock=0xffffff800a4e2020
+[+] W stamped waiter, setsockopt ret=-99      ← EADDRNOTAVAIL
+```
+### 原因（几何冲突）
+```
+我们的标定（A164）：waiter = MCAST buf + 0x80
+ ⇒ waiter+0x08 (tree_entry.rb_right) = buf+0x88
+但 group_source_req 在 buf+0x88 处是 gsr_source.ss_family，内核强制 == AF_INET(2)
+ ⇒ 一旦把 right 设成 0（写原语 leaf/pointer 形状的硬要求），family 校验就失败 → -99，整个 stamp 不生效
+（同代 kona 4.19 的移植里 waiter = buf+0x60，所以它的 buf+0x88 落在 pi_tree 上，没有冲突）
+```
+### ⇒ 结论：写原语必须换投递通道
+```
+sendmmsg 的 msg_name(128B) 落在 waiter−0x48：
+   nm+0x40 → waiter+0x00 (pc)   nm+0x48 → waiter+0x08 (right)
+   nm+0x50 → waiter+0x10 (left) nm+0x58 → task   nm+0x60 → lock
+对应开关：G12_PC_ABS / G12_RIGHT_ABS / G12_R1_LEFT / G12_TASK_ABS / G12_FLOCK
+⇒ 可自由设 right=0，且同样支持 sched_setattr 驱 walk（G12_WALK_SCHED=1）
+```
+### 同代 kona 4.19 移植给出的两个写形状（已抄录备用）
+```
+pointer： pc=value, right=0, left=target ⇒ *(target)=value（副作用 *(value+8)=target，value+8 必须可牺牲）
+leaf   ： pc=target-8, right=0, left=0   ⇒ *(target)=0（干净单写）
+fake lock 每 attempt 用新槽：empty_zero_page + n*0x20（128 槽），复用会 BUG_ON(w->lock != lock)
+```

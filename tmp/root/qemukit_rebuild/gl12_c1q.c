@@ -1553,6 +1553,12 @@ static void stamp_waiter(void)
      * 若显式给了 G12_FLOCK，则以它为准 */
     if (getenv("G12_SKIP_STAMP")) { printf("[stamp] SKIPPED\n"); g_stamp_ret=0; return; }
     /* â2615: ç´æ¥è§£æ G12_FLOCKï¼ä¸ç» g_fake_lockï¼åèå¨ run_stage åæ®µæèµå¼ï¼ä¸ w_thr æç«æï¼ */
+    if (getenv("G12_FLOCK_SLOT") && getenv("G12_FLOCK_SLOT")[0]) {   /* ★A166: 每次用新槽 */
+        unsigned long slot = (unsigned long)strtoul(getenv("G12_FLOCK_SLOT"), NULL, 0);
+        g_fake_lock = 0xffffff800a4e2000UL + slot * 0x20UL;
+        g_lock = g_fake_lock;
+        printf("[flock] slot=%lu lock=%#lx\n", slot, (unsigned long)g_fake_lock);
+    }
     if (getenv("G12_FLOCK") && getenv("G12_FLOCK")[0]) {
         g_fake_lock = strtoull(getenv("G12_FLOCK"), NULL, 0);
         g_lock = g_fake_lock;
@@ -2369,6 +2375,20 @@ static int run_stage(uint64_t pc, uint64_t right)
         mark("stamp-main-done");
     }
     if (!waitms(&g_w_stamped, 3000)) { printf("[!] stage: W did not stamp\n"); stage_cleanup(g_fs); return 2; }
+    if (getenv("G12_WALK_SCHED")) {          /* ★A166: 用 sched_setattr 驱 walk */
+        struct { unsigned int size, policy; unsigned long long flags;
+                 int nice; unsigned int priority;
+                 unsigned long long rt, dl, period; } sa;
+        memset(&sa, 0, sizeof sa);
+        sa.size = (unsigned int)sizeof sa; sa.policy = 3;      /* SCHED_BATCH */
+        sa.nice = getenv("G12_WALK_NICE") ? atoi(getenv("G12_WALK_NICE")) : 19;
+        errno = 0;
+        long wr2 = syscall(274 /*sched_setattr*/, (int)g_tid_w, &sa, 0);
+        { char _b[80]; snprintf(_b, sizeof _b, "walk-sched tid=%d ret=%ld errno=%d nice=%d",
+                                (int)g_tid_w, wr2, errno, sa.nice); mark(_b); }
+        printf("[walk] sched_setattr tid=%d ret=%ld errno=%d\n", (int)g_tid_w, wr2, errno);
+        fflush(stdout);
+    }
     { char _b[80]; snprintf(_b, sizeof _b, "stamp-done ret=%d rr=%d errno=%d off=0x%x lock=%llx",
                             g_stamp_ret, g_stamp_rr, g_stamp_errno, g_soff_base,
                             (unsigned long long)g_lock); mark(_b); }
