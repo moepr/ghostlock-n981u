@@ -2676,3 +2676,39 @@ A) 先反汇编 rtmutex.c:723 附近（我们设备 +0x838 对应处）确认是
 B) 若不可行 ⇒ 按公开链：fake_lock 放栈喷涂区（waiter+0x18），fake_task 仍需页 ⇒
    考虑用我们的 empty_zero_page 槽作为 fake_task 的 pi_waiters 根（只写不读）
 ```
+
+## A193 ★★★★★★★★ 两个新事实：`+0x838` 是 `brk #0x800`；公开 4.19 的触发顺序是「RQ1=-EAGAIN，RQ2 才回滚」
+
+### ① 设备 adjust_prio_chain +0x838 = `brk #0x800`
+```
+反汇编（kernel.bin, --adjust-vma=0xffffff8008080000）：
+  +0x7fc: brk #0x800        ← BUG_ON
+  +0x828: mov x0,x21 ; bl <unlock>   （out_unlock_pi 收尾）
+  +0x838: brk #0x800        ← **KP1594 命中的那个**
+  +0x83c/0x840/0x844/0x848: 连续 brk #0x800（编译器把多个 BUG() 收拢成簇）
+⇒ 这是 adjust_prio_chain 收尾区的 BUG() 簇，不是"erase 失败"的专属断言
+```
+
+### ② 公开 4.19 适配笔记（Redmi 三机型）给出的触发顺序（与我们不同！）
+```
+原文"三、漏洞触发链"：
+  2. w_thr 调 FUTEX_WAIT_REQUEUE_PI 建立 PI 状态，把伪造 waiter stamp 进内核栈
+  3. 主线程两次 CMP_REQUEUE_PI：
+       requeue1 期望 **-EAGAIN**，清零 slot，sleep 50ms
+       **requeue2 触发 remove_waiter 的错误清理路径**
+  4. 成功后覆盖 cred 得 uid=0
+我们的实现：**RQ1 就返回 -EDEADLK**（回滚在 RQ1 完成）
+⇒ 顺序不同：他们把"回滚"放在第二次 requeue
+```
+### ③ 同一笔记的其它关键点
+```
+· current 采样必须是"perf 高频命中且寄存器持有 current 的函数"（如 __schedule 入口的 mrs xN, sp_el0）
+  —— 偏移错 ⇒ 伪造节点挂不上 ⇒ attach_to_pi_owner 的 BUG_ON(brk #0x800) 确定性重启
+· rt_mutex_waiter: tree@0, pi_tree@0x18, task@0x30, lock@0x38, prio@0x40；pi_blocked_on@0x8d8 ✓ 与我们一致
+· requeue1=-EAGAIN 说明此时 waiter 尚未阻塞/或 uaddr1 值不匹配 ⇒ 这是"先建立 PI 状态再触发"的写法
+```
+### 下一轮
+```
+按公开顺序改：main 先做 RQ1（期望 -EAGAIN）→ 清零 slot → usleep(50ms) → RQ2（期望 -EDEADLK，触发回滚）
+再走 sigreturn 喷涂 + park + 链驱动
+```
