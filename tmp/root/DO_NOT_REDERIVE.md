@@ -4882,3 +4882,32 @@ ffffff800816745c 段的指令：
   但 *(lk+0x18)/*(waiter+0x38) 在这一刻与 payload 不符
 ⇒ 只可能是**在内核读取之前，这两个字段被别的东西改写了**
    （下一步：换成 MCAST 单次 264B 拷贝，排除 pselect 的 res_* 写回/do_select 就地改写嫌疑）
+
+## A363–A365（round 1095）：全零假锁（LK_OFF=0xc8）首测 + **设备掉线**
+
+### A363 动机
+```
+上个 round 已用 KP 证明泄漏/落点完全正确（x21=bits+0x50、x25=bits+0x08），
+剩下的 top_waiter BUG（BUG_ON(w->lock != lock)）只能来自"字段在内核读之前被改写"。
+⇒ 把假锁整体挪到 pselect 的 **res_ex 全零区**（bits+0xc8..0xf0）：
+   leftmost@0xe0 = 0 ⇒ rt_mutex_top_waiter 恒返回 NULL ⇒ **该断言从根上不可能触发**
+   同时 [7] 的 dequeue 仍会执行（guard 只看 waiter->tree 是否非空）
+```
+
+### A364 实测（LK_OFF=0xc8，3 次）
+```
+[2] 崩（device offline）
+[3] **rc=124、up=92（进程被 timeout 杀、设备存活）**，marks: r1-start | rq1=-35 …（
+    但没看到 trig-loop/comm_self 的 mark ⇒ 无法判定链是否走完）
+[4] 崩
+⇒ 出现"不崩"的一次，但证据不足；且之后设备直接掉线
+```
+
+### A365 ★ 设备 192.168.31.142 **完全不可达**
+```
+ping -c 2：2 packets transmitted, 0 received, 100% packet loss
+adb connect：No route to host
+连续 ~5 分钟、20 轮重试均无 ping（期间 adb 只看到本机其它设备 127.0.0.1:5555/6666、emulator-5554）
+⇒ 本轮被迫中止（环境阻塞，不是代码问题）
+恢复后第一步：抓 KP 看 LK_OFF=0xc8 那几次的崩溃类型，判定全零假锁是否真的消除了 top_waiter 断言
+```

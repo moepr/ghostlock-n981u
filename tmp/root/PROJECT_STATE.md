@@ -74674,3 +74674,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 泄漏候选票数 1205:7，且 KP 的 x21 = bits+0x50、x25 = bits+0x08 ⇒ **泄漏与喷涂落点完全正确**。
 - BUG 指令级解码确认是 rt_mutex_top_waiter 的 BUG_ON(w->lock != lock)，且 x21/x25 都是我们的结构
   ⇒ 结论转向「这两个字段在内核读取前被改写」；下步换 MCAST 单次拷贝验证。
+
+## round 1095（A363–A365）
+- 把假锁挪到 pselect 的 res_ex 全零区（LK_OFF=0xc8）⇒ top_waiter 断言理论上不可能触发；3 次测试里出现 1 次「不崩但证据不足」。
+- ★ 目标设备 192.168.31.142 完全不可达（100% 丢包、No route to host、5 分钟 20 轮重试）⇒ 本轮实验被迫中止。
+- 恢复后：先抓 KP 判定 LK_OFF=0xc8 是否消除 top_waiter 断言，再回到 cred 流程。
