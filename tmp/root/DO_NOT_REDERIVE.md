@@ -3722,3 +3722,33 @@ stamp-ret=-99（预期）；这轮没崩，但也未出现 selinux 只读页写�
    （若落地，则想办法用 "两个子节点" 路径之外的方式取 child 值）
 ② 若不落地：改用 semtimedop（256B 栈缓冲，无字段校验）再测落点
 ```
+
+## A256/A257（round 1061）：★ FAM2 让 MCAST 校验通过（ret=0），但链仍读到 lock=0
+
+### A256 `G12_FAM2=1`（在所有 payload 写入之后、join 之前强制 `gsr_source.ss_family=AF_INET`、src 可配）
+```
+关键：CLEAN1 自己会写 buf+0x88 ⇒ FAM2 必须放在 **payload 全部写完之后**
+实测（G12_FAM2=1 G12_SRC32=0xdeadbeef）：
+  marks: stamp-ret=0 rr=0 errno=0 sb=0xffffff802afb0000      ← **拷贝成功**（此前一直 -99）
+⇒ "W 返回后无法喷涂"这个假设被排除：MCAST 完全可以在 W 里成功落地
+```
+
+### A257 但仍然 `lock==0`（KP1652）
+```
+pc : _raw_spin_trylock+0x1c   x0=0  x1=0
+⇒ 链读到的 waiter->lock == 0，而我们的载荷把 lock 放在 gsr+0xb8（若 waiter=gsr+0x80 应为 _lk≠0）
+⇒ 只有三种可能：
+   ① gsr 落点不是 base+0x3c60（需要重新标定）
+   ② waiter 不在 gsr+0x80（KP1613 的结论需要复核）
+   ③ waiter 在我们喷涂之后被重新 rt_mutex_init_waiter()（lock 被清 0）
+```
+
+### 下一轮（一次实验可分辨①②③）
+```
+用 G12_SELF_TRIG=1（W 自己在喷涂后立刻 sched_setattr 自己）
+  ⇒ 崩溃时内核 dump 的是 **W 的栈**，可直接看到：
+     · W 的 sp 与栈基 → 算出 gsr 实际落点（找 0xdeadbeef / 我们的 pc 值）
+     · waiter 位置（找 0x3ce0 附近的 lock 字段）
+配置：G12_SIG_SPRAY=0（走 MCAST）、G12_CLEAN1=1 G12_FAM2=1 G12_SRC32=0xdeadbeef
+      G12_R1_PC=0xdead0000000000cc G12_SELF_TRIG=1
+```
