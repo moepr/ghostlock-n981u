@@ -74623,3 +74623,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 已加栈泄漏交叉校验（G12_LEAK_VERIFY，两次一致才采用）。
 - KP1700 证明泄漏/假锁地址都对，BUG 来自**真锁树里仍挂着悬垂 waiter**（我们把它的 lock 改成了假锁）。
 - 参考实现的悬垂来自 FUTEX_WAIT_REQUEUE_PI 的 **-ETIMEDOUT** 路径（waiter 已从真锁树摘除）⇒ 下轮照此改造。
+
+
+## round 1085（A333–A335）
+- timeout 分支已存在且生效（w_ret=-110），但这几次 RQ1=0（环没形成）⇒ 无悬垂、rc=3 早退。
+- 下轮：先确认 RQ1=-35（环形成），再让 W 靠自己的 timeout 返回（不做 RQ2），期望 (rq1,w_ret)=(-35,-110)。

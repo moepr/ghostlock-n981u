@@ -4602,3 +4602,33 @@ x0 = 1  x8 = 0
    W: futex_wait_requeue_pi(L2→L, timeout=T)，让 requeue 先 enqueue 再 fail，最后由 timeout 唤醒
    ⇒ pi_blocked_on 悬垂、且 waiter 不在任何树里 ⇒ 真锁查询不受影响
 ```
+
+## A333–A335（round 1085）：timeout 悬垂路径首测（配置能进 timeout 分支，但环没形成）
+
+### A333 代码里 timeout 分支已存在（2009 年那轮加的）
+```
+w_thr: G12_W_TIMEOUT_MS=<ms> ⇒ fut(FUTEX_WAIT_REQUEUE_PI, ..., &_ts, &fs->L, 0)
+否则 fut(..., NULL timeout, ...)
+```
+
+### A334 实测（三次，timeout 200/1500/3000）
+```
+统一输出：rq1=0  w_ret=-110(ETIMEDOUT)  w_retd=1  dt0≈982  dtw=250   rc=3
+⇒ timeout 分支确实生效（w_ret=-110），
+  但 **RQ1 返回 0（requeue 成功）而不是 -35/-EDEADLK** ⇒ 说明这一轮"三任务环"没形成
+  （requeue 成功 ⇒ waiter 被移到目标锁并被正常唤醒/超时清理 ⇒ 没有悬垂）
+⇒ rc=3 = stage 在 r1 阶段早退（marks: r1-failed / r1-give-up）
+```
+
+### A335 下轮（把"环 + timeout"对齐参考实现）
+```
+参考实现的配方：waiter 等 f_wait(→f_pi_target)；owner 持 f_pi_target 且阻塞在 f_pi_chain
+（而 f_pi_chain 由 waiter 持有）⇒ requeue 时 rt_mutex_start_proxy_lock 得 -EDEADLK
+⇒ remove_waiter() 清错 pi_blocked_on（清的是 requeue 调用者）⇒ waiter 的悬垂
+⇒ waiter **靠自己的 timeout** 返回（timeout 路径不碰 pi_blocked_on）
+
+我们下轮要做的：
+ 1) 先确保环形成（现有 rdy 位顺序约束保留），并确认 RQ1 = -35
+ 2) 此时**不做 RQ2**，改由 G12_W_TIMEOUT_MS（>环形成时间）让 W 自己超时返回
+ 3) 记录 (rq1, w_ret) 组合：期望 (-35, -110)
+```
