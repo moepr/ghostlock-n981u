@@ -74679,3 +74679,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 把假锁挪到 pselect 的 res_ex 全零区（LK_OFF=0xc8）⇒ top_waiter 断言理论上不可能触发；3 次测试里出现 1 次「不崩但证据不足」。
 - ★ 目标设备 192.168.31.142 完全不可达（100% 丢包、No route to host、5 分钟 20 轮重试）⇒ 本轮实验被迫中止。
 - 恢复后：先抓 KP 判定 LK_OFF=0xc8 是否消除 top_waiter 断言，再回到 cred 流程。
+
+## round 1096（A366–A368）
+- 离线实装「两次 erase」：phase1 装 fake cred（uid 被 clobber），phase2 NULL 写 fake_cred+4 ⇒ uid=0；
+  W 之后读 /proc/<pid>/status 取证。二进制 /tmp/glf.k9（md5 58ef79c0…），一键盘 tmp/root/try_two.sh。
+- 目标设备 192.168.31.142 仍不可达（No route to host / ping 100% 丢包）⇒ 未跑设备。

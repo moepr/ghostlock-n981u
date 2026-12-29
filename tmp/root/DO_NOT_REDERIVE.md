@@ -4911,3 +4911,34 @@ adb connect：No route to host
 ⇒ 本轮被迫中止（环境阻塞，不是代码问题）
 恢复后第一步：抓 KP 看 LK_OFF=0xc8 那几次的崩溃类型，判定全零假锁是否真的消除了 top_waiter 断言
 ```
+
+## A366–A368（round 1096）：离线实装「两次 erase」把 uid 清 0（等设备回来即可跑）
+
+### A366 实现
+```
+G12_FX_TWO_ERASE=1 ⇒ 一段两段式：
+  phase1（FX1 原 payload）：tree.parent=(g_task+0x7f0)|RED、child=bits+0xc0（fake cred）
+                          ⇒ erase 写 task->cred = fake_cred（uid 被 pc clobber 成 -64）
+  W 等 main 的 go2 → g_fx_phase=2 → 用 phase2 payload 重喷：
+      parent = (bits+0xc4)-8 = bits+0xbc（RED）、child=0、task=g_task、lock=bits+0x50、
+      prio=110、leftmost=waiter
+  main 打第二发 sched_setattr ⇒ erase 写 *(bits+0xc4) = 0 ⇒ **fake_cred.uid = 0**
+  之后 main 纯自旋；W 读 /proc/<pid>/status 的 Uid 行 → 写 /data/local/tmp/fx2_uid.txt
+```
+产物：
+- 源码 tmp/root/qemukit_rebuild/gl12_c1q.c（新增 g_fx_phase / g_fx2_go2 / g_fx2_ok2 / g_fx_bits）
+- 二进制 /tmp/glf.k9（md5 58ef79c07e56d4aef657b92d3fc1631c，867368 B）
+- 一键盘 tmp/root/try_two.sh（最多 6 次尝试，成功判据 = fx2_uid.txt 含 "Uid:"）
+
+### A367 逻辑自检（phase2 payload 与假锁一致性）
+```
+phase2 整片 120B 重喷，fs+0x50..0x78 全 0 ⇒ 假锁 wait_lock/rb_root/owner=0（0x50/0x60/0x70），
+仅 fs+0x68 = waiter ⇒ leftmost = waiter（与 [9] 的 prerequeue==top 判等一致 ⇒ 不 wake）
+tree: parent=bits+0xbc(RED) / child=0 / left=0 ⇒ case 1 且 rebalance=NULL ⇒ 干净
+```
+
+### A368 设备仍不可达
+```
+adb connect 192.168.31.142:5555 → No route to host（ping 亦 100% 丢包）
+⇒ 本轮只做离线实装，未跑设备；设备恢复后直接 `bash tmp/root/try_two.sh`
+```
