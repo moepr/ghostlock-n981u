@@ -2483,3 +2483,26 @@ KP1588：
    （W 已 park、O/T1/T2 不再活动）再驱 walk
 3) 目标不变：pointer 形状 ⇒ write-to-RO ⇒ 再改 selinux_enforcing
 ```
+
+## A185 RCU stall 持续（波及第三方进程）；根因是 `owner` 用了假 task 指针
+
+### KP1589 / KP1590（原始）
+```
+KP1589: I[0:SharedPreferenc] pc : queued_spin_lock_slowpath+0x12c  x0 : ffffffc1f5272448
+        I[1:glf]           pc : _raw_spin_unlock_irq  lr : rt_mutex_adjust_prio_chain+0x2e0
+KP1590: I[0:FinalizerWatchd] queued_spin_lock_slowpath+0x12c  x0 : ffffffc1f5267b48
+        I[3:glf]           _raw_spin_unlock_irq  lr : rt_mutex_adjust_prio_chain+0x2e0
+⇒ 两次都出现**同一个 slab 地址区间**上的全局锁被长期占用，第三方进程（SharedPreferenc / FinalizerWatchd）在自旋
+```
+### 判读
+```
+· 我们的 SIG_TASK 写的是 0xffffff800a4e2000（一个**假 task 指针**）
+  ⇒ 链在 [10] 把它当 task 用，锁 *(task+0x8c8) 这种位置 ⇒ 持锁不放 ⇒ 全局 stall
+· 4.19.152 笔记里 owner(=waiter->task) 是**真实 task 指针**（他们从不覆盖该字段）
+⇒ 必须给一个**真实 task 指针**，否则链会污染全局锁
+```
+### 下一轮（拿真实 current）
+```
+按 a71 文档：perf(PERF_COUNT_SW_CPU_CLOCK + PERF_SAMPLE_REGS_INTR) 在 __schedule 内取 **x27 = sp_el0 = current**
+⇒ 写进 SIG_TASK，再跑 pointer 形状（pc=0xdead…cc / right=0 / left=只读靶 / lock=waiter+0x18 / owner=真 task）
+```
