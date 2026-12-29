@@ -1420,6 +1420,10 @@ static void pin_cpu(int cpu)
 }
 
 static volatile uint64_t g_stack_base;
+/* ★A195: 时间埋点（CLOCK_MONOTONIC 毫秒），用于定位 W 进 futex → RQ1 的真实间隔 */
+static volatile unsigned long long g_t0_ms, g_t_wq;
+static unsigned long long now_ms(void)
+{ struct timespec _t; clock_gettime(CLOCK_MONOTONIC, &_t); return (unsigned long long)_t.tv_sec*1000ULL + _t.tv_nsec/1000000ULL; }
 static volatile uint64_t g_e_est;
 
 /* 2169: 用 perf 采样直接测两个关键偏移（设备无内核日志时的唯一观测手段） */
@@ -2087,6 +2091,7 @@ static void *w_thr(void *a)
     __sync_synchronize();
 
     waitv(&g_w_queued);
+    g_t_wq = now_ms();                       /* ★A195: W 即将进 futex 的时刻 */
     /* 2009: G12_W_TIMEOUT_MS makes W end via TIMEOUT instead of wake-up.
      * The timeout path has a different cleanup branch and may leave
      * pi_blocked_on dangling (see PROJECT_STATE §二〇〇八). */
@@ -2133,8 +2138,17 @@ static void *w_thr(void *a)
           e=getenv("G12_SIG_LOCK_SB");   /* ★A184: lock = g_stack_base + off（默认 waiter+0x18） */
           if(e&&e[0]) g_sig_payload[10]=g_stack_base+(unsigned long)strtoull(e,NULL,0);
           e=getenv("G12_SIG_LOCK"); if(e&&e[0]) g_sig_payload[10]=strtoull(e,NULL,0);
-          e=getenv("G12_SIG_PRIO"); if(e&&e[0]) g_sig_payload[11]=strtoull(e,NULL,0); }
+          e=getenv("G12_SIG_PRIO"); if(e&&e[0]) g_sig_payload[11]=strtoull(e,NULL,0);
+          /* \u2605A194: 直接写 waiter word 10..15（假 rt_mutex 放 waiter+0x50，owner=0） */
+          { static const char *const _wn[6] = {"G12_SIG_W10","G12_SIG_W11","G12_SIG_W12",
+                                               "G12_SIG_W13","G12_SIG_W14","G12_SIG_W15"};
+            int _i; for (_i = 0; _i < 6; _i++) { const char *_e = getenv(_wn[_i]);
+                if (_e && _e[0]) g_sig_payload[13 + _i] = strtoull(_e, NULL, 0); } } }
         raise(SIGUSR1);                             /* handler 改 vregs → 返回触发 rt_sigreturn */
+        if (getenv("G12_SIG_SPIN")) {               /* \u2605A194: pause() 是 syscall ⇒ 会重压 pt_regs 冲掉喷涂 */
+            g_w_stamped = 1; __sync_synchronize();
+            for (;;) __asm__ __volatile__("yield" ::: "memory");
+        }
         /* ★A187: raise 与 park 之间不得有 syscall；park 用 pause()（真阻塞、浅帧），
          *        且此后**绝不进入 stamp_waiter()**（它的 syscall 会冲掉喷涂） */
         for (;;) pause();
@@ -2293,6 +2307,7 @@ static int run_stage(uint64_t pc, uint64_t right)
     g_fs = &fss[nfs++];
     g_fs->L = g_fs->L2 = g_fs->M1 = g_fs->M2 = g_fs->Bf = g_fs->K = 0;
     g_fs->cl_req = g_fs->cl_done = g_fs->cl_ret = 0;
+    g_t0_ms = now_ms(); g_t_wq = 0;          /* ★A195 */
 
     g_pc = pc;
     { const char *_rc = getenv("G12_RIGHT_FROM_CUR");
@@ -2394,12 +2409,20 @@ static int run_stage(uint64_t pc, uint64_t right)
     r1 = cmp_requeue_pi(&g_fs->L2, &g_fs->L);
     /* every exit after the dance drops this stage's dangling pi_blocked_on
      * (stage_cleanup is a no-op while W is still inside the wait) */
-    { char _b[64]; snprintf(_b, sizeof _b, "rq1=%d w_ret=%d w_retd=%d", r1, g_w_ret, g_w_returned); mark(_b); }
+    { char _b[96]; snprintf(_b, sizeof _b, "rq1=%d w_ret=%d w_retd=%d dt0=%llu dtw=%llu",
+                            r1, g_w_ret, g_w_returned,
+                            (g_t0_ms ? now_ms() - g_t0_ms : 0ULL),
+                            (g_t_wq ? now_ms() - g_t_wq : 0ULL)); mark(_b); }
     if (r1 != -EDEADLK) { printf("[!] stage: requeue#1=%d\n", r1); ms(200); stage_cleanup(g_fs); return 1; }
 
     /* 2011: G12_SKIP_RQ2=1 — do NOT wake W; keep it blocked so the trigger
      * walks a LIVE waiter (no paint). Used only to test whether the chain
      * reaches rt_mutex_dequeue at all. */
+    if (getenv("G12_WAKE_L2")) {           /* ★A194: 普通 FUTEX_WAKE ⇒ handle_early_requeue_pi_wakeup 提前返回，
+                                            *        不动 pbo、不 restart、弹掉 futex 栈帧 */
+        int _wr = fut(&g_fs->L2, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, 1, NULL, NULL, 0);
+        { char _b[64]; snprintf(_b, sizeof _b, "wake-l2 rc=%d", _wr); mark(_b); }
+    }
     if (getenv("G12_SIG_KILL")) {          /* ★A190: 用信号让 W 的 futex 返回（不清 pbo），不做 RQ2 */
         struct sigaction sk; memset(&sk, 0, sizeof sk);
         sk.sa_sigaction = gl_sig; sk.sa_flags = SA_SIGINFO; sigemptyset(&sk.sa_mask);
@@ -2407,7 +2430,7 @@ static int run_stage(uint64_t pc, uint64_t right)
         { long kr = syscall(SYS_tgkill, getpid(), (int)g_tid_w, SIGUSR2);
           char _b[64]; snprintf(_b, sizeof _b, "sig-kill tid=%d ret=%ld", (int)g_tid_w, kr); mark(_b); }
     }
-    if (!getenv("G12_SIG_KILL") && !getenv("G12_SKIP_RQ2")) {
+    if (!getenv("G12_SIG_KILL") && !getenv("G12_SKIP_RQ2") && !getenv("G12_WAKE_L2")) {
     g_fs->L = 0; __sync_synchronize();
     ms(50);
     r2 = cmp_requeue_pi(&g_fs->L2, &g_fs->L);
