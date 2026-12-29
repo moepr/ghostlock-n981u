@@ -1460,3 +1460,36 @@ CS sp=0xffff0000095fbdd0 stack_fds=0xffff0000095fbcc8 d_sp=0x3dd0 d_fds=0x3cc8
    若 X 的 waiters 树为空则 parent=NULL ⇒ pc=0 ⇒ RB_EMPTY_NODE 为假 ⇒ [7] 会执行真 erase
    （关键：要抓住"waiter 仍处于阻塞、尚未被 RB_CLEAR_NODE"的时间窗）
 ```
+
+## A153 栈深度地图（QEMU，用任务真实 stack 指针计算）+ 设备投递缺口定位
+
+### 已测（深度 = 相对 task->stack 的偏移）
+```
+所有 __arm64_sys_* 入口 sp            = 0x3e70（薄封装，frame 都在这之下）
+core_sys_select 的 stack_fds          = 0x3cc8  （240B → 至 0x3db8）
+do_sys_poll 的 stack_pps              = 0x3a68  （256B → 至 0x3b68）
+__sys_bind 的 sockaddr_storage        = 0x3dd8  （128B）
+futex_wait 的 sp                      = 0x3d00
+【目标】proxy waiter（W->pi_blocked_on）= **0x3c38**（span [0x3c38, 0x3c88)）
+```
+⇒ 现有两个"用户数据栈缓冲"分别覆盖 [0x3a68,0x3b68] 与 [0x3cc8,0x3db8]，
+   **waiter 正好落在空隙 [0x3b68,0x3cc8] 内** ⇒ 两者都盖不到。
+
+### 另一个决定性事实（本轮实测）
+```
+RMW 时 waiter.pc=0x1（树的黑根）；到链启动时 waiter.pc=0xffff00000b553c38 == waiter 自身
+⇒ RB_EMPTY_NODE(waiter) 为真 ⇒ [7] 的 rt_mutex_dequeue 被跳过
+⇒ 设备投递必须能写 waiter+0x00..0x0f（pc/right），而 pselect 从 waiter+0x10 起
+```
+
+### 下一轮的正确做法（本轮踩到的坑）
+```
+· 不能断在 __arm64_sys_* 入口（sp 恒为 0x3e70，局部变量不在那一层）
+· 必须断在**内层函数**并打印其局部：
+    sched_setattr   → do_sched_setscheduler / __sched_setscheduler（struct sched_attr attr）
+    utimensat       → vfs_utimes / do_utimes（struct timespec64 ts[2]）
+    setitimer       → do_setitimer（struct itimerval）
+    futex_wait      → do_futex（struct timespec64 ts）←  用户可控 16B，正好是 pc+right
+· 目标：找到一个 copy_from_user 缓冲区覆盖 0x3c38 的系统调用；若都没有，
+  则改用"槽位复用"（M 阻塞在空树锁上 ⇒ rb_link_node 把 pc 写 0）并抢"仍阻塞"的时间窗
+```
