@@ -3955,3 +3955,27 @@ KP 里 "aa0000" 命中 **0 次**
 ② 设备侧扫描：把 264B 缓冲整片填成同一个标记 0xAA…，若 x0 变成 0xAA… 即说明覆盖到
    （可再用"分段不同标记"逐步逼近真实偏移）
 ```
+
+## A277（round 1068）：KP1659 寄存器级分析（compat 下喷涂窗口与 waiter 错位）
+
+### 原始（KP1659，gl32b:15831）
+```
+sp : ffffff802730bca0      ⇒ 栈基 ffffff8027308000，sp 偏移 **0x3ca0**（与 64 位一致）
+x0 : 1（= waiter->lock）    x4 : 0
+x5 : ffffffc084564c40     x9 : ffffffc084564c40     （task 指针）
+Stack: (0xffffff802730bca0 to 0xffffff802730c000)   ← dump 只覆盖 sp 以上
+KP 内 "aa0000" 命中 0 次
+⇒ ① compat 下 gsr 落在 **0x3ca0 以下**（否则 dump 里会看到标记）
+   ② waiter->lock 仍是 1（非标记）⇒ 喷涂窗口没盖住 waiter
+   ③ chain 的帧深度与 64 位相同（0x3ca0），说明差别只在两个 syscall 的帧
+```
+
+### 下轮：QEMU 里直接量 compat 两个帧的绝对地址（最省事的一步）
+```
+思路：QEMU（nokaslr + gdb + 自有内核）
+1) 32 位测试程序：父持 PI 锁 F；子 FUTEX_WAIT_REQUEUE_PI(F2→F) 阻塞；
+   父做 RQ1(=EDEADLK) → 清 F2 → RQ2(→空闲 L3) 唤醒子；子随后做 MCAST 喷涂并 spin
+2) gdb 在子阻塞时读 `task->pi_blocked_on`（该内核偏移 0x6e8）⇒ **waiter 地址**
+3) gdb 在子做 setsockopt 时下断（do_ip_setsockopt 的 copy_from_user）读其 x0（目标地址）⇒ **gsr 地址**
+⇒ 两者的差就是 compat DELTA；再回到设备按此布置 payload
+```
