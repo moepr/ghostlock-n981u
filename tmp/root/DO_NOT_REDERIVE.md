@@ -787,3 +787,23 @@ G12_W_LOCK=0xffffff800b4a9bc0（可写空 rt_mutex）G12_TASK_FROM_CUR=1
    ⇒ 一次就能看清链在哪一步返回、是否调了 rt_mutex_dequeue
 4. 据结果调 waiter 字段（尤其 prio/parent_color/pi_tree）直到进入 erase
 ```
+
+## A134 最后一轮结论：链进入了 rt_mutex_adjust_prio_chain，但**没有走到 erase**
+
+```
+已验证（设备，全部有 KP）：
+ 1) fill=0xdead…  ⇒ fault==该值、pc=_raw_spin_trylock+0x1c ⇒ 内核确实拿我们的 lock 去 trylock
+ 2) 每槽编码       ⇒ x0=dead…0040 ⇒ buf+0x40 == waiter->lock（标定完成）
+ 3) lock 设为合法可写（自引用假锁，wait_lock=0）⇒ trylock 成功、链继续、**无崩溃**
+    ⇒ 说明链已越过锁获取，进入后续判断
+ 4) 假锁 waiters.rb_node 指向**只读靶**（写点检测）⇒ 仍无崩溃
+    ⇒ **erase 根本没有执行**（否则 str 到只读靶必崩）
+ 5) owner=0 / owner=current / task=靶-0x8c8 / rb_leftmost=毒值 —— 四种都无崩溃
+```
+
+结论：链在 `rt_mutex_adjust_prio_chain` 内部、erase 之前就返回了。
+下一步必须能看寄存器与返回值 ⇒ **只能在 QEMU（内存可读）里断链**，
+或把 `G12_DUMP_BUF` 式的用户态探针扩展成"多点 mark"以缩小分支范围。
+
+## 本轮已推送开源仓库
+https://github.com/moepr/ghostlock-n981u （public，27 文件；大二进制与 KP 未入库）
