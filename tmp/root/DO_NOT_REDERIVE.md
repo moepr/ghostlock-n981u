@@ -2530,3 +2530,30 @@ I[3:glf] pc : _raw_spin_unlock_irq  lr : rt_mutex_adjust_prio_chain+0x2e0  x0 : 
   ⇒ 建议：在 stall KP 里同时 dump 我们 payload 的 10 个字（从 sp 附近找 0xffffff800ac00000 / 0xffffff800a4e5200），
     确认链到底读到的是我们的 waiter 还是别人的
 ```
+
+## A187 定位到 `+0x2e0` = [5] trylock 失败后的 retry 循环；修 park 后仍 stall（payload 未在栈上）
+
+### 反汇编（设备 adjust_prio_chain +0x2c0..+0x300）
+```
++0x2c8: mov x0,x21
++0x2cc: bl  _raw_spin_trylock        ; [5] 尝试拿 lock->wait_lock
++0x2d0: cbnz w0, +0x1d8              ; 成功 ⇒ 继续
++0x2d4: mov x0,x26 ; bl <unlock pi_lock>
++0x2dc: mov x0,x26 ; yield
++0x2e0: bl  <...>                    ; ← KP 的 lr 落在这里
++0x2e8: ldr x25,[x19,#2296] ; cbnz → 回到 +0x280（retry）
+⇒ **+0x2e0 就是 trylock 失败后的 retry 循环**，不是"erase 之前返回"
+```
+### 本轮修复 + 结果
+```
+修：W 的 sigreturn 喷涂后 park 改成 `for(;;) pause();`（真阻塞、浅帧），且**不再进入 stamp_waiter()**
+    （此前 stamp_waiter 自己的 mark/pselect 会把喷涂冲掉 —— o58 日志证明它确实跑到了）
+跑：KP1593 —— 仍崩；但 KP dump 中**搜不到 payload 值**（0xffffff800ac00000 计数 0）
+⇒ 喷涂仍未覆盖链所读的那个 waiter，或它在链执行前被覆盖
+```
+### 下一轮
+```
+· 在 W 喷涂后、H_B 触发前，kernel 侧不应再有任何 syscall（当前 O/T1/T2 仍在活动）
+  ⇒ 试 G12_SKIP_RQ2=1 之外的另一种"静止化"：把 T1/T2 的收尾动作提前做完再喷涂
+· 或改用更直接的判据：喷涂后先让 sched_setattr 驱一次，看 KP 的 x0 是否等于我们 SIG_LOCK
+```

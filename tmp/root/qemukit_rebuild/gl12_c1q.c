@@ -2129,8 +2129,9 @@ static void *w_thr(void *a)
           e=getenv("G12_SIG_LOCK"); if(e&&e[0]) g_sig_payload[10]=strtoull(e,NULL,0);
           e=getenv("G12_SIG_PRIO"); if(e&&e[0]) g_sig_payload[11]=strtoull(e,NULL,0); }
         raise(SIGUSR1);                             /* handler 改 vregs → 返回触发 rt_sigreturn */
-        /* ★A176: raise 与 park 之间**不得有任何 syscall**（write/mark 会覆盖喷涂） */
-        { int _dw = 0; fut(&_dw, 0 /*FUTEX_WAIT*/, 0, NULL, NULL, 0); }  /* park：val=0 与 word=0 匹配 ⇒ 真阻塞 */
+        /* ★A187: raise 与 park 之间不得有 syscall；park 用 pause()（真阻塞、浅帧），
+         *        且此后**绝不进入 stamp_waiter()**（它的 syscall 会冲掉喷涂） */
+        for (;;) pause();
     }
     /* 2028: release M2 so W->pi_waiters holds ONLY H_B's waiter (leftmost). */
     if (getenv("G12_UNLOCK_M2") && !getenv("G12_NO_M2")) unlock_pi(&fs->M2);
