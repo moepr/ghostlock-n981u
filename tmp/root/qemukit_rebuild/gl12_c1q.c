@@ -1878,6 +1878,33 @@ static void stamp_waiter(void)
      * zeroing it made wake_up_process(NULL) -> pi_lock fault. */
     *(uint64_t *)(buf + STAMP_OFF(0x20))    = g_task;
     }
+    if (getenv("G12_CLEAN1")) {  /* \u2605A235: \u8bbe\u8ba1\u597d\u7684\u5e72\u51c0\u9000\u51fa\u914d\u65b9 \u2014\u2014 \u8ba9\u94fe\u5728 [12] \u7ed3\u675f\uff08\u4e0d wake\u3001\u4e0d\u52a8 pi_tree\uff09
+                                  * lock@buf+0x00(wait_lock/rb_root/leftmost/owner)
+                                  * X(fake waiter)@buf+0x30 : prio=50 < waiter 110 \u21d2 \u63d2\u5230 X \u53f3\u4fa7\uff0cleftmost \u4fdd\u6301 X
+                                  * waiter@buf+0x80 : pc/right/left/task/lock/prio */
+        uint64_t _bufa = g_stack_base + 0x3c60UL;
+        uint64_t _Xa   = _bufa + 0x30UL;
+        uint64_t _lk   = _bufa;
+        *(uint64_t *)(buf + 0x00) = 0;          /* wait_lock            */
+        *(uint64_t *)(buf + 0x10) = _Xa;        /* waiters.rb_root      */
+        *(uint64_t *)(buf + 0x18) = _Xa;        /* waiters.rb_leftmost  */
+        *(uint64_t *)(buf + 0x20) = g_task;     /* owner = main \u7684 task */
+        *(uint64_t *)(buf + 0x30) = 0;          /* X.tree_entry.pc      */
+        *(uint64_t *)(buf + 0x38) = 0;          /* X.rb_right           */
+        *(uint64_t *)(buf + 0x40) = 0;          /* X.rb_left            */
+        *(uint64_t *)(buf + 0x68) = _lk;        /* X.lock               */
+        *(uint32_t *)(buf + 0x70) = 50;         /* X.prio               */
+        *(uint64_t *)(buf + 0x80) = g_pc;       /* waiter.tree.pc       */
+        *(uint64_t *)(buf + 0x88) = g_right;    /* waiter.tree.rb_right */
+        *(uint64_t *)(buf + 0x90) = 0;          /* waiter.tree.rb_left  */
+        *(uint64_t *)(buf + 0x98) = 0;          /* waiter.pi_tree.pc    */
+        *(uint64_t *)(buf + 0xa0) = 0;
+        *(uint64_t *)(buf + 0xa8) = 0;
+        *(uint64_t *)(buf + 0xb0) = 0;          /* waiter.task (\u4e0d\u4f1a\u7528) */
+        *(uint64_t *)(buf + 0xb8) = _lk;        /* waiter.lock          */
+        *(uint32_t *)(buf + 0xc0) = 110;        /* waiter.prio          */
+        *(uint64_t *)(buf + 0xc8) = 0;          /* deadline             */
+    }
     if (getenv("G12_LM2")) {   /* \u2605A219: \u5047\u9501\u5728 buf+0xd0 \u65f6\uff0cleftmost@lk+0x18 = buf+0xe8 = STAMP_OFF(0x68) */
         *(uint64_t *)(buf + STAMP_OFF(0x68)) = g_stack_base + 0x3ce0UL;
     }

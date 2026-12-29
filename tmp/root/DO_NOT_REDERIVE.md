@@ -3318,3 +3318,18 @@ adb devices → 127.0.0.1:5555 / 127.0.0.1:6666 / emulator-5554（均非目标�
     +0x40 prio = 110
 ```
 ⇒ 这是"一次干净写"的完整配方；实现时需要把上述字段写进 MCAST 缓冲（新增一个 `G12_CLEAN1` 分支）。
+
+### A235 `G12_CLEAN1` 已实现（W1/W2 落地用这个）
+```
+stamp_waiter 的 MCAST 分支新增 G12_CLEAN1：
+  lock  = buf+0x00 : wait_lock=0 / rb_root=&X / leftmost=&X / owner=g_task(main)
+  X     = buf+0x30 : tree_entry 全 0、X.lock=lock、X.prio=50（<110 ⇒ waiter 插右侧、leftmost 不变）
+  waiter= buf+0x80 : pc=g_pc、right=g_right、left=0、pi_tree 全 0、task=0、lock=lock、prio=110
+⇒ 链：[5] trylock(0)✓ [6] owner=main≠W ✓ [7] erase→写 ✓ enqueue 到 X 右侧
+       [9] owner≠0 ⇒ **不 wake** ✓ [10] task=main（真实 task）✓ [11] waiter≠top(X)、pre(X)≠waiter ⇒ 空操作 ✓
+       [12] next_lock = main->pi_blocked_on = NULL ✓ [13] 双 unlock → out_put_task → **return 0**
+跑法（slide 相对，靶先取栈内地址自检）：
+  G12_CLEAN1=1 G12_R1_PC_SB=0x2ff8 G12_R1_RIGHT=0
+  G12_TASK_FROM_CUR=1（owner 必须是 main 的 task）  G12_WALK_SCHED=1 G12_SKIP_TRIGGER=1 G12_R1ONLY=1
+判据：设备存活 + marks 出现 r1-single-done ⇒ 干净写成立（之后换成真实靶，如 core_pattern/cred 指针）
+```
