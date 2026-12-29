@@ -1878,6 +1878,9 @@ static void stamp_waiter(void)
      * zeroing it made wake_up_process(NULL) -> pi_lock fault. */
     *(uint64_t *)(buf + STAMP_OFF(0x20))    = g_task;
     }
+    if (getenv("G12_LM2")) {   /* \u2605A219: \u5047\u9501\u5728 buf+0xd0 \u65f6\uff0cleftmost@lk+0x18 = buf+0xe8 = STAMP_OFF(0x68) */
+        *(uint64_t *)(buf + STAMP_OFF(0x68)) = g_stack_base + 0x3ce0UL;
+    }
     if (getenv("G12_LM_SELF")) {  /* \u2605A215: \u5047\u9501\u653e\u5728\u7f13\u51b2\u8d77\u70b9(G12_FLOCK_SB=0x3c60) \u65f6\uff0c
                                    * leftmost(\u5373 buf+0x18) \u5199\u6210 &waiter->tree_entry
                                    * \u21d2 [9] \u91cc prerequeue_top_waiter == top_waiter \u21d2 **\u8df3\u8fc7 wake_up_process** */
