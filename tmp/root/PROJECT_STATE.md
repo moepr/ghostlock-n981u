@@ -74465,3 +74465,18 @@ TBLK02 lock=0xffff80007aad1790 waiter=0xffff0000095fbc38 task=0xffff80007bb88000
 ### 工程坑（已记录修法）
 python 断点 stop() 里 `read_memory` 可触发 gdb "Cannot execute this command while the target is running"，
 异常冒泡后该断点失效 ⇒ 漏掉后续命中。下一轮 probe 全部 try/except + is_running 判定。
+
+## §二六八四（round 1002）：槽位复用成立；本拓扑 W 不悬垂（A141）
+
+### 观测（attach 走 tasks，不断点）
+```
+T pid=1 comm=PWM stack=0xffff0000095f8000 pbo=0xffff0000095fbc38 DELTA=0x3c38
+SCAN tasks=89
+```
+### 判读
+· M 的新 waiter 与 proxy waiter **同址**（栈+0x3c38）⇒ 槽位复用成立
+· W 的 pi_blocked_on 已为 0 ⇒ 回滚后 W 被唤醒清理，本拓扑没有悬垂状态
+
+### 另：CLI 断点比 python 断点稳
+`gdb -ex "break F" -ex "commands" -ex "silent" -ex 'printf ...' -ex "continue" -ex "end"` 可稳定命中；
+python 断点在第二次命中后失效（A140）。但连续多次命中仍只在早期出现，故关键判定改用 attach+任务链。

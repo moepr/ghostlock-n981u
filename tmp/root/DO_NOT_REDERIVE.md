@@ -999,3 +999,34 @@ TBLK02 lock=0xffff80007aad1790 waiter=0xffff0000095fbc38 task=0xffff80007bb88000
 ⇒ 复用时能控制的量是：lock（选哪个 futex）、prio（线程优先级）、task（哪个线程阻塞）
 ⇒ 正好覆盖链的 [3]/[4]/[6] 三个门控所需的输入。
 ```
+
+## A141 ★★★★★★★★ 槽位复用成立，但本拓扑不产生"悬垂 pi_blocked_on"（W 已被清 0）
+
+### 判定方法（不断点，attach 后走 init_task.tasks —— A135 验证过最可靠）
+pw8：M 回滚后再 `lock_pi(L3)`（L3 由 O3 持有）⇒ M 阻塞。结果：
+```
+T pid=1 comm=PWM state=0x1 stack=0xffff0000095f8000 pbo=0xffff0000095fbc38 DELTA=0x3c38
+SCAN tasks=89
+（只有 M 有 pi_blocked_on；PWW 未出现在 blocked 列表）
+```
+### 两条结论
+```
+① 槽位复用成立：同一线程在同一调用深度做任何 futex 阻塞，都复用 **栈+0x3c38** 这个槽；
+   M 的新 waiter 地址 == 原 proxy waiter 地址（本次 M 栈 0xffff0000095f8000）
+② 但 W->pi_blocked_on == 0（未被打印）⇒ 回滚链路把 W 唤醒并清理了，
+   **本拓扑不留下悬垂指针** ⇒ GhostLock 的悬垂状态需要另一种时序
+```
+### 为什么不悬垂（据源码推理，待下一轮用断点证实）
+```
+futex_requeue 回滚 → rt_mutex_cleanup_proxy_lock → remove_waiter(lock,&rt_waiter)
+   remove_waiter 用 current(=requeuer M) 清 current->pi_blocked_on（bug 本身）
+   但 W 随后被 futex_wait_requeue_pi 的退出路径唤醒/清理 ⇒ W->pi_blocked_on 归零
+⇒ 要让 W 悬垂：**回滚发生时 W 必须仍睡眠在 L2 上且不再被唤醒**
+   （例如 W 用带 timeout 的 WAIT_REQUEUE_PI 且 timeout 极长，或让 requeue 只 enqueue 不 wake）
+```
+### 下一轮（明确）
+```
+1. QEMU 断 remove_waiter + futex_wait_requeue_pi 退出路径，看 W->pi_blocked_on 到底被谁清掉
+2. 试 G12_W_TIMEOUT_MS 式变体：W 用 FUTEX_WAIT_REQUEUE_PI + 超时，使回滚后 W 仍睡眠
+3. 或让第三个线程 requeue（W 不参与 requeue 的唤醒路径）
+```
