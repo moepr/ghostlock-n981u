@@ -2974,10 +2974,13 @@ skip_r1:
         {
             int attempt, ok = 0;
             for (attempt = 0; attempt < 3 && !ok; attempt++) {
-                if (run_stage(getenv("G12_R2_PC_REL") ? g_text + (uint64_t)strtoull(getenv("G12_R2_PC_REL"), NULL, 0)
-                                   : env_u64("G12_R2_PC", g_text + OFF_INIT_CRED),
-                              getenv("G12_R2_RIGHT_REL") ? g_text + (uint64_t)strtoull(getenv("G12_R2_RIGHT_REL"), NULL, 0)
-                                   : env_u64("G12_R2_RIGHT", g_cur + TASK_CRED))) {   /* \u2605A225: r2 \u53ef\u7528 env \u6307\u5b9a */
+                uint64_t _r2pc = env_u64("G12_R2_PC", g_text + OFF_INIT_CRED);
+                uint64_t _r2rt = env_u64("G12_R2_RIGHT", g_cur + TASK_CRED);
+                if (getenv("G12_R2_PC_CUR"))        _r2pc = g_cur  + (uint64_t)strtoull(getenv("G12_R2_PC_CUR"), NULL, 0);
+                else if (getenv("G12_R2_PC_REL"))   _r2pc = g_text + (uint64_t)strtoull(getenv("G12_R2_PC_REL"), NULL, 0);
+                if (getenv("G12_R2_RIGHT_CRED"))    _r2rt = g_cred_addr;
+                else if (getenv("G12_R2_RIGHT_REL")) _r2rt = g_text + (uint64_t)strtoull(getenv("G12_R2_RIGHT_REL"), NULL, 0);
+                if (run_stage(_r2pc, _r2rt)) {        /* A225/A247: r2 目标可用 env 指定 */
                     mark("r2-failed"); return 3;
                 }
                 mark("r2-done");
@@ -2990,9 +2993,13 @@ skip_r1:
         if (g_probe == 31) {
             int attempt, ok = 0;
             for (attempt = 0; attempt < 3 && !ok; attempt++) {
-                if (run_stage(getenv("G12_R3_PC_REL") ? g_text + (uint64_t)strtoull(getenv("G12_R3_PC_REL"), NULL, 0)
-                                   : env_u64("G12_R3_PC", g_text + OFF_INIT_CRED),
-                              env_u64("G12_R3_RIGHT", g_cur + 0x7e0))) {   /* \u2605A225 */
+                uint64_t _r3pc = env_u64("G12_R3_PC", g_text + OFF_INIT_CRED);
+                uint64_t _r3rt = env_u64("G12_R3_RIGHT", g_cur + 0x7e0);
+                if (getenv("G12_R3_PC_CUR"))         _r3pc = g_cur  + (uint64_t)strtoull(getenv("G12_R3_PC_CUR"), NULL, 0);
+                else if (getenv("G12_R3_PC_REL"))    _r3pc = g_text + (uint64_t)strtoull(getenv("G12_R3_PC_REL"), NULL, 0);
+                if (getenv("G12_R3_RIGHT_CRED"))     _r3rt = g_cred_addr;
+                else if (getenv("G12_R3_RIGHT_REL")) _r3rt = g_text + (uint64_t)strtoull(getenv("G12_R3_RIGHT_REL"), NULL, 0);
+                if (run_stage(_r3pc, _r3rt)) {        /* A225/A248 */
                     mark("r3-failed"); return 3;
                 }
                 mark("r3-done");

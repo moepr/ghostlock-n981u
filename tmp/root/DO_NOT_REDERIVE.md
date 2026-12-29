@@ -3631,3 +3631,19 @@ from_kgid(ns, 0)        = 0          ⇒ getgid() == 0 ✓
 cred.security = ...3ce0 -> sid=1 (SECINITSID_KERNEL) ✓
 判定: ✅ 布局成立
 ```
+
+## A247/A248（round 1058）：r2/r3 也支持 CUR/CRED（一个进程内可连写 cred+real_cred）
+```
+G12_R2_PC_CUR / G12_R2_RIGHT_CRED
+G12_R3_PC_CUR / G12_R3_RIGHT_CRED
+新二进制 glf.d6 = 37e8f764（含 credstamp + CLEAN1 + 全部 REL/SB/CUR/CRED 开关）
+```
+## 端到端 runbook：`tmp/root/runbook_C.sh`
+```
+A. CLEAN1 自检（栈内靶）        ⇒ 期望设备存活
+B. ./glfZ credstamp（后台）     ⇒ /data/local/tmp/gl_cred_addr 给出 cred_addr
+C. ./glfZ rootd3 SKIP_R1
+   G12_R2_PC_CUR=0x7f0 G12_R2_RIGHT_CRED=1   (task->cred)
+   G12_R3_PC_CUR=0x7f0 G12_R3_RIGHT_CRED=1   (task->real_cred)
+   ⇒ oC.txt/gl12.log 里出现 uid=0 即判据 B
+```
