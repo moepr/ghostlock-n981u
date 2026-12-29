@@ -3189,3 +3189,40 @@ KP(1621): _raw_spin_trylock+0x1c  x0 = 0xb078e0c988bbfc00（垃圾 lock）
 ② **让 MCAST 命中率稳定**：每次 run 前确认 "stamp-done ret>=0" 且 register x0(node)=base+0x3ce0
    （命中时 x0 必为 base+0x3ce0；未命中时 x0 是垃圾）
 ```
+
+## A226–A229（round 1050）：slide 已带在 g_text 里；`init_user_ns` 页是 **KDP unmapped**（不是 RKP 只读）
+
+### A226 `G12_TASK_SB` 早已存在（★ 前人实现，注释就写了 ttwu 立即返回）
+```
+run_stage 里 g_task 的优先级：TASK_FROM_CUR > TASK_REL > TASK_ABS > TASK_SB(g_stack_base+off) > init_task
+⇒ 把 fake task 放到自己内核栈的零区（如 stack+0x2000）：state=0 ⇒ !(0&TASK_NORMAL) ⇒ ttwu 立刻返回，不碰真实 task
+（参考 OPEN_PROBLEM 的 load-bearing 配置：fake task 必须是全零页 VA）
+```
+
+### A227 slide 已内置；之前失败是**目标地址用了绝对常量**
+```
+oLoop.txt: "[+] kaslr slide=0x0 text=0xffffff8008080000 score=26140/14563"
+g_text = KIMAGE_TEXT_BASE + slide（leak_slide() 在 main 先跑）✓
+我们传的 0xffffff800ac3c7f8 = g_text+0x2bbc7f8（本 boot slide=0，所以两者相同）
+新增 G12_R2_PC_REL / G12_R3_PC_REL（相对 g_text），便于 slide≠0 的 boot
+```
+
+### A228 ★★★ KP1635：`init_user_ns` 页被 KDP 解除映射（读都 fault）
+```
+Unable to handle kernel **paging request** at ffffff800ac3c808   ← 不是 "write to read-only"
+pc : rb_erase_cached+0x174  →  反汇编 +0x174 = ldr x11,[x8,#16]（**读** parent->rb_left）
+lr : adjust_prio_chain+0x330 ; x0 = node = base+0x3ce0 ✓ ; x1 = lk+0x10 ✓
+⇒ 页面不可读 ⇒ 与 KP1613（"write to read-only" ⇒ 可读不可写）性质不同
+⇒ **Samsung KDP 把 init_user_ns/init_cred 这类页从 EL1 映射里摘掉了**
+   ⇒ "两次零写 init_user_ns+overflowuid ⇒ getuid()==0" 这条路线在这台机器上**不可行**
+```
+
+### A229 结论：剩余可行路线只有两条（都在公开参考里有做法）
+```
+① commit_creds(&init_cred)：被 RKP 显式白名单（rkp_init_data+0xd0 == &init_cred）
+   ⇒ 需要一次"控制流劫持"到真实函数入口（CFP magic 0x00be7bad 对真实函数天然满足）
+   ⇒ 前提：拿到一个可读/可写的堆对象地址（configfs_buffer / pipe_buffer）
+② z3s 的 policydb 路线：policydb.allow_unknown=1 + map.mapping[tclass].perms[] 清零
+   ⇒ policydb 在 kmalloc 堆（不受 KDP/RKP 保护）⇒ 但需要先有"读"来定位
+两者都需要 **先有读原语**（或至少一个可定位的堆对象），这正是下一步。
+```
