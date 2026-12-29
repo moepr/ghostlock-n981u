@@ -4632,3 +4632,45 @@ w_thr: G12_W_TIMEOUT_MS=<ms> ⇒ fut(FUTEX_WAIT_REQUEUE_PI, ..., &_ts, &fs->L, 0
  2) 此时**不做 RQ2**，改由 G12_W_TIMEOUT_MS（>环形成时间）让 W 自己超时返回
  3) 记录 (rq1, w_ret) 组合：期望 (-35, -110)
 ```
+
+## A336–A339（round 1086）：★★★ **fake cred 真的换上了**；被三星 DEFEX + RKP 拦下
+
+### A336 KP1702 原文（决定性证据）
+```
+defex[1]: credential violation [task=glfZ, filename=/data/local/tmp/glfZ, uid=-64, tgid=8955, pid=8955, ppid=8954]
+defex[1]: stored [euid=2000 fsuid=2000 egid=2000] current [uid=-64 euid=0 fsuid=0 egid=0]
+Kernel panic - not syncing: RKP CRED PROTECTION VIOLATION
+Call trace: panic ← security_integrity_current+0x4d4 ← security_sock_rcv_skb ← ...
+```
+⇒ **我们的 erase 确实把 task->cred 换成了 fake cred，euid/fsuid/egid 都变成 0** ✓✓✓
+⇒ uid = **-64 = 0xffffffc0** —— 正是"child+0 被 pc clobber"的预期值（pc 高 32 位）
+   ⇒ W 的补喷（把 fake cred 区清零）是必要的，且必须在 main 调 getuid() 之前发生
+⇒ **三星 DEFEX**（security_integrity_current）在**后续 syscall（socket/file）**时比对
+   "进程启动时存的凭据 vs 当前凭据"，发现不一致 ⇒ 触发 RKP panic
+   （filename=/data/local/tmp/glfZ ⇒ 从可写目录运行的二进制被重点盯）
+⇒ 纪律：cred 换掉之后，**该进程一个 syscall 都不能再发**（除了 getuid 这种无 LSM 的）
+```
+
+### A337 已实现的对应改造
+```
+main：触发 → 放行 W → 等 W 补喷完成 → **只调一次 getuid()** → 纯自旋（不 mark、不 open/write）
+W  ：等 go → pselect 补喷 3 次（把 pc clobber 的 uid 清零）→ 通知 main → 等 uid → 写 /data/local/tmp/fx2_uid.txt
+     （W 自己的凭据没变 ⇒ 不受 DEFEX 影响）
+注意：必须把 getuid() 放在**任何 mark 之前**（A336 的 panic 就是被我们自己的 mark 的 open/write 触发）
+```
+
+### A338 但仍未拿到 uid：链在这几次运行里又撞 top_waiter（x3 = 假锁、x8 = 0）
+```
+Kernel panic - not syncing: Fatal exception
+x3 : ffffff8026a63d28（我们的假锁）  x8 : 0
+⇒ 与 A331 同一个 flaky：真锁的树里还挂着我们的悬垂 waiter（我们把它的 lock 改成了假锁）
+⇒ 这条链"能否干净走到 [7]"是概率性的（A323 成功过一次、A336 也成功过）
+```
+
+### A339 下轮
+```
+1) 先用 A323 的 clean 配置（child=0）多跑几次，统计"写落地且不崩"的成功率，作为基线
+2) 再把 child 换成 fake cred（bits+0xc0）跑同样的次数，比较成功率
+   —— 若 child≠0 显著更容易撞 top_waiter，就改走"先用 NULL 写把 spec 清空再写指针"的两步法
+3) 若成功一次：main getuid() → W 写文件 → adb 读 0 ⇒ **判据 B 达成**
+```

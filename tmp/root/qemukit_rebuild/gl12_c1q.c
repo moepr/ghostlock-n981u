@@ -3046,14 +3046,15 @@ static int run_stage(uint64_t pc, uint64_t right)
             syscall(274, (int)g_tid_w, &_sa3, 0);
             ms(2);
         }
-        { char _b[64]; snprintf(_b, sizeof _b, "trig-loop n=%d done", _m); mark(_b); }
-        if (getenv("G12_FX2_UID")) {   /* ★A327: main 只调一次 getuid()，之后**绝不再发起 syscall**（cred->security 是垃圾） */
+        if (getenv("G12_FX2_UID")) {   /* ★A336: cred 换掉后 main **一个 syscall 都不能再发**（DEFEX 会比对凭据并 RKP panic）
+                                        * ⇒ 先放行 W 补喷、等它就绪，只调一次 getuid()，然后纯自旋 */
             int _i2; g_fx2_go = 1; __sync_synchronize();
             for (_i2 = 0; _i2 < 3000 && !g_fx2_ok; _i2++) { long _k2; for (_k2 = 0; _k2 < 20000; _k2++) __asm__ __volatile__("yield" ::: "memory"); }
             g_fx2_uid = (int)syscall(SYS_getuid);
             __sync_synchronize();
             for (;;) __asm__ __volatile__("yield" ::: "memory");
         }
+        { char _b[64]; snprintf(_b, sizeof _b, "trig-loop n=%d done", _m); mark(_b); }
         { int _f3 = open("/proc/self/comm", O_RDONLY);   /* ★A323: main 自己的 comm（g_task 通常就是 main） */
           if (_f3 >= 0) { char _c3[64]; int _n3 = (int)read(_f3, _c3, sizeof _c3 - 1);
               if (_n3 > 0) { _c3[_n3] = 0; { char _b[96]; snprintf(_b, sizeof _b, "comm_self='%s'", _c3); mark(_b); } }

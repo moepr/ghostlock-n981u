@@ -74628,3 +74628,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 ## round 1085（A333–A335）
 - timeout 分支已存在且生效（w_ret=-110），但这几次 RQ1=0（环没形成）⇒ 无悬垂、rc=3 早退。
 - 下轮：先确认 RQ1=-35（环形成），再让 W 靠自己的 timeout 返回（不做 RQ2），期望 (rq1,w_ret)=(-35,-110)。
+
+
+## round 1086（A336–A339）
+- ★★★ KP1702 证实 fake cred 已装上（defex: current [uid=-64 euid=0 fsuid=0 egid=0]）；uid=-64=0xffffffc0 正是 clobber 预期值。
+- 三星 **DEFEX**（security_integrity_current）在后续 syscall 比对凭据 ⇒ RKP panic；⇒ cred 换掉后 main 不得再 syscall。
+- 已把 getuid() 提到所有 mark 之前；但链仍概率性撞 top_waiter（真锁树里还挂着悬垂 waiter）。
