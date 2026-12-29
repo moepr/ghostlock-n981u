@@ -4758,3 +4758,36 @@ W   ：等 go → pselect 补喷 1 次（把 clobber 成 -64 的 uid 清 0）→
 · 下一步改进 perf 采样精度：pe.exclude_user = 1（只采内核 IP/sp，去掉用户态样本的干扰）
 · 另：G12_SKIP_LEAK=1 会改变时序（少了 12000 次 getpid 的延时）⇒ 不可随意关
 ```
+
+## A349–A351（round 1090）：perf 采样精度实验失败；A323 的干净写**不可按需复现**
+
+### A349 `pe.exclude_user = 1`（只采内核态）反而更差
+```
+改后 4/4 次运行都在触发阶段崩（device offline、无 marks）
+推断：只采内核态后样本数骤降（getpid 的内核片段很短）⇒ 票数不够 ⇒ base 不可靠
+⇒ 已回退（保持 exclude_kernel=0, exclude_user 不设）
+```
+
+### A350 ★ A323 那次「写落地 + 不崩」不能按需复现
+```
+用 A323 当时的同一份二进制（/tmp/glf.i4, md5=699ba375…）重跑：
+  marks: rq1=-35 w_ret=0 …        （环形成 ✓）
+  随后 device offline（触发阶段崩）
+⇒ 结论：A323 的成功是**运气**，不是稳定配置；当前同一配置多轮都是崩
+```
+
+### A351 当前三种失败模式的指纹（用于下轮快速判型）
+```
+① _raw_spin_trylock + x0=垃圾/栈canary  ⇒ 喷涂没落到 waiter（base 错 或 喷涂被冲）
+② adjust_prio_chain+0x838 (top_waiter)  ⇒ 真锁树里仍挂着悬垂 waiter（一致性）
+③ RKP CRED PROTECTION VIOLATION (defex) ⇒ cred 已换上（这是"成功"的副产品），但 main 之后 syscall 了
+```
+
+### A352 下轮（提高"能按需命中"的概率，而不是再赌）
+```
+1) 把 FX1 的填充标记真正接上（G12_FX1_FILL 的补丁上次没打进去），
+   先量化"喷涂落点正确率"（x0 是否等于标记）——这是唯一能把 ① 从猜测变成数据的办法
+2) 若正确率低：在 W 的喷涂循环里**持续喷涂到触发结束**（参考实现 200k 轮），
+   而不是"喷完就停"；配合 main 单次触发
+3) 若正确率高但 ② 频发：改用参考实现的 timeout 悬垂（waiter 不在真锁树里）
+```
