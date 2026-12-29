@@ -74617,3 +74617,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - cred 骨架（main 只 getuid、W 补喷+写文件）已实现，但连崩；崩因显示 waiter->lock 读到 stack canary ⇒ 喷涂位置错。
 - 把 g_w_stamped 移到循环结束后仍无效 ⇒ **可靠性根因 = perf 栈泄漏偶尔给错 base**。
 - 下轮：泄漏加交叉校验（两次独立采样一致才用）+ 触发前把 g_stack_base 打进 mark 对照。
+
+
+## round 1084（A330–A332）
+- 已加栈泄漏交叉校验（G12_LEAK_VERIFY，两次一致才采用）。
+- KP1700 证明泄漏/假锁地址都对，BUG 来自**真锁树里仍挂着悬垂 waiter**（我们把它的 lock 改成了假锁）。
+- 参考实现的悬垂来自 FUTEX_WAIT_REQUEUE_PI 的 **-ETIMEDOUT** 路径（waiter 已从真锁树摘除）⇒ 下轮照此改造。

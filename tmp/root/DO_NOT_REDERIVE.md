@@ -4571,3 +4571,34 @@ KP（clean 基线重复）：_raw_spin_trylock，x0 = 0x5a064513d24a7800 / 0xd70
  3) 通过校验后再触发 → 期望复现 A323 的「写落地 + 不崩」
  4) 之后立刻跑 A327 的 cred 版（main 只 getuid()）
 ```
+
+## A330–A332（round 1084）：泄漏交叉校验已加；BUG 来源收敛为「真锁的树里还挂着我们的 waiter」
+
+### A330 泄漏交叉校验（已实现）
+```
+leak_own_stack_verify()：连续两次独立 perf 采样必须给出同一 base，否则重试（最多 10 轮）
+用法：G12_LEAK_VERIFY=1；输出 "[+] stack leak confirmed <base>" 或 "[!] stack leak UNSTABLE"
+```
+
+### A331 KP1700：泄漏这次没问题，BUG 仍在 top_waiter
+```
+kernel BUG at kernel/locking/rtmutex_common.h:60!
+pc : rt_mutex_adjust_prio_chain+0x838      x3 : ffffff802722bd28（= bits+0x50，假锁）
+x0 = 1  x8 = 0
+⇒ 假锁地址正确、trylock 没崩（说明 waiter->lock 确实是我们的假锁）
+⇒ 但某次 rt_mutex_top_waiter(<lock>) 的 leftmost->lock != lock
+⇒ 唯一合乎逻辑的解释：**那是"真锁"（futex 的 pi_mutex）**，它的树里仍挂着我们的悬垂 waiter，
+   而我们把 waiter->lock 改成了假锁 ⇒ 一致性被破坏 ⇒ BUG
+```
+
+### A332 与参考实现的差异（下一步要改的地方）
+```
+参考实现（slide.c 注释）：
+  "The waiter task's own timeout path (handle_early_requeue_pi_wakeup) never touches pi_blocked_on"
+  ⇒ 他们的悬垂来自 **FUTEX_WAIT_REQUEUE_PI 的 -ETIMEDOUT** 路径
+  并且它的 waiter 已被 remove_waiter() 从真锁的树里摘掉（所以真锁的 top_waiter 不会撞上它）
+我们：走的是 RQ1 的 -EDEADLK 回滚路径 ⇒ 有时 waiter 仍留在真锁树里 ⇒ 随机 BUG
+⇒ 下轮把悬垂改成 **timeout 路径**：
+   W: futex_wait_requeue_pi(L2→L, timeout=T)，让 requeue 先 enqueue 再 fail，最后由 timeout 唤醒
+   ⇒ pi_blocked_on 悬垂、且 waiter 不在任何树里 ⇒ 真锁查询不受影响
+```
