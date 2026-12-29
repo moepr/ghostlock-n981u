@@ -1030,3 +1030,38 @@ futex_requeue 回滚 → rt_mutex_cleanup_proxy_lock → remove_waiter(lock,&rt_
 2. 试 G12_W_TIMEOUT_MS 式变体：W 用 FUTEX_WAIT_REQUEUE_PI + 超时，使回滚后 W 仍睡眠
 3. 或让第三个线程 requeue（W 不参与 requeue 的唤醒路径）
 ```
+
+## A142 诊断：本拓扑里 W 停在 L2 的"普通等待"，HB 报错后线程已退出
+
+### 原始输出（pw9：三线程都 park/sleep，32s attach 走链路）
+```
+PW comm=PWM pid=1 state=0x4 stack=0xffff0000095f8000 pbo=0xffff0000095fbc38 DELTA=0x3c38
+SCAN 92
+（PWW / PWHB / PWO3 均未出现在列表 ⇒ 它们已退出，只剩 M）
+```
+控制台（t95）：
+```
+[pw6] W lock_pi(Bf)=0
+[pw6] HB lock_pi(L)=0
+[pw6] O3 lock_pi(L3)=0
+[pw7] -EDEADLK rollback hit
+[pw8] M about to lock_pi(L3)
+```
+### 判读
+```
+· PWM：state=0x4(TASK_UNINTERRUPTIBLE/NOLOAD?) 且 pbo=+0x3c38 ⇒ 槽位复用确认
+· PWW 不在任务表：W 的 WAIT_REQUEUE_PI 在回滚后**回到 L2 的普通等待**（pi_blocked_on=0），
+  随后被唤醒返回 ⇒ 线程走到 lg 后 return（pw7/pw8 里 return；pw9 虽 park，但任务已不在表里
+  ⇒ 说明 pthread 线程在 return/异常路径结束，或 comm 被重置）
+· PWHB 不在任务表：HB 的 lock_pi(Bf) 因死锁返回错误后线程结束
+⇒ **要产生 GhostLock 的悬垂状态，W 必须在回滚后仍"PI 阻塞在 L 上"**，
+  而不是退回到 L2 的普通等待；当前时序做不到这一点。
+```
+### 下一轮两个候选拓扑（按可验证性排序）
+```
+A) W 直接 FUTEX_LOCK_PI(L)（真 PI 阻塞），M 用 REQUEUE_PI 把别人搬到 L 上触发回滚；
+   HB 保持存活（park 而不是 return），并在回滚后不释放任何锁。
+B) 用 G12_W_TIMEOUT_MS 式超时：W 的 WAIT_REQUEUE_PI 带长超时，回滚后仍睡眠在 L2，
+   但 pi_blocked_on 已由 start_proxy_lock 设为 proxy waiter，直到超时才清。
+   ⇒ 采样窗口 = [rollback, timeout]，容易 attach 到。
+```
