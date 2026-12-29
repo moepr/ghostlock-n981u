@@ -1707,6 +1707,23 @@ static void stamp_waiter(void)
         (void)tb;
         return;   /* ★2189b：不许 printf —— 见上面注释 */
     }
+    if (getenv("G12_STAMP_SEM")) {   /* A265: semtimedop 载体（32 个 sembuf = 256B 栈缓冲，无字段校验即拷贝）*/
+        struct _sb { unsigned short num; short op; short flg; } sops[32];
+        int semi; int k;
+        memset(sops, 0, sizeof sops);
+        for (k = 0; k < 32; k++) { sops[k].num = 0; sops[k].op = 0; sops[k].flg = 0; }
+        if (getenv("G12_SEM_MARK"))
+            for (k = 0; k + 8 <= (int)sizeof sops; k += 8) *(uint64_t *)((char *)sops + k) = 0xdead000000000000ULL | (uint64_t)k;
+        errno = 0;
+        semi = (int)syscall(__NR_semget, 0 /*IPC_PRIVATE*/, 1, 0600);
+        if (semi >= 0) {
+            long rr = syscall(__NR_semtimedop, semi, sops, 32, NULL);
+            g_stamp_ret = (rr < 0) ? -errno : 0; g_stamp_errno = errno;
+            if (getenv("G12_STAMP_MARK")) { char _b[64]; snprintf(_b, sizeof _b, "sem ret=%ld errno=%d", rr, errno); mark(_b); }
+            syscall(__NR_semctl, semi, 0, 0 /*IPC_RMID*/, 0);
+        } else { g_stamp_ret = -1; g_stamp_errno = errno; }
+        return;
+    }
     if (getenv("G12_STAMP_BIND")) {   /* A263: bind 载体（128B sockaddr_storage，无字段校验）*/
         int sb = socket(AF_INET, SOCK_DGRAM, 0);
         unsigned char bb[128];

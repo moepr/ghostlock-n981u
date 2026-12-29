@@ -3822,3 +3822,32 @@ IP_MSFILTER(40): 走 kmalloc ✗
 另一条路（不做载体）：把 CLEAN1 改造成"容忍 rb_right=(src<<32)|(free<<16)|2"的形状
    —— 已分析：两个写点都只能写 (a) 该受限值 / (b) pc 到受限地址 ⇒ 都不是任意写 ✗
 ```
+
+## A265/A266（round 1063 续）：semtimedop 也未覆盖；载体清单定稿
+
+### semtimedop（32×sembuf=256B）
+```
+KP1658: x0 = 0x0000002000000020（= 两个 0x20 ⇒ 内核局部量 nsops=32 之类），不是我们的标记
+⇒ 它的 256B 缓冲落点不在 waiter；反而它自己的栈帧把 0x3ce0 覆盖成局部值
+（与 bind 的结果一模一样 ⇒ 两个载体的帧都"路过"了 0x3ce0 但不是我们的缓冲）
+```
+
+### 定稿结论
+```
+· 唯一能把**我们的数据**放到 base+0x3ce0 的载体 = MCAST_BLOCK_SOURCE(43)/JOIN_SOURCE_GROUP(46)（264B）
+· 但它强制 gsr_source.ss_family==AF_INET(2) @0x88，而 0x88 正是 waiter.rb_right
+· 其它 MCAST 变体拷得太短（42→136B、48→144B、40→kmalloc）
+· sendmmsg 128B(0x3c20)、pselect/ppoll/adjtimex/sigreturn/bind/sem 均未覆盖 waiter
+⇒ **在当前触发拓扑下，"受控擦除"与"载体落地"不可兼得**
+```
+
+### 下一轮的两个方向（都要换思路，不是再试载体）
+```
+方向A（推荐）：让 MCAST 的 family 约束落在**我们不需要的字段**上
+   —— 需要 waiter 上移/下移 0x10~0x20 字节。waiter 位置由 futex_wait_requeue_pi 的帧决定，
+      但 **FUTEX_LOCK_PI 的帧更浅/更深**：可以试 G12_TRIGGER 用 FUTEX_LOCK_PI 制造悬垂后，
+      用另一条 futex 路径触发链，看 waiter 是否落在 gsr+0x90/grs+0x70。
+方向B：改用"live waiter + 让 [7] 不再是空操作"
+   —— 需要 tree_entry 非 RB_CLEAR_NODE，即不做 RQ1 回滚；但那样 waiter 仍在 L 的树里合法，
+      擦除用的是真实指针 ⇒ 无控制。⇒ 方向B 基本无解。
+```
