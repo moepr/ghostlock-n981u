@@ -2000,3 +2000,12 @@ A132 实测：fs+0x40 的编码值（0xdead…0040）落在 waiter->lock
 · MCAST 通道：buf+0x88 同时是 family 字段 ⇒ right 只能=AF_INET，结构冲突（A166）
 · pselect 通道：若按公开模型 shift≤5，则 10 字全可控 ⇒ 才是写原语的正确载体
 ```
+
+## A168 QEMU 映射首跑未取到（stage 未在窗口内跑到 trigger）
+
+```
+initrd_glmk（glf + PS_MARK 环境，init 睡 8s 后启动）
+t122: [start] uid=0 → [mark] leak-start → kaslr slide=... → 之后在 90s 窗口内没有命中
+      rt_mutex_adjust_prio_chain（QEMU 里 stage 需要更长时间：leak + 线程 + requeue）
+⇒ 下一轮把 gdb 窗口拉到 240s，或先用 G12_SKIP_LEAK=1 跳过泄漏直接进 stage
+```
