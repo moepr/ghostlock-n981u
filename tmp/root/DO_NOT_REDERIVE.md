@@ -3696,3 +3696,29 @@ KP1648: _raw_spin_trylock+0x1c  x0=0  x1=0      ← lock 仍是 0，不是毒值
 ③ 若确认链走的不是 W ⇒ 检查 sched_setattr 的目标 tid 是否等于 W 的真实 tid
 ④ 若确认是 W 但 waiter 被重新 init ⇒ 说明 RQ2 之后 W 对 L 的 fixup 路径又碰了 rt_waiter（需读 futex.c 的 fixup_owner 分支）
 ```
+
+## A254/A255（round 1060）：★ 活的 waiter 走链干净返回 ⇒ 链确实在走 W 的 waiter
+
+### A254 SKIP_RQ2（W 保持阻塞）→ 链干净返回、设备不崩
+```
+G12_SKIP_RQ2=1 G12_WALK_SCHED=1 G12_SKIP_TRIGGER=1（不喷涂）
+marks: rq1=-35 → post-go → verify klog → r1-single-done → ids uid=2000
+无新 KP、设备存活（uptime 正常）
+⇒ ① 链确实在走 **W 的 pi_blocked_on**（g_tid_w 正确）
+   ② 活的 waiter（lock=&L 非零、tree_entry 已被回滚 RB_CLEAR_NODE）走 [5]→[7](空操作)→enqueue→…→干净返回
+   ③ 之前所有 `lock=0` 的崩溃都只出现在 **W 返回之后**（死 waiter）的情况
+```
+
+### A255 MCAST 在 family=0（rb_right=0）时返回 -99，该 run 设备存活（拷贝是否发生仍未定论）
+```
+stamp-ret=-99（预期）；这轮没崩，但也未出现 selinux 只读页写故障 ⇒ 无法判定拷贝是否发生
+⇒ 下一步用一个能**明确区分**的靶：pc 指向**可写**页 + 喷一个 poison 值，看 erase 是否用我们的 pc
+```
+
+### 下一轮（两条并行）
+```
+① 死 waiter 用例：MCAST 用 family=AF_INET(合法) ⇒ rb_right=(src<<32)|2 ⇒ 若拷贝落地，
+   [7] 会先读写 rb_right 指向的地址 ⇒ KP 的 fault 地址会是 (src<<32)|2+16 ⇒ **这就是"落地"证据**
+   （若落地，则想办法用 "两个子节点" 路径之外的方式取 child 值）
+② 若不落地：改用 semtimedop（256B 栈缓冲，无字段校验）再测落点
+```
