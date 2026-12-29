@@ -1970,3 +1970,33 @@ pointer： pc=value, right=0, left=target ⇒ *(target)=value（副作用 *(valu
 leaf   ： pc=target-8, right=0, left=0   ⇒ *(target)=0（干净单写）
 fake lock 每 attempt 用新槽：empty_zero_page + n*0x20（128 槽），复用会 BUG_ON(w->lock != lock)
 ```
+
+## A167 ★★★★★★★★ pselect 的 10 字布局模型（公开资料）与我们的实测矛盾 ⇒ 必须做一次 QEMU 直接映射
+
+### 公开资料给的模型（felix021/ghostlock 汇总）
+```
+pselect 内核栈上 6 组 fd_set、每组 5 个 64 位字、共 30 字：
+  输入位图  word 0..4    (用户 in)      res_in  word 15..19
+  输入位图  word 5..9    (用户 out)     res_out word 20..24
+  输入位图  word 10..14  (用户 ex)      res_ex  word 25..29
+waiter 10 字：0 pc, 1 right, 2 left, 3 pi.pc, 4 pi.right, 5 pi.left, 6 task, 7 lock, 8 prio, 9 deadline
+⇒ waiter 落在 shift..shift+9；shift≤5 时全部 10 字都在**用户可控的输入位图**内
+```
+### 与我们的实测对照
+```
+A132 实测：fs+0x40 的编码值（0xdead…0040）落在 waiter->lock
+按上面模型：fs+0x40 = out 组 word 0 = 全局 word 5；若它是 waiter word 7(lock) ⇒ shift=-2（矛盾）
+⇒ **我们这颗内核的布局/拷贝顺序与公开模型不一致**（或 nfds 对应的 FDS_BYTES 不同）
+```
+### ⇒ 下一步（QEMU 一次性直接映射，不靠猜）
+```
+在 QEMU 里跑 glf 的 pselect 标定（G12_STAMP_PS=1 G12_PS_MARK=1，每槽编码 0xdead…|fs_offset）
+在 adjust_prio_chain 入口 dump 该 waiter 的 10 个字
+⇒ 每个字的值就是"它来自哪个 fs 偏移"⇒ 一次得到完整映射（含 pc/right/left 是否可写）
+```
+### 为什么这一步很关键
+```
+写原语要求 pc=value / right=0 / left=target 三字同时可控
+· MCAST 通道：buf+0x88 同时是 family 字段 ⇒ right 只能=AF_INET，结构冲突（A166）
+· pselect 通道：若按公开模型 shift≤5，则 10 字全可控 ⇒ 才是写原语的正确载体
+```
