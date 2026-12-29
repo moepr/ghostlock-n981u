@@ -4465,3 +4465,32 @@ KP 里 x9 = ffffff800a4e5200 = selinux_enforcing（链接地址，slide=0 再次
 ⇒ 说明某条默认 payload 路径确实把这个地址带进了寄存器（历史上 KP1613 的受控写正是它）
 ⇒ 它所在页是只读（RKP）⇒ 不能作为写目标；但可作为"slide=0 已确认"的旁证
 ```
+
+## A320–A322（round 1081）：★★ **syms.txt 不可信**；我的 rel 算术错 8MB
+
+### A320 我的相对偏移算错 8MB（导致历史上"页未映射"的全部误判）
+```
+panic_on_oops 符号 0xffffff800ac36bc8 - KIMAGE_TEXT_BASE 0xffffff8008080000 = **0x2bb6bc8**
+我之前用了 0x2c36bc8（多 0x800000）⇒ 靶 = 0xffffff800acb6bc8（错 8MB）
+KP1674/1690/1691 的 x8（parent=target-8）都正好是 0xffffff800acb6bc0 ⇒ 与错误一致
+修正后用 0x2bb6bc8：KP1692 的 x8 = ffffff800ac36bc0 ✓（parent 正确）
+```
+
+### A321 ★ 但修正后仍然 fault ⇒ **syms.txt 的地址与运行内核不符**
+```
+KP1692：Unable to handle kernel paging request at virtual address ffffff800ac36bd0（= panic_on_oops+8）
+        ESR = 0x96000007（translation fault, WnR=0 读）
+而历史上 KP1613（写 selinux_enforcing 0xffffff800a4e5200）报的是"只读页"⇒ 那一页是**映射的**
+⇒ .rodata(0xa4e…) 映射，.data(0xac3…) 未映射 ⇒ 要么内核布局不同，要么 syms.txt 来自别的构建
+旁证：KP 的 "PC:" 十六进制dump 里的指令字节在 kernel.bin 里也搜不到（A320 之前已发现）
+⇒ **结论：不要再用 syms.txt/kernel.bin 推导绝对地址；只用"活指针派生"的地址（task_struct 字段等）**
+```
+
+### A322 下轮：把假锁搬进 pselect 的**全零区**（参考实现的 all-zero mirror 思路）
+```
+pselect(320) 的 res_ex 段 bits+0xc8..0xf0 每次调用都被 zero_fd_set 清零，且地址可由 g_stack_base 推出
+⇒ 假锁 lk = bits+0xd0：wait_lock=0 / rb_root=0 / leftmost=0 / owner=0 **天然全零**
+⇒ rt_mutex_top_waiter(lk) 恒返回 NULL ⇒ 不触发 BUG_ON；[7] 仍会 erase（看 waiter->tree 是否非空）
+⇒ 然后 [9] owner=0 干净退出
+目标仍用 task 相对地址（先 comm 验证，再 task->cred + fake cred）
+```

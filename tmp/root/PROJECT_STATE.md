@@ -74599,3 +74599,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - MCAST 264B 拷贝覆盖 waiter->lock 已确认（G12_FILL=0x5b5b… 时 x0=0x5b5b…）。
 - springboard（noinline+0x20 局部数组）**没有净位移**：soff 必须保持 0x80；SOFF=0x80 时 x0 正确回落到 waiter。
 - 旁证：KP 里 x9 = 0xffffff800a4e5200（selinux_enforcing）⇒ slide=0。
+
+
+## round 1081（A320–A322）
+- ★ 我的 rel 偏移算错 8MB（panic_on_oops 应为 0x2bb6bc8）。
+- ★ 修正后仍 translation fault ⇒ **syms.txt/kernel.bin 与运行内核不符**，绝对符号地址全部作废；只用活指针派生地址。
+- 下轮：假锁搬进 pselect 的全零区 bits+0xd0（all-zero mirror），目标用 task 相对地址。
