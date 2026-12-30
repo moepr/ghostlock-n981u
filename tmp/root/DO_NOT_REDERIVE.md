@@ -6929,3 +6929,27 @@ p43 = dbfc0c21afecc88c91fedb6c5db691e5（G12_PS_EXP_OUTP=1，exp 指向 fs+szf�
      例如 0x1234567800000000（内存：00 00 00 00 78 56 34 12）
    ⇒ 于是 wait_lock.val = 0（trylock 成功）且 deadline = 0x1234567800000000 != 0（w8=0 ⇒ w28=0）
    ⇒ 不跳 +0x2f8，链继续走 requeue 路径 → rt_mutex_dequeue → rb_erase → 写 target
+
+## A508（round 1178）deadline 修正无效 —— 但发现 Code 行无法区分 6 个连续 brk（KP 的 pc 可能不准）
+```
+p44 = e45ae0dfe454b85aed21404d10110670
+（deadline = 0x1234567800000000（低32位0/高32位非0）+ rb_root=leftmost=waiter）
+真机 marks 正常；KP1911：pc=+0x838、lr=+0x2d4、Code 行**第八次逐字节相同**
+★ 关键方法问题（本轮最重要）：
+   +0x838/+0x83c/+0x840/+0x844/+0x848/+0x84c 是**连续 6 个 d4210000（brk）**
+   ⇒ Code 行（pc-16..pc）在任何一处都完全相同
+   ⇒ KP 报的 "+0x838" 可能实际是 +0x83c/+0x840/+0x844/+0x848 中的任一个（精度只有 ±0x10）
+   而它们的入口分别是：
+     +0x838 ← +0x310（b，+0x30c 的 b.eq 失败）
+     +0x83c ← +0x474（b.ne）
+     +0x840 ← +0x4c0（b，无条件！）
+     +0x844 ← +0x630（b.ne）
+     +0x848 ← +0x4d8（b.ne，top_waiter 检查）
+     +0x84c ← +0x81c（b.ne）
+⇒ 这解释了为什么"改 deadline / leftmost / owner 都没变化"：
+   我一直在按 +0x838 的语义（+0x30c 的 top_waiter）分析，
+   而实际崩的可能是 +0x840（无条件跳！= 另一个语义）或 +0x848
+⇒ 下一步（A509）：必须拿到**精确 pc**。
+   办法：让内核自己打印——用 `panic_on_oops` 已有的 `Code:` 不够，
+   改用"分段验证"：把某一处 BUG 的先决条件做成可区分（例如让 +0x4c0 那段的 x8/x25 取值明显不同），
+   或者直接对比 Oops 里 x19/x21/x25/x29 等寄存器在几种假设下的差异

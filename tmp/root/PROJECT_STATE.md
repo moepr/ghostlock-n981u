@@ -75055,3 +75055,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 找到真正的分叉判据：+0x190 只比 deadline（waiter+0x48 vs task->dl.deadline），相等则 w28=1 → 跳 +0x2f8 → 必 BUG。
 - 我们的 deadline=0 与 task 的 0 相等 ⇒ 必然走 BUG 路径（七轮同现场的真正原因）。
 - 破解：qspinlock 只需 val=0，故把 deadline 写成低 32 位 0、高 32 位非 0（如 0x1234567800000000），两者兼得。
+
+## round 1178（A508）
+- deadline 修正（p44=e45ae0df）+ leftmost=waiter 仍同一现场（第八次）。
+- 发现关键方法问题：+0x838..+0x84c 是 6 个连续 brk，Code 行无法区分，KP 的 pc 精度 ±0x10 不可靠。
+- 因此之前按 +0x838 语义做的七轮推理可能全错在起点。
+- 下一步 A509：拿精确 pc 或做分段可区分实验。

@@ -1782,7 +1782,7 @@ static void stamp_waiter(void)
         *(uint64_t *)(fs + 0x50) = 0;
         /* 假锁 */
         *(uint64_t *)(fs + 0x58) = 0;
-        *(uint64_t *)(fs + 0x60) = 0;
+        *(uint64_t *)(fs + 0x60) = waiter;   /* ★A508: rb_root=waiter（让 top_waiter 成立以走 requeue） */
         *(uint64_t *)(fs + 0x68) = 0;
         *(uint64_t *)(fs + 0x70) = waiter;     /* leftmost */
         /* 0x78 起是 res_in（= in 位图 & ready）⇒ 由 fs[0..0x28) 控制，全 0 即 owner=0 */
@@ -2489,7 +2489,10 @@ static void stamp_waiter(void)
             ? (uint64_t)strtoull(getenv("G12_PS_LK_SENTINEL"), NULL, 0)
             : lk;   /* waiter.lock = mirror */
         *(uint32_t *)(fs + 0x48) = 110;                /* waiter.prio   */
-        *(uint64_t *)(fs + 0x50) = 0;                  /* waiter.deadline */
+        *(uint64_t *)(fs + 0x50) = getenv("G12_PS_DL")
+            ? (uint64_t)strtoull(getenv("G12_PS_DL"), NULL, 0)
+            : 0x1234567800000000ULL;   /* ★A508: 低32位=wait_lock.val=0(trylock 成功)，
+                                        *   高32位!=0 使 deadline 与 task->dl.deadline 不等 ⇒ w28=0 */
         *(uint64_t *)(fs + 0x58) = 0;                  /* mirror.wait_lock */
         /* ★A501: 第三块（fs+0x50..0x78）= exp 位图，do_select 会消费其中每个置位 bit.
          * 指针值会点亮大量 bit ⇒ 在 select 内部出事。故第三块必须全 0。 */
@@ -2497,8 +2500,7 @@ static void stamp_waiter(void)
         *(uint64_t *)(fs + 0x60) = 0;
         *(uint64_t *)(fs + 0x68) = getenv("G12_PS_LM_SENTINEL")
             ? (uint64_t)strtoull(getenv("G12_PS_LM_SENTINEL"), NULL, 0)
-            : 0;
-        if (getenv("G12_PS_LM_SENTINEL")) *(uint64_t *)(fs + 0x68) = 0;   /* A501: 实验阶段也强制 0 */
+            : waiter;   /* ★A508: leftmost=waiter（requeue 需要 waiter==top_waiter） */
         *(uint64_t *)(fs + 0x70) = getenv("G12_PS_OWNER_ABS")     /* ★A497: 哨兵实验 */
             ? (uint64_t)strtoull(getenv("G12_PS_OWNER_ABS"), NULL, 0)
             : (getenv("G12_PS_OWNER_REL")
