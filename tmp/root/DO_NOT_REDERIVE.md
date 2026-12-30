@@ -5655,3 +5655,17 @@ A428 ★ 造 PI 环的后果：软锁死 + watchdog，而不是 -EDEADLK
   ⇒ 参考实现能拿到 -EDEADLK，是因为环只在 requeue 的 chainwalk 内瞬时成立；我们把它做成了持久态
   ⇒ 结论：不要用 G12_T1_BF 长期维持环；requeue 要的是「成功」(rq1=0)，写由 [7] 的 dequeue 触发
 ```
+
+## A429（round 1111）MCAST(CLEAN1) 无环配置：崩在垃圾指针（不是 rtmutex_common）
+```
+[1][2] 均 CRASH、marks 空
+KP1872: Unable to handle kernel paging request at virtual address 002b1b750cc91245
+        Internal error: Oops: 96000004 [#1]   →  Kernel panic - not syncing: Fatal exception
+        rtmutex_common: none（不再是 top_waiter/less 那两条）
+⇒ 链解引用了**垃圾指针**，形态像「从 buffer 读出的两个字段拼接」
+⇒ buf 已在 2143 行 memset 0，所以不是未初始化内存
+⇒ 最可能是 CLEAN1 分支（2376+）用的是全局 g_pc / g_right，
+   若该分支在 FX1 之前执行（或 FX1 未设置它们），这两个值就是 0 或垃圾
+⇒ 下轮：统一在 CLEAN1 分支内直接用 target/child 计算（target=g_my_cred+4，child=0），
+   不再依赖 g_pc/g_right 的跨分支传递；并打印实际写入值以便核对
+```
