@@ -6700,3 +6700,22 @@ ch.s（设备内核）rt_mutex_adjust_prio_chain 内的两个 brk：
 ⇒ 尚未解释的矛盾：owner 我们写的是 0（G12_PS_OWNER_REL 未设），却像 owner>1 一样崩
 ⇒ 下一步（A497）：哨兵实验——owner 写 0x41414141（G12_PS_OWNER_ABS），
    若崩点变成访问 0x41414179 附近的野指针，说明写入生效、是别的逻辑；若完全不变，说明 fs+0x70 根本没落盘
+
+## A497（round 1167）哨兵实验：fs+0x70 完全没被读到 ⇒ owner 路径未被触发
+```
+p38 = 8909e0b6c0e6099f35b2b0d271b2c0e0（新增 G12_PS_OWNER_ABS；stage7 传 0x41414141）
+真机 marks：bits=ffffff8029e3bcd8 waiter=…bce0 lk=…bd28 tgt=ffffffc08e51e380 ret=128
+KP1905：pc=+0x838、lr=+0x2d4，**全文找不到 41414141**（哨兵未出现）
+反汇编闭环（设备 ch.s）：
+  +0x1f4: tbnz w28,#0, +0x2f8        ← 全文件唯一跳到 +0x2f8 的指令
+  +0x1f8..+0x2f0: 顺序执行后 b +0x710（到不了 +0x2f4）
+  +0x2f4..+0x30c: 只有从 +0x2f8 落下来才会执行；+0x30c 是全文件唯一跳到 +0x838 的指令
+  若 owner=0x41414141 且走这条：+0x300 ldr x8,[x8,#56] = *(0x41414178) 必成野指针崩溃
+⇒ 实测既没有野指针、也没崩在 +0x7f8，而是 **pc=+0x838** —— 与"只有 +0x30c 能到 +0x838"的结论冲突
+⇒ 两种可能（下一轮判定）：
+   (a) w28 bit0 = 0 ⇒ 根本不跳 +0x2f8 ⇒ **+0x838 不可能被到达** ⇒ 说明 KP 的 pc 符号化有偏差
+       （+0x7f8 与 +0x838 相差 0x40，若 KP 报错一档就会混淆两个 BUG 桩）
+   (b) owner 写的值确实没进内核栈（但 0x70=112 在 120B 三块内，理论上应落盘）
+⇒ 判定办法：KP 里取 pc 的**绝对地址**（Call trace 段的十六进制），
+   用 rt_mutex_adjust_prio_chain 基址（ch.s: ffffff8008146ca8）算出真实偏移，
+   再决定是改 owner 还是改 leftmost/mirror 其它字段

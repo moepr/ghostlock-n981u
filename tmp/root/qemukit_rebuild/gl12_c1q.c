@@ -2490,9 +2490,11 @@ static void stamp_waiter(void)
         *(uint64_t *)(fs + 0x58) = 0;                  /* mirror.wait_lock */
         *(uint64_t *)(fs + 0x60) = 0;                  /* ★A490: mirror.waiters.rb_root = 0（空树） */
         *(uint64_t *)(fs + 0x68) = 0;                  /* ★A490: leftmost = 0 ⇒ top_waiter(mirror)=NULL，不触发断言 */
-        *(uint64_t *)(fs + 0x70) = getenv("G12_PS_OWNER_REL")
-            ? (uint64_t)(g_text + (uint64_t)strtoull(getenv("G12_PS_OWNER_REL"), NULL, 0))
-            : 0;   /* ★A494: owner=0 ⇒ 走 +0x2f8 的 cbz 分支，绕开 +0x2fc..+0x30c 的 *(owner+0x38)!=lock 断言 */
+        *(uint64_t *)(fs + 0x70) = getenv("G12_PS_OWNER_ABS")     /* ★A497: 哨兵实验 */
+            ? (uint64_t)strtoull(getenv("G12_PS_OWNER_ABS"), NULL, 0)
+            : (getenv("G12_PS_OWNER_REL")
+               ? (uint64_t)(g_text + (uint64_t)strtoull(getenv("G12_PS_OWNER_REL"), NULL, 0))
+               : 0);   /* ★A494: owner=0 ⇒ 走 +0x2f8 的 cbz 分支，绕开 +0x2fc..+0x30c 的 *(owner+0x38)!=lock 断言 */
         if (0) (void)(g_text + OFF_INIT_TASK);   /* ★A492: owner 固定 = init_task
                                                               *  必须 >1 且 != top_task(被 boost 的 task)，否则 -EDEADLK 早退 */
         { struct rlimit rl; rl.rlim_cur = rl.rlim_max = (rlim_t)(nfds + 1024); setrlimit(RLIMIT_NOFILE, &rl); }
