@@ -75150,3 +75150,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - QEMU：造出 PI 阻塞 guest（裸 FUTEX_LOCK_PI，OWNER r=0、WAITER 不返回 ⇒ 确实阻塞在 rt_mutex）；
   但任务表遍历只走到 84 项、看不到自己的进程 ⇒ 没拿到 WAITER_DEPTH。
 - 已写布局无关扫描（找指向自身栈区间的指针），只命中 0x9b0/0x9b8（thread.cpu_context.sp）。
+
+## round 1194（A528/A528b/A529）★★
+- 几何定死：stack_fds = sb+0x3c60、waiter = bits+0x08、waiter->lock = bits+0x40（KP1927 用 x21=110 证明）。
+  并厘清：字段落点只由 fs 偏移决定，boff 只影响我们算出的绝对值。
+- "左移 8 字节"是错的，已撤销（G12_WAITER_REL 从 ENVS 移除）。
+- KP1928：trylock 对我们算出的假锁地址报页表未映射 ⇒ 栈基泄漏可能指向已释放栈。
+- p53（假锁=init_task.pi_lock）：ALIVE、trig-loop 完成、comm 未变 ⇒ 不崩但也没写入。

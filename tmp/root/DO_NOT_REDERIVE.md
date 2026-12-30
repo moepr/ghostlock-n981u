@@ -7419,3 +7419,52 @@ scan_boff.sh 第 2 组（BUF_OFF=0x3c58，p49=04af3b09，LK_REL=0x18）：
 ★ 下一步（A528）：把遍历改成"打印总数 + 最后处理的 nxt + 最后一次读失败的地址"，
   确认是从哪一项断的；再从 init_task.tasks.next 反向遍历（prev）拿表尾任务，
   直接读我们 init/waiter 的 pi_blocked_on 并算 DELTA。
+
+## A528（round 1194）★ 几何定死：stack_fds = sb+0x3c60，waiter = bits+0x08，lock 在 bits+0x40
+```
+boff 扫描 4 组结果（p49=04af3b09，LK_REL=0x18）：
+  0x3cd8 : 用户态 SIGSEGV（pc=0x40b070 / user sp），无内核崩
+  0x3c58 : ALIVE（uptime 47→93），marks 为空
+  0x3c60 : **KP1924 里命中我们的毒值 deadc0d6 共 3 次**，pc=+0x838
+  0x3c50 : pc=+0x838，无毒值
+KP1924（boff=0x3c60）原始内存：
+  bc50  3be8bd00 ffffff80 3be8bd28 ffffff80 00000000 00000000 deadc0d6 00000000
+  ⇒ [sb+0x3c60]=0，[sb+0x3c68]=0x00000000deadc0d6（= 我们写在 fs+0x08 的毒 target-8）
+  X25=sb+0x3c60   X21=sb+0x3c78(= 我们写在 fs+0x40 的 lk 值 bits+0x18)
+★ 决定性一组（p52 第一跑：误加了"左移"补丁，实际未生效但换了 LK_REL=0x48）：
+  KP1927: pc=_raw_spin_trylock+0x1c，fault addr=0x6e（**=110=我们的 waiter->prio**）
+  ⇒ 链读 waiter->lock 的位置 = bits+0x40，而 110 是我们写在 fs+0x48 的值
+  ⇒ **stack_fds = sb+0x3c60（本轮 boff 正确）、waiter = bits+0x08、waiter->lock = bits+0x40 = fs+0x40**
+  ⇒ A131/A132 的原模型成立；之前 0x3cd8 一直算错是因为**值**用了错的基址（0x3cd8 而非 0x3c60）
+  ⇒ 注意：字段的**落点**只由 fs 偏移决定（内核从我们传的指针起拷贝），boff 只影响我们算出的**值**
+      （waiter/lk 的绝对值）。这条以前没分清，导致十几轮里"改 boff 看不出变化"。
+
+## A528b（round 1194）"左移 8 字节"是错的，已撤销
+```
+第一次实现：把 fs 指针左移 8 → 无效（内核从我们传的指针起拷贝，字段相对指针的偏移不变）
+第二次实现：写字段用 fs、传给 pselect 用 fs+8（G12_WAITER_REL=0）→ 生效
+  p52 跑（boff=0x3c60 + 左移 + LK_REL=0x48）：本应 leftmost=0 走 +0x314，
+  但 KP1927 显示 x21=0x6e(110) ⇒ 左移使 lock 字段落点从 bits+0x40 变成 bits+0x40 的另一格，
+  结论：**左移是不需要的**（几何本来就是 waiter=bits+0x08），已把 G12_WAITER_REL 从 ENVS 移除。
+```
+
+## A529（round 1194）假锁改 init_task.pi_lock ⇒ 设备存活但无写入；并发现栈基泄漏会指向已释放栈
+```
+p52 第二跑（boff=0x3c60，无左移，LK_REL=0x10）：
+  KP1928: Unable to handle kernel paging request at virtual address ffffff8029c03c70
+          pc=_raw_spin_trylock+0x1c, lr=+0x2d4, ESR FSC=0x06（页表未映射）
+  该地址正是我们按 g_stack_base 算出的 lk（bits+0x10）⇒ **这次泄漏的栈基指向已释放的栈**
+  （marks 里 sb=0xffffff8029c00000，16K 对齐检查能过，但已不能保证映射）
+⇒ 因此不能再依赖"用 g_stack_base 算出的绝对地址"当假锁。
+p53 = 1220f79d31c3e9e47ed3374542681c1d（新增 G12_PS_LK_INITPI=1：lk = g_text+OFF_INIT_TASK+0x8c8，
+  即 init_task.pi_lock，内核里必然映射）：
+  实机：**ALIVE**，marks 完整：…|ps bits=ffffff801491bc60 waiter=ffffff801491bc68
+        lk=ffffff800ac30248 tgt=deadc0de ret=101|trig-loop n=1 done|comm_self='glfZ|'|comm2='glfZ|'
+        |stamp-done ret=101 rr=0 errno=0|park-forever|
+  ⇒ 不再崩（假锁换成真锁有效），但 comm 未变 ⇒ 没有走到 erase 写路径
+  ⇒ 推断：init_task.pi_lock 的 leftmost 非 0（或 trylock 失败重试后链提前返回）
+★ 下一步（A530）：两条并行
+  (1) 让假锁指向"必然映射且 leftmost=0"的真锁：优先试 **init_task.pi_lock 的 rb_leftmost 是否为 0**
+      需要先离线确认 init_task 在 g_text 里的偏移（OFF_INIT_TASK 是否可靠）；不可靠就换 task->pi_lock
+      （本进程的 pi_lock，地址由 g_task 算出，而 g_task 是活的指针，比栈基可靠）。
+  (2) 若 (1) 不行，改用 g_task+0x8c8 做假锁，并把 waiter->lock 写成它，看是否进 erase。
