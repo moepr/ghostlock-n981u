@@ -6046,3 +6046,15 @@ stage1 判读：
          marks 出现 "fx4 getuid=0"      → 判据 B（进程内 getuid）
          uidfile 出现 "Uid:" 且首值为 0 → 判据 B（内核视角）
 ```
+
+## A455（round 1137）加「链路专用靶」+ stage2：先证明 CLEAN1 能干净跑完，再碰 cred
+```
+动机：CLEAN1 现在一上来就写 cred+4，一旦失败无法区分「链路问题」还是「cred 问题」。
+改动：CLEAN1 的靶地址可配 —— G12_MC_TASKREL=<off> ⇒ target = (g_task + off) - 8
+      （off=0x800 就是 task->comm，写 0 会让 comm 清空，属无害可观测副作用）
+脚本 tmp/root/stage2.sh：
+  CLEAN1 + G12_MC_TASKREL=0x800 + TRIG_N=1 + PARK_FOREVER + FX2_UID
+  期望：设备 **ALIVE**，marks 走完 rq1/mjoin/stamp/触发，随后 park-forever；comm 被清空
+  ⇒ 通过则说明「链路 + 喷涂 + 触发 + 不崩」全部成立，下一轮把靶换回 cred+4 即可
+二进制 /tmp/root/bin/glf.p14  md5=190ad6f17de5186e7f4db27486584e0d
+```
