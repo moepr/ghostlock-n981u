@@ -75615,3 +75615,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 因此"写原语"至此完整证实（不只是叶子写 0，指针写也成立）。
 - 公开实现的 init_cred 在可写段，本机在只读页 ⇒ 不能照搬；改走"可写假 cred + fake tss(sid=1)"路线。
 - 新增 G12_LEAK_IN_W（p123=29da6944）：在 W 线程内做 current 泄漏，使 g_task = 链遍历的那个 task。
+
+## round 1258（A616）
+- 实现 G12_FAKE_CRED_LOW（p124=694a43e0）：假 cred 放 buf+0x00、security→fake tss(sid=1)、写入值=_bufa（可写）。
+- 实测受限：后台跑设备存活但未到 prep 完；前台跑崩，KP2065 显示 hijack 目标的 store（再次证明任意地址写），
+  但没抓到 fakecredlow 标记 ⇒ 是否生效待下一轮用更长窗口确认。

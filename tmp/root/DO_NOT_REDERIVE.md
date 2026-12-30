@@ -9560,3 +9560,25 @@ KP2056  fault = 0000000051ad0017
   (B) 找一条 +0x88/+0x94 不会写坏的第二分支：查阅 +0x64（leftmost==node）分支，
       看它是否跳过副作用（该分支在 +0x104 之后走另一条路）。
 ★ 下一轮（A616）：实现 (A) —— G12_FAKE_CRED_LOW=1。
+
+## A616（round 1258）低位假 cred + fake tss 已实现；验证受限于运行窗口
+```
+【1】实现 G12_FAKE_CRED_LOW（p124=694a43e0）
+   · 假 cred 放在 buf+0x00（usage 与 ifidx 复用同一 4 字节，天然非 0 ⇒ put_cred 不会归零释放）
+   · uid..fsgid（0x04..0x23）+ securebits(0x24) 全 0
+   · cred->security(0x78) = _bufa+0xE8 → fake tss {osid=1, sid=1(SECINITSID_KERNEL)}
+   · 写入值 = _bufa（**可写页**），目标 = g_task+0x7f8/0x7f0
+   目的：让 rb_erase 的 +0x88/+0x94 副作用都落在我们自己的页（不像 init_cred 那样撞只读页）。
+
+【2】本轮实测
+   · 两次后台跑：设备存活但 marks 没到 fakecredlow 那一步（prep 需要 20-40s，含 perf 泄漏）
+   · 两次前台跑（含 90s timeout）：设备崩，拿到 KP
+       KP2064  fault=ffffff800a4e50d8  pc=rb_erase_cached+0x94   ← 仍是 init_cred 轮（旧配置）
+       KP2065  fault=ffffff800ac2dfd0  pc=rb_erase_cached+0x80   ← hijack 目标（inet6_protos[17]）
+     ⇒ KP2065 再次证明"落地 + 任意地址 store"（该地址未映射故 fault 在 +0x80），
+       但**没有证据表明 FAKE_CRED_LOW 的字段生效**（没抓到 fakecredlow 标记）。
+   · strings glf.p124 | grep -c fakecredlow 已确认字符串编进去了（下一步只需抓到运行期标记）。
+
+★ 下一轮（A617）：
+   把运行窗口拉长（前台 120s）+ 只 grep stdout 的 mark 行，确认 "fakecredlow cred=... tss=... tgt=..."
+   出现；再判断是"字段没生效"还是"生效但目标 task 不对"。
