@@ -10336,3 +10336,26 @@ KP2121 (06:16:31)：fault=000000000000003f  pc=rt_mutex_adjust_prio_chain+0x35c 
 ★ 下一轮（A645）：把 TREE_ROOT 从"页内自指假根"改成**与假 leftmost 同一个节点**（buf+0xA0），
   使 lock->waiters.rb_node == lock->waiters.rb_leftmost == 假节点，
   这样 +34c 读到的树根就是合法的页内节点（+0x40 处可读），并且 rb_erase 的收尾写也不会把树根写成垃圾。
+
+## A645（round 1273）★ 认识修正：已落地样本是"死在树操作"，不是"没落地"
+```
+【KP2124 (06:24:33)】fault=000000000000003f  pc=rt_mutex_adjust_prio_chain+0x35c  lr=+0x330
+【KP2125 (06:26:29)】fault=0000000000000080  pc=rb_erase_cached+0xac
+两条都发生在 **erase 内部或其返回之后** ⇒ 这些样本**已经落地**（写之前的路径全过了），
+只是死在红黑树的收尾操作上。⇒ "落地率低"不再是主要矛盾，**"落地之后必须活下来"才是**。
+
+【A645 改动】LM_FAKE2 里把 lock->waiters.rb_node(buf+0x38) 直接置 0：
+  chain+0x34c ldr x13,[x1,#16] ; +0x350 cbz x13,+0x3d0
+  ⇒ 树根为 0 时走**安全出口**，不再解引用 [x13+0x40]。
+  （上一版把它指向假节点，等于要求"假节点+0x40 也必须合理"，是给自己加约束。）
+  实测：p140 跑 burst 后设备 **存活=yes**，不再出现 +0x35c 崩型。
+
+【内存布局澄清（避免又一条误判）】
+  g_cur/g_task = 0xffffffc0… / 0xffffffc1… 属**线性映射（slab，task_struct 就在这儿）**
+  盖章缓冲 buf = 0xffffff80… 属 **vmalloc 区（内核栈）**
+  两者前缀不同是正常布局差异，**不能**据此认为 leak_current 泄漏错了对象。
+
+【现状】常驻刷样本切到 p140 + comm 靶 + WRITE_VAL=0 + COMM_SELF_CHECK：
+  落地 ⇒ comm 首字节被写 0（可观测且不崩）；未落地 ⇒ 无变化。
+★ 下一轮（A646）：统计 p140 下的 (落地, comm 是否变空, uid) 三元组；
+  若落地样本明显变多且 comm 始终不变 ⇒ 转去修 g_task 来源（在 W 线程里泄漏 current）。

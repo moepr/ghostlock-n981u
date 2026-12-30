@@ -75759,3 +75759,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   fault=0x3f ⇒ 树根=0xffff…ff（fd_set 位图特征，stamp-loss 时 TREE_ROOT 未落地）。
 - 结论：落地之外还需"树根指向合法节点"；下一轮把 rb_node 与假 leftmost 统一到 buf+0xA0。
 - 修 grinder 的 toybox grep（`\|` 不支持）→ 改 `grep -aE`。
+
+## round 1273（A645）
+- 认识修正：KP2124/2125 说明"已落地但死在树操作"，主要矛盾从"落地率"转为"落地后存活"。
+- 树根策略改为置 0（走 chain+0x350 的安全出口），p140 实测不再出现 +0x35c 崩型，设备存活。
+- 澄清内存布局：g_task(0xffffffc0..)=线性映射 slab；buf(0xffffff80..)=vmalloc 内核栈；前缀不同正常。
