@@ -8515,3 +8515,22 @@ marks：ps-cred=ffffffc1ceb22dc0（g_task） mycred=0
       直到 stamp 返回 0 且随后的自检读回一致）；稳定后再跑 cred 变体；
    2) 若 cred 变体仍被 RKP 拦，则回到函数表劫持，但目标必须在 .kernel 段内 —— 需要用
       运行期 KP 里的真实地址（例如从 KP 栈里读出的 .data 指针）反推 .data 的真实基址。
+
+## A578（round 1223）cred 变体重跑：这次没有 oops，而是整机挂死（无 panic）
+```
+p93 重跑（同 md5 a30caf5f、同 ENVS）：
+  marks 到 ssm-join r=0 后中断
+  KP1975: **fault = none**（没有任何 "virtual address" 行）
+          pc = smp_call_function_single+0xe0/0x1a8（I 级转储，不是 Oops）
+          KP 里 task->cred 目标 c30178 / 假 cred 3508bd40 都 0 次
+  ⇒ 这一次既没有写落地证据，也没有内核 panic，而是整机挂死（stage7 报 CRASH=设备 offline）
+  ⇒ 三种结局并存（同一 binary 同一配置）：
+       ① 精确命中我们指定的地址（KP1972/KP1973，pc=rb_erase_cached+0x80）
+       ② 章没落地 → 垃圾树 + oops（KP1974，pc=rb_erase_cached+0x20）
+       ③ 无 oops 整机挂死（KP1975）
+★ 结论：**盖章落地是概率事件**（3 次里 2 次落地）。在能自证落地之前，任何"靶点选择"的结论都不可靠。
+★ 下一轮（A579）必须先解决"落地可观测"：
+   方案：把 pattern 哨兵与真实布局同时盖章——在 waiter 的一个**不被链使用**的槽（例如 buf+0xC0 之后的
+   prio/deadline 区）放一个唯一哨兵，然后让链必然崩在一处（例如把 lock 设成 buf+0x28 但把
+   leftmost（lk+0x18）设成 0xdeadbeef）⇒ 若 KP 的 fault 等于该哨兵值，证明本章落地；
+   否则本次运行判为"未落地"，直接重试。

@@ -75396,3 +75396,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 受控写已可重复：KP1972/KP1973 两次都精确 fault 在我们指定的 &inet6_protos[17]；
   但该地址 pte=0（.kernel2 段运行期未映射）。
 - cred 变体已实现（p93），当轮盖章未落地（KP1974 fault 为垃圾），需先做盖章落地自检。
+
+## round 1223（A578）
+- p93 重跑：无 oops、整机挂死（KP1975 fault=none, pc=smp_call_function_single）。
+- 同一 binary/配置出现三种结局：精确命中（KP1972/1973）、章未落地 oops（KP1974）、无 oops 挂死（KP1975）。
+- 结论：盖章落地是概率事件；必须先做到"落地可观测"再谈靶点选择。
