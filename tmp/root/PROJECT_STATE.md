@@ -75109,3 +75109,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - erase #1 在 +0x32c，其入口是 +0x1f8 的 tbnz（w28=1，即 prio 不等）⇒ 真正 requeue 的是 prio 不等的路径。
 - 我之前"prio 相等才 requeue"的判断相反：prio=139(w28=0) 走 +0x1fc 的非 requeue 路，所以只 ALIVE 无写入。
 - 下一步：回到 prio 不等 + leftmost=0（走 +0x314 分支）验证能否到 erase。
+
+## round 1188（A519）
+- prio110 + leftmost=0（p46=6901ed51）仍第十次同现场。
+- 代码/几何/映射/反汇编四项复核全部正确 ⇒ 只剩"读的位置不是 fs+0x68"。
+- 下一步：leftmost=0xdead0008 哨兵，用崩点是否为 0xdead0040 做最终区分。

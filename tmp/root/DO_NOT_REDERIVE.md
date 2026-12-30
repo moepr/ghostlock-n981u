@@ -7197,3 +7197,19 @@ erase #1 的完整前驱（+0x2f8..+0x32c）：
 ⇒ 下一步（A519）：回到 prio 不等（例如 110），把 leftmost 与 waiter->lock 用**哨兵法**逐项验证：
    先把 leftmost 设成 0（走 +0x314 分支）看是否就能 erase——若那时出现 rb_erase/write，
    就证明只是 leftmost 的取值问题，而不是整条路不通
+
+## A519（round 1188）leftmost=0 仍 BUG（第十次）；算术与代码全部核对无误 ⇒ 只剩"读的位置不是 fs+0x68"这一种解释
+```
+p46 + G12_PS_PRIO=110 + G12_PS_LM_SENTINEL=0（md5=6901ed51）
+真机：CRASH；KP1917：pc=+0x838、lr=+0x2d4、Code 行**第十次逐字节相同**
+逐项复核（全部正确）：
+  代码：*(u64*)(fs+0x68) = getenv("G12_PS_LM_SENTINEL") ? strtoull("0")=0 : waiter  ⇒ 写的是 0 ✓
+  几何：nfds=320 ⇒ szf=40 ⇒ 三块 120；fs+0x68=104 ⇒ 第三块偏移 24 ⇒ 落到 bits+104 = bits+0x68 ✓
+  映射：mirror=bits+0x50（x21=next_lock=waiter->lock=fs+0x40=lk）⇒ mirror+0x18 = bits+0x68 ✓
+  反汇编：+0x2f8 ldr x8,[x21,#24] ; +0x2fc cbz x8,+0x314  ⇒ leftmost==0 必跳过 +0x304/+0x310 ✓
+⇒ 理论上绝不该 BUG，实际却 BUG ⇒ **结论只能是：+0x2f8 读到的不是我们写的 fs+0x68**
+  （要么 x21 不是 lk，要么 bits+0x68 被别的东西覆盖）
+⇒ 最后一个区分实验（A520）：把 leftmost 写成 **0xdead0008**（非 0 的哨兵）
+   - 若崩点变成 *(0xdead0008+0x38)=**0xdead0040** 的野指针 ⇒ 读的位置确认正确，问题在别处
+   - 若崩点仍是 +0x838 且 Code 相同 ⇒ **+0x2f8 段根本没读 fs+0x68**，需推翻 mirror=bits+0x50 这个前提
+     （尽管 A503 的 lock 哨兵崩在 0xdead0000 支持它）
