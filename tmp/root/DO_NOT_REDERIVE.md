@@ -9452,3 +9452,23 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
 【3】实现：p121 = 42ce65e9，新增 G12_LM_FAKE=1（lk+0x18 = buf+0x50，配合 G12_TREE_ROOT=1）
    刷样本配置切到：CREDHACK=init_cred + LM_FAKE + TREE_ROOT + CRED_REAL + MINUP=130
 ★ 设备当前离线（ping FAIL），脚本在等；回来后首轮就是对这条假设的检验。
+
+## A612b（round 1254）LM_FAKE 首轮实测：pi-insert 的 0x8 崩点消失，出现新崩点 +0xac
+```
+配置：p121=42ce65e9，CREDHACK=init_cred + LM_FAKE=1 + TREE_ROOT=1 + CRED_REAL=1 + MINUP=130
+实测（设备刚重启，uptime 145s 时开跑）：
+  attempt 1  ev=（空）  → 崩
+  KP2054  fault=0x214  WnR=0  pc=rb_erase_cached+0x20   ← 老签名（stamp-loss 类）
+  KP2055  fault=0x80   WnR=0  pc=rb_erase_cached+0xac   ← ★新签名
+对照 rb_erase_cached 反汇编：
+  +a4  ldr x11,[x0,#16]     ; x11 = node->rb_left
+  +a8  str x11,[x9,#16]
+  +ac  ldr x12,[x11]        ; ★ 读 [node->rb_left]，fault=0x80 ⇒ x11=0x80
+⇒ 这次已经走进 erase 的"有左子"分支（不再是 pi-insert 的 0x8），
+  说明 LM_FAKE 至少把 chain+0x5dc 的那处崩点绕过去了；
+  现在卡在 rb_erase_cached 内部对 node->rb_left 的解引用（读到小值 0x80）。
+★ 下一轮（A613）：
+   node->rb_left = 0x80 这种"小值"很像 buf+0x80 附近被当成左子指针（即 pc/left 字段错位）。
+   需在 pattern 模式下确认：新配置（LM_FAKE+TREE_ROOT）的 fault 是否变成 0x51AD00xx。
+   若是，按索引反解真实字段偏移（可能 LM_FAKE 改变了 leftmost 后，erase 走了另一条入口，
+   该入口用的不是 +0x80(pc)/+0x90(left) 而是别的字段）。

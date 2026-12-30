@@ -75592,3 +75592,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 依据 rtmutex.c 的 requeue 结构：leftmost 指向 waiter 会导致必然做 pi 插入（+0x5dc，fault 0x8）；
   改成 leftmost → 页内另一个假节点（buf+0x50）可跳过该分支，同时保留 erase 的写入。
 - 实现 G12_LM_FAKE（p121=42ce65e9），刷样本已切到 CREDHACK+LM_FAKE+TREE_ROOT，等设备回来验证。
+
+## round 1254 补充
+- LM_FAKE + TREE_ROOT + CREDHACK 首轮：KP2055 出现新崩点 rb_erase_cached+0xac（fault=0x80），
+  pi-insert 的 0x8 崩点消失；同时仍有一条 KP2054 是 stamp-loss 老签名。
+- 下一步：用 pattern 模式在新配置下反解字段偏移。
