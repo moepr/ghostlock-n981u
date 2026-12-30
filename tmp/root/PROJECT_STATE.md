@@ -75104,3 +75104,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 修正：+0x420 是 enqueue(rb_insert_color_cached @+0x3ec) 之后的下一轮迭代入口，不是 erase 前导。
 - +0x4f4/+0x508/+0x520 的 erase 属于下一轮；第一轮 dequeue 位置待查。
 - 下一步：读 +0x22c..+0x3d0，找第一次 rb_erase 调用点。
+
+## round 1187（A518）★★★ 关键反转
+- erase #1 在 +0x32c，其入口是 +0x1f8 的 tbnz（w28=1，即 prio 不等）⇒ 真正 requeue 的是 prio 不等的路径。
+- 我之前"prio 相等才 requeue"的判断相反：prio=139(w28=0) 走 +0x1fc 的非 requeue 路，所以只 ALIVE 无写入。
+- 下一步：回到 prio 不等 + leftmost=0（走 +0x314 分支）验证能否到 erase。

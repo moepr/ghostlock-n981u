@@ -7169,3 +7169,31 @@ erase 本体：
    (b) 链的第一轮只做 follow（不 requeue），requeue 从第二轮才开始
 ⇒ 下一步（A518）：把 +0x22c..+0x3d0 这段完整读一遍，找出第一次 rt_mutex_dequeue/rb_erase 的调用点
    （在 +0x3d0 附近我们看到的是 enqueue，所以 dequeue 应在其之前）
+
+## A518（round 1187）★★★ 关键反转：erase #1 在 **w28=1** 的路径上（prio 不等才 requeue）
+```
+设备反汇编里的三处 erase：#1 +0x32c、#2 +0x49c、#3 +0x520；两处 enqueue：+0x3ec、+0x5dc
+erase #1 的完整前驱（+0x2f8..+0x32c）：
+  +1f8 tbnz w28,#0, **+0x2f8**        ← **只有 w28=1 才进这一段**
+  +2f8 ldr x8, [x21, #24]             ← leftmost = *(mirror+0x18)
+  +2fc cbz x8, +0x314                 ← leftmost==0 ⇒ 跳到 +0x314
+  +304 ldr x8, [x8, #56]              ← w->lock
+  +308 cmp x8, x21
+  +30c b.eq +0x318                    ← 相等 ⇒ 继续
+  +310 b +0x838                       ← 不等 ⇒ BUG
+  +314 str xzr, [sp]
+  +318 ldr x8, [x25]                  ← waiter->tree_entry.__rb_parent_color
+  +31c cmp x8, x25                    ← 与 waiter 自身比较（RB_EMPTY_NODE 检查）
+  +320 b.eq +0x338                    ← 相等（空节点）⇒ 跳过 erase
+  +324 add x1, x21, #0x10             ← &mirror->waiters
+  +328 mov x0, x25                    ← waiter
+  +32c **bl rb_erase_cached**         ← ★ erase #1（第一轮 requeue）
+⇒ **反转**：我先前认为"prio 相等(w28=0) 才能 requeue"是错的——
+   w28=0 走的是 +0x1fc 那条**不 requeue** 的路（+0x22c owner 检查 → 要么返回要么 follow 下一层）；
+   真正做 dequeue 的是 **w28=1（prio 不等）** 的 +0x2f8 段。
+⇒ 这解释了 prio=139 的"ALIVE 但无写入"：它把 w28 清 0，于是永远走不到 erase。
+⇒ 也说明 A499（prio=110、leftmost=waiter）方向本来是对的，只是 +0x2f8 段里仍有一项不满足：
+    要么 *(mirror+0x18) 不是 waiter，要么 *(wait+0x38) 不是 mirror
+⇒ 下一步（A519）：回到 prio 不等（例如 110），把 leftmost 与 waiter->lock 用**哨兵法**逐项验证：
+   先把 leftmost 设成 0（走 +0x314 分支）看是否就能 erase——若那时出现 rb_erase/write，
+   就证明只是 leftmost 的取值问题，而不是整条路不通
