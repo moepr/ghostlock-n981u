@@ -75094,3 +75094,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - prio139 + owner=init_task（p46=6901ed51）→ ALIVE，但 comm 未变。
 - 路径：owner=init_task → pi_blocked_on=0 → +0x268 cbz → +0x4c4 段（x26=0）→ +0x4ec 不跳 → +0x4f0 返回，不 requeue。
 - 已定位真正的 rb_erase_cached 在 +0x520，下一步求其前驱条件。
+
+## round 1185（A516）★★
+- erase 两条入口：(A) +0x45c leftmost==0 → +0x4f4；(B) +0x47c leftmost!=0 且 w->lock==mirror 且 x25==leftmost → +0x508。
+- 我们的配置正好满足 (B)，应到 +0x520 bl rb_erase_cached；若没到说明进不了 +0x420 前导块。
+- 下一步：求 +0x420 的前驱。

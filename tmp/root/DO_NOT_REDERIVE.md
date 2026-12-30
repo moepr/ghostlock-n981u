@@ -7119,3 +7119,31 @@ marks: …|ps bits=ffffff8021b2bcd8 waiter=…bce0 lk=…bd28 tgt=ffffffc1b0ad26
    +520 **bl rb_erase_cached**  ← 判据 A 的写入点
 ⇒ 下一步（A516）：求 +0x4f4 / +0x508 的前驱，看进入 erase 需要满足什么（大概率要求 x26 != 0，
    即"真的需要 requeue"的标志；该标志在 +0x630 段或 +0x658 段被置位）
+
+## A516（round 1185）★★ erase 的两条入口与完整条件链
+```
+设备反汇编 +0x420..+0x480（erase 的前导块）：
+  +420 ldr x8, [x21, #32]      ← owner = *(mirror+0x20)
+  +424 cmp x8, #1
+  +428 **b.ls +0x7e4**         ← owner <= 1 ⇒ 走另一处（不是 erase 路径）
+  +430 and x19, x8, ~1         ← x19 = owner
+  +434 add x26, x19, #0x8c8    ← &owner->pi_lock
+  +438..+454: += &owner->usage ; raw_spin_lock(&owner->pi_lock)
+  +458 ldr x8, [x21, #24]      ← **leftmost = *(mirror+0x18)**
+  +45c **cbz x8, +0x4f4**      ← **(A) leftmost==0 ⇒ 直接进 erase 路径**
+  +460 ldr x10, [x8, #56]      ← w->lock
+  +470 cmp x10, x21
+  +474 b.ne +0x83c             ← 不等 ⇒ BUG（+0x83c 桩）
+  +478 cmp x25, x9             ← x9 = leftmost(=waiter)；x25 = task->pi_blocked_on
+  +47c **b.eq +0x508**         ← **(B) leftmost!=0 且 w->lock==mirror 且 x25==leftmost ⇒ 进 erase 路径**
+erase 本体：
+  +4f4 ldr x0,[sp] ; +4f8 mov x9,xzr ; +4fc mov w14,#0x10
+  +500 cmp x25, x9 ; +504 b.ne +0x480
+  +508 ldr x8,[x0,#24]! ; +50c cmp x8,x0 ; +510 b.eq +0x530
+  +514 add x1,[x19,#0x8e0] ; +518 str x26,[sp] ; +51c mov x26,x0
+  +520 **bl rb_erase_cached**  ← 判据 A 的写入点
+⇒ 我们的配置（leftmost=waiter、waiter->lock=mirror、x25=task->pi_blocked_on=waiter）
+  正好满足路径 (B)：+0x474 不跳、+0x47c 跳 +0x508 ⇒ **应当到 +0x520**
+⇒ 若实测没到，说明根本进不了 +0x420 这个前导块 ⇒ 下一步（A517）求 +0x420 的前驱
+   （注意 +0x420 与 +0x22c 段语义相似但不同：+0x22c 是 owner<=1 直接返回，
+     +0x420 是 owner<=1 跳 +0x7e4 —— 两者是不同分支的同一检查）
