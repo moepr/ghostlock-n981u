@@ -10417,3 +10417,19 @@ KP2138  07:09:09  fault=003dc030bdac4cfa  pc=rb_erase_cached+0x20            ←
 ★ 下一轮（A648）：先看自证行（selfcomm/maincomm）与外部扫 comm；
    若仍无落地迹象，考虑"缩短单轮时间"（当前 MINUP=130 + T2_DELAY=500 + 泄漏，单轮 ~3.5 分钟），
    或按公开笔记建议做冷启/静置后再刷，避免 churn。
+
+## A648（round 1275）★ 关键工程改进：MINUP 130 → 70 仍然落地，单轮周期减半
+```
+【起点】此前每轮 = 等 uptime>130s + 泄漏 + 触发 + 重启 ≈ 3.5 分钟，样本率太低。
+【检索】felix021 的荣耀 X30 Max（KKG-AN70）GhostLock 记录：
+   https://gist.github.com/felix021/78e191ca78ee1419d45732792e3573b0
+   原文："GhostLock 在这台机器上已经打通…**开机后约 2 分钟自动 root**"
+   ⇒ 与"120s 量级"吻合，说明 70s 设得过于激进也可能失败 —— 必须实测。
+【实测（MINUP=70，p140，LAND_PROBE + LM_FAKE2 + TREE_ROOT）】
+   credhack 1 07:13:48 MINUP=70 → KP2141 (07:17:05) fault=00000000dead0000 WnR=1 pc=rb_erase_cached+0x80
+   ★★★ LANDED
+   ⇒ **70s 时写窗口已经打开，落地照常发生**（本轮第一枪即命中）。
+【收益】单轮 ≈ 2 分钟（70s settle + ~25s 运行 + 重启）⇒ 单位时间样本数约为原来的 1.7 倍。
+【注意】源码第 6 行注释仍写着"开机 <120s 时写窗口关闭(ret=0)"，那是旧的三星经验；
+  本轮实测否证了它，注释已失效，后续以 rq1=-35 是否出现为准。
+★ 下一轮（A649）：用 MINUP=70 + cred 靶跑，盯 HIT（/proc Uid=0）与 fv-HIT。
