@@ -75625,3 +75625,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 静态核查发现真 bug：A577 清零块（buf+0xE0..0x13F）把 A616 放在 buf+0xE8 的 fake tss 覆盖掉。
 - 修法：块移到 A577 之后，tss 放 buf+0xF0（p125=0346c162）。
 - 设备本轮 ping FAIL，未做设备实验。
+
+## round 1259 续（A618）
+- 纠正证据通道：/sdcard/gl_marks.txt 属主 root、shell 写不进 ⇒ 读到过旧内容；改用 /data/local/tmp/gl12.log。
+- 设备实测（p125，uptime 133s）：trig-verify uid=2000 + fv-done + Uid 2000，设备存活 ⇒ 链干净返回但未提权。
+- 刷样本切到 p125 + FAKE_CRED_LOW + LEAK_IN_W，并记录 gl12.log。

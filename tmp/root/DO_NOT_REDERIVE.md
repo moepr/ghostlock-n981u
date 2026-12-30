@@ -9604,3 +9604,24 @@ KP2056  fault = 0000000051ad0017
 
 ★ 下一轮（A618）：设备回来后先跑 p125 + G12_FAKE_CRED_LOW，抓 "fakecredlow cred=… tss=… tgt=…" 标记，
    再判断是"目标 task 不对"还是"链后续崩"。
+
+## A618（round 1259 续）证据通道修正：marks 要走 /data/local/tmp/gl12.log
+```
+【1】问题
+   mark() 同时写三处：stdout、/data/local/tmp/gl12.log、以及（G12_MARK_SD 时）/sdcard/gl_marks.txt。
+   而 /sdcard/gl_marks.txt 是 **root:everybody 660**、shell 删不掉也写不进 ⇒ 里面全是旧内容
+   （本轮就误读了一次：文件里 build=Dec 31 2026 02:24:31 是 p122 的时间戳，我却当成新证据）。
+   ⇒ 以后一律以 **/data/local/tmp/gl12.log** 为准（shell 可写、跨重启保留、mark 一定有）。
+
+【2】本轮设备侧实得（p125=0346c162，FAKE_CRED_LOW=1，uptime 133s）
+   stdout 抓到的完整阶段：
+     [mark] r1-start
+     [mark] trig-verify uid=2000 (0=SUCCESS)     ← **链干净返回了**
+     [mark] fv-first=2000 (0=SUCCESS)
+     [mark] Uid: 2000 2000 2000 2000
+     [mark] fv-done first=2000 iters=4000 nohit
+   设备存活。
+   ⇒ 这是一次"链返回、设备活、uid 未变"的样本：要么没落地，要么落地但目标 task 不对。
+   ⇒ 由于 /sdcard marks 是脏的，无法确认 fakecredlow 块是否执行；下一轮用 gl12.log 判定。
+
+【3】刷样本已切到 p125 + FAKE_CRED_LOW + LEAK_IN_W，并开始记录 gl12.log 尾部
