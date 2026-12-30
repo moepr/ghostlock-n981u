@@ -7093,3 +7093,29 @@ prio=139 的成功路径（与实测完全一致）：
 ⇒ **erase 未发生的原因就是 mirror.owner = 0**（A443 早就指出 owner 必须 >1）
 ⇒ 下一步（A515）：prio=139 + **owner = init_task**（>1，且 init_task->pi_blocked_on=0 ⇒ 走 +0x4c4 分支），
    预期：过 +0x234 → +0x4c4 → leftmost=waiter 且 w->lock=mirror ⇒ 相等 ⇒ 继续 → 进入 requeue → rb_erase → 写 target
+
+## A515（round 1184）owner=init_task 仍无写入；但定位到 rb_erase_cached 在 +0x520，且 +0x4c4 段是不 requeue 的出口
+```
+p46 = 6901ed51653809965b8647f6b86bc87d（prio=139 + owner=init_task）
+真机：**ALIVE**（U0=322 U1=356）
+marks: …|ps bits=ffffff8021b2bcd8 waiter=…bce0 lk=…bd28 tgt=ffffffc1b0ad2680 ret=125|trig-loop n=1 done|
+        comm_self='glfZ|'|comm2='glfZ|'|stamp-done ret=125 rr=0|park-forever|
+⇒ owner=init_task 后仍无写入，路径读通如下：
+   +230 cmp owner,#1 ; +234 b.ls 不跳（init_task > 1）✓
+   +264 ldr x8,[init_task+0x8f8] = pi_blocked_on = **0** ⇒ +268 cbz ⇒ **跳 +0x4c4**
+   +4c4 mov x26, xzr          ← **x26 = 0（"不 requeue" 标志）**
+   +4c8 ldr x22,[mirror+0x18] = leftmost = waiter（A508 设置）✓
+   +4d0 ldr x8,[waiter+0x38]  = waiter->lock = mirror
+   +4d4 cmp x8, x21(mirror) ⇒ 相等 ⇒ +4d8 不跳 ✓
+   +4dc..+4e8 解锁
+   +4ec cbnz x26, +658        ← **x26=0 ⇒ 不跳**
+   +4f0 b +758                ← **直接返回，不 requeue**
+⇒ 所以 +0x4c4 这条分支是"owner 未阻塞 ⇒ 链到此结束"的出口，本身永远不会 requeue
+★ 真正的 erase 位置（本轮定位）：**+0x520 bl rb_erase_cached**
+   +4f4 ldr x0,[sp] ; +4f8 mov x9,xzr ; +4fc mov w14,#0x10
+   +500 cmp x25, x9 ; +504 b.ne +480
+   +508 ldr x8,[x0,#24]! ; +50c cmp x8,x0 ; +510 b.eq +530
+   +514 add x1,[x19,#0x8e0] ; +518 str x26,[sp] ; +51c mov x26,x0
+   +520 **bl rb_erase_cached**  ← 判据 A 的写入点
+⇒ 下一步（A516）：求 +0x4f4 / +0x508 的前驱，看进入 erase 需要满足什么（大概率要求 x26 != 0，
+   即"真的需要 requeue"的标志；该标志在 +0x630 段或 +0x658 段被置位）

@@ -2502,7 +2502,9 @@ static void stamp_waiter(void)
         *(uint64_t *)(fs + 0x68) = getenv("G12_PS_LM_SENTINEL")
             ? (uint64_t)strtoull(getenv("G12_PS_LM_SENTINEL"), NULL, 0)
             : waiter;   /* ★A508: leftmost=waiter（requeue 需要 waiter==top_waiter） */
-        *(uint64_t *)(fs + 0x70) = getenv("G12_PS_OWNER_ABS")     /* ★A497: 哨兵实验 */
+        *(uint64_t *)(fs + 0x70) = getenv("G12_PS_OWNER_INIT")     /* ★A515: owner=init_task（>1 且 pi_blocked_on=0） */
+            ? (uint64_t)(g_text + OFF_INIT_TASK)
+            : getenv("G12_PS_OWNER_ABS")     /* ★A497: 哨兵实验 */
             ? (uint64_t)strtoull(getenv("G12_PS_OWNER_ABS"), NULL, 0)
             : (getenv("G12_PS_OWNER_REL")
                ? (uint64_t)(g_text + (uint64_t)strtoull(getenv("G12_PS_OWNER_REL"), NULL, 0))

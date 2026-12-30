@@ -75089,3 +75089,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 两次实测用同一流程完全解释：prio≠139 → w28=1 → 崩；prio=139 → w28=0 → 但 owner=0 ⇒ +0x234 b.ls +0x828 直接返回。
 - erase 未发生的原因 = mirror.owner=0（A443 早已指出必须 >1）。
 - 下一步：prio=139 + owner=init_task。
+
+## round 1184（A515）
+- prio139 + owner=init_task（p46=6901ed51）→ ALIVE，但 comm 未变。
+- 路径：owner=init_task → pi_blocked_on=0 → +0x268 cbz → +0x4c4 段（x26=0）→ +0x4ec 不跳 → +0x4f0 返回，不 requeue。
+- 已定位真正的 rb_erase_cached 在 +0x520，下一步求其前驱条件。
