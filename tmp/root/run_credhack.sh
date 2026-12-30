@@ -29,7 +29,7 @@ for A in $(seq 1 $MAX); do
   done
   echo "ev=$(timeout 8 adb -s $DEV shell 'od -A n -t x4 /data/local/tmp/gl_ev.bin 2>/dev/null|head -2|tr -s " "' 2>/dev/null|tr -d '\r'|tr '\n' ' ')" >> $LOG
   # ★A643: 显式抓判据行（tail -3 会截掉 selfcomm/maincomm）
-  echo "mark=$(timeout 12 adb -s $DEV shell 'grep -a "fakecredlow\|selfcomm\|maincomm\|trig-verify\|trig-ret\|fv-done" /data/local/tmp/gl12.log 2>/dev/null' 2>/dev/null|tr -d '\r'|tr '\n' '|')" >> $LOG
+  echo "mark=$(timeout 12 adb -s $DEV shell 'grep -aE "fakecredlow|selfcomm|maincomm|trig-verify|trig-ret|fv-done" /data/local/tmp/gl12.log 2>/dev/null' 2>/dev/null|tr -d '\r'|tr '\n' '|')" >> $LOG
   BAD=$(timeout 20 adb -s $DEV shell 'for p in /proc/[0-9]*; do c=$(cat $p/comm 2>/dev/null); case "$c" in ""|*[![:print:]]*) [ -n "$c" ] && echo "${p#/proc/} $(printf %s "$c" | od -An -tx1 | head -1)";; esac; done' 2>/dev/null|tr -d '\r'|head -3)
   [ -n "$BAD" ] && echo "★★★ GARBAGE-COMM: $BAD" | tee -a $LOG
   [ "$HIT" = "1" ] && { timeout 20 adb -s $DEV shell 'cat /proc/$(pidof glfZ)/status 2>/dev/null|head -8' > tmp/root/HIT_credhack.txt 2>&1; exit 0; }

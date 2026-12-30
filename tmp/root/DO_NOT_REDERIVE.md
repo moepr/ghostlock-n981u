@@ -10310,3 +10310,29 @@ KP2099 (05:09:05)：fault=0041414141414150  WnR=0  pc : rb_erase_cached+0x88/0x3
    这是目前唯一"落地可观测且不崩"的组合（可打印魔数必崩、_bufa 不可观测）。
    ⚠ 注意网络栈/同名工具对空 comm 的显示可能为 `[]`，判据用 `od -An -tx1` 看首字节是否为 00。
 ```
+
+## A644（round 1272）新崩型 KP2121：erase 之后 chain 用 lock->waiters.rb_node 当节点
+```
+KP2121 (06:16:31)：fault=000000000000003f  pc=rt_mutex_adjust_prio_chain+0x35c  lr=+0x330
+  lr=+0x330 ⇒ bl rb_erase_cached 已返回，崩在紧随其后的代码。
+【反汇编】
+  +34c  ldr x13,[x1,#16]!   ; x1 = &lock->waiters ⇒ x1 = x21+0x10；x13 = lock->waiters.rb_node（树根）
+  +350  cbz x13,+0x3d0      ; 树根为 0 才走安全出口
+  +354  mov w9,#1
+  +358  tbnz w10,#31,+0x…   ; w10 = task->prio（+338 读的 [x19,#172]），负优先级另走
+  +35c  ldr w11,[x13,#64]   ; ★ 读 node->prio（waiter+0x40）
+【算术】fault = 0x3f = x13 + 0x40  ⇒ x13 = 0xffffffffffffffff
+```
+推断（两条候选，待验）：
+   ① stamp-loss：树根没被我们的 TREE_ROOT(buf+0x38=_bufa+0x50) 覆盖，
+      仍是 pselect fd_set 的位图字节（全 1 = 0xff…ff 非常符合 fd_set 特征）；
+   ② 落地且 pc=0（G12_WRITE_VAL=0）时，rb_erase 的 `+0x128 str x8,[x1]` 会把
+      **root->rb_node 写成 x8 = node->rb_left = 我们指定的 target**，
+      而 target = g_task+0x8b8 之外的旧值…… 这条与 0xff 不符，故更可能是 ①。
+⇒ 结论：即使 erase 成功，chain 紧接着还会遍历 `lock->waiters` 树；
+  要让它安全，必须保证**树根指向一个合法节点**（TREE_ROOT 位必须真的落地）。
+  这也说明"落地"与"树根正确"是两个独立条件，后者此前被我忽略了。
+
+★ 下一轮（A645）：把 TREE_ROOT 从"页内自指假根"改成**与假 leftmost 同一个节点**（buf+0xA0），
+  使 lock->waiters.rb_node == lock->waiters.rb_leftmost == 假节点，
+  这样 +34c 读到的树根就是合法的页内节点（+0x40 处可读），并且 rb_erase 的收尾写也不会把树根写成垃圾。

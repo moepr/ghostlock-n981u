@@ -75753,3 +75753,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - trig-ret=-777 = 初值 ⇒ 触发线程没跑完，须单独归类。
 - 新判据：G12_WRITE_VAL=0 ⇒ 写完 comm 归零且链直接返回不崩（唯一"落地可观测不崩"组合）。
 - 常驻配置已切到该组合（p138 + comm 靶 + WRITE_VAL=0 + COMM_SELF_CHECK）。
+
+## round 1272 补（A644）
+- 新崩型 KP2121：erase 返回后在 chain+0x35c 读 lock->waiters.rb_node->prio，
+  fault=0x3f ⇒ 树根=0xffff…ff（fd_set 位图特征，stamp-loss 时 TREE_ROOT 未落地）。
+- 结论：落地之外还需"树根指向合法节点"；下一轮把 rb_node 与假 leftmost 统一到 buf+0xA0。
+- 修 grinder 的 toybox grep（`\|` 不支持）→ 改 `grep -aE`。
