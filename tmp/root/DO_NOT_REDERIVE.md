@@ -9753,3 +9753,33 @@ KP2056  fault = 0000000051ad0017
    配合已有的 MINUP=130（≈ 关机后 130 秒，等价于他们的 60 s settle + 我们的泄漏耗时）。
 
 ★ 下一轮（A624）：观察"一开机一次"策略下的每轮结果，记录 GARBAGE-COMM 是否出现。
+
+## A624（round 1265）★★ 判定：init_cred 在**只读页**（WnR=1, pmd 有效）⇒ 写 init_cred 路线在本机不成立
+```
+【1】KP 字段（原始，两条一致）
+   KP2061/KP2062: fault=ffffff800a4e50d8  WnR=1  CM=0  pmd=00600000a2400791
+   pc=rb_erase_cached+0x94
+   · WnR=1 ⇒ 出错的是**写**访问
+   · pmd 非 0 ⇒ 该页**已映射**
+   ⇒ 结论：init_cred 落在**已映射但只读**的页（RKP 保护），
+     所以"把 init_cred 当写入值"必然在 +0x94（写 init_cred+8）崩掉，
+     与 A572 的旧结论一致，这次是 WnR/pmd 双证据钉死。
+
+【2】对照：小米10（umi / SM8250 / 4.19.157）的同一 CVE 实现
+   来源 https://github.com/lesliechou7/ghostlock-umi-mi10
+   提权链：r1 `*(selinux_state)=&init_stack`（Permissive）
+           r2 `*(cur->cred)=&init_cred`（euid=0）
+           r3 `*(cur->real_cred)=&init_cred`（uid=0）
+           最后 `setresgid` 修 gid（"修复 init_cred 附带写造成的 gid 垃圾值"）
+   ⇒ 他们能这么做，是因为**他们那台的 init_cred 可写**；我们这台不行。
+   ⇒ ★ 但给我们两条重要信息：
+      ① 一次运行里可以做**多次写**（r1/r2/r3 是三次写），说明链在写后能干净返回并被再次消费；
+      ② 他们同样用 MCAST_BLOCK_SOURCE 载体、同样 rb_erase_cached 写原语（与我们完全同构），
+         说明我们的几何/载体方向没错。
+
+【3】我们现在唯一可行的 cred 路线：**自建可写假 cred（FAKE_CRED_LOW）+ fake tss**
+   写入值 = 我们自己的栈页（可写）⇒ 副作用不 fault；
+   目标 = g_task+0x7f0/0x7f8。
+
+★ 下一轮（A625）：继续一开机一次的节奏刷 FAKE_CRED_LOW；若多次落地仍未变 root，
+   则说明目标 task 不是本进程（g_task 来源问题），届时改用 comm 靶把身份钉死。
