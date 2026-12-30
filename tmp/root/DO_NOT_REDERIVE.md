@@ -6901,3 +6901,31 @@ p43 = dbfc0c21afecc88c91fedb6c5db691e5（G12_PS_EXP_OUTP=1，exp 指向 fs+szf�
    需要把 +2b8 的 `csel w28, w28, wzr, eq` 与 +2bc 的 `cmp w24,#1` 一起读懂
 ⇒ 下一步（A507）：从 +180..+2c0 完整读一遍（含所有对 w28/w24 的写入），
    把"哪一趟、哪个条件"能走到 +310 的所有组合列出来，再决定改哪个字段
+
+## A507（round 1177）★★★ 找到了走 +0x2f8 的原因：**deadline 相等**
+```
+设备反汇编 +0x184..+0x1b0（这一段才是 requeue 判定）：
+  +184 ldr x8, [x19, #1072]     ← task + 0x430 = task->dl.deadline
+  +188 ldr x9, [x25, #72]       ← waiter + 0x48 = waiter->deadline
+  +18c cmp x9, x8
+  +190 cset w8, eq              ← w8 = (waiter->deadline == task->dl.deadline)
+  +194 cmp w8, #0
+  +198 csel w28, w28, wzr, eq   ← w8!=0 时 w28 保持（初值 1）；w8==0 时置 0
+  +19c cmp w24, #1
+  +1a0 b.eq +1a8
+  +1a4 cbnz w8, +710
+  +1a8 mov x0, x21
+  +1ac bl _raw_spin_trylock
+  +1b0 cbnz w0, **+1d4**        ← trylock 成功后回到 +1d4（不是 +1d8，差 4）
+  +1d4..+1f4: 再过一遍 owner/top 检查
+  +1f8 tbnz w28, #0, +2xx       ← **w28 bit0 决定是否跳进 +2f8（那条必 BUG 的路）**
+⇒ 我们的 waiter->deadline = 0（bits+0x50 被 mirror.wait_lock 占着，只能写 0）
+   而 task->dl.deadline = 0（普通任务）⇒ **两者相等 ⇒ w8=1 ⇒ w28 保持 1 ⇒ 必然跳 +2f8 ⇒ 必 BUG**
+⇒ 这才是七轮同一现场的真正原因！与 leftmost/owner 取值无关。
+★ 破解办法（关键洞察：qspinlock 只需 val 为 0）：
+   raw_spinlock_t 16B = val(4B) + owner_cpu(4B) + owner(4B) + pad(4B)
+   ⇒ 只要 **低 4 字节为 0**，trylock 就能成功
+   ⇒ 让 waiter->deadline（bits+0x50，8 字节，小端）取 **低 32 位为 0、高 32 位非 0** 的值，
+     例如 0x1234567800000000（内存：00 00 00 00 78 56 34 12）
+   ⇒ 于是 wait_lock.val = 0（trylock 成功）且 deadline = 0x1234567800000000 != 0（w8=0 ⇒ w28=0）
+   ⇒ 不跳 +0x2f8，链继续走 requeue 路径 → rt_mutex_dequeue → rb_erase → 写 target

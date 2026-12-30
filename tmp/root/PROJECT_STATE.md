@@ -75050,3 +75050,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - exp 改指 outp（p43=dbfc0c21）无效：第七次同一现场 ⇒ exp 位图不是原因，第三块内容确实落盘。
 - 新发现：trylock 成功后跳回 +1d8，会二次经过 +1f4 的 tbnz ⇒ +2f8 段用的 lock 就是我们的 mirror。
 - 下一步：完整读 +180..+2c0，理清走到 +310 的所有条件组合。
+
+## round 1177（A507）★★★ 突破
+- 找到真正的分叉判据：+0x190 只比 deadline（waiter+0x48 vs task->dl.deadline），相等则 w28=1 → 跳 +0x2f8 → 必 BUG。
+- 我们的 deadline=0 与 task 的 0 相等 ⇒ 必然走 BUG 路径（七轮同现场的真正原因）。
+- 破解：qspinlock 只需 val=0，故把 deadline 写成低 32 位 0、高 32 位非 0（如 0x1234567800000000），两者兼得。
