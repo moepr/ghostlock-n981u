@@ -8611,3 +8611,27 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
   把 rb_right 哨兵设成一个唯一值（如 0x5ea00088，不用 0），
   若 KP 的 fault 等于该值 ⇒ 本章落地；否则判为未落地。
   只有落地运行的结果才计入结论；随后在同一 binary 上跑 cred 变体。
+
+## A582（round 1227）★ 哨兵自证成功：staging 全程正确；但"落地"是逐次随机的
+```
+【1】★ 落地自证（KP1980，p96 + G12_SENTINEL=0x5ea00088）
+   fault = 000000005ea00098        ← = 哨兵 0x5ea00088 + 0x10
+   pc    = rb_erase_cached+0x20/0x3f8
+   ⇒ 链确实读到 waiter.rb_right = 我们的哨兵，并解引用 rb_right+0x10
+   ⇒ **整套 staging（MCAST 章 → waiter 字段 → rb_erase 树字段）完全正确**
+   ⇒ 同时确证 rb_right 槽 = waiter+0x08（相对 buf+0x88）
+
+【2】但同 binary 下一次（去哨兵，rb_right=0 走写分支）就没落地
+   KP1981 / KP1982（两次 cred 尝试）：fault 都是 0000000000000214、pc=rb_erase_cached+0x20
+   ⇒ rb_right 槽读到 0x214（不是我们的 0）⇒ 那两次节点不是我们盖章的 waiter
+   ⇒ marks 每次停在 trig-thread-start，`trig-thread getuid=` 仍未出现
+
+【3】结论：**"章落地"与"链读到的节点是不是我们的 waiter"都是逐次随机**
+   已排除：几何（0x3ce0 固定）、盖章后 W 再发 syscall（已关）、setsockopt 不拷贝（p86 已证拷贝）
+   剩下最可能：W 的 pi_blocked_on 在触发那一刻是否仍指向我们盖过章的那个 waiter
+   （futex 侧可能已经把 waiter 摘掉/重挂，具体取决于 T2/EDEADLK 的时序）
+★ 下一轮（A583）：
+   ① 在盖章后立刻触发（把 stamp→trigger 之间的 syscall 全部去掉，含 main 侧的 mark/waitms 轮询）；
+   ② 或者做成"哨兵+写"两用：哨兵放在**链不读的槽**（如 waiter.deadline@buf+0xC8），
+      这样既能自证落地，又保留 rb_right=0 的写路径 —— 需先用反汇编确认 deadline 不被读。
+   判据仍为 marks 里 fx4/trig-thread getuid=0。
