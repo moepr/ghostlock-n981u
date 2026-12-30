@@ -6071,3 +6071,19 @@ stage1 判读：
    stage2（靶=comm，无害）如果 ALIVE ⇒ 说明链路+触发不致死，
    那时再看 stage3 的 cred 靶是否因 pi 污染而死；两者对比即可定位。
 ```
+
+## A457（round 1140）CLEAN1 单 MCAST 264B 布局离线自检：19/19 PASS
+```
+脚本 tmp/root/sim/clean1_layout.py（buf=栈基+0x3c60, waiter=+0x80, mirror=+0xD8, X=+0x30）
+关键 PASS 项：
+  X(0x30..0x80) / waiter(0x80..0xD0) / mirror(0xD8..0xF8) 两两不重叠，且都落在 264B 拷贝范围内
+  mirror 四字段落点正确（wait_lock@0xD8 / rb_node@0xE0 / leftmost@0xE8 / owner@0xF0）
+  waiter 六字段落点正确（pc@0x80 / right@0x88 / left@0x90 / task@0xB0 / lock@0xB8 / prio@0xC0）
+  X 五字段落点正确（pc/right/left@0x30/0x38/0x40, lock@0x68, prio@0x70）
+  gf_group.ss_family@0x08 落在 mirror 之前的 padding（无害）
+  gf_fmode@0x88 ≡ waiter.rb_right（必须为 0，MCAST_INCLUDE=0 正好满足）
+  gf_numsrc@0x8c 落在 rb_right 的高 4 字节（同样 0）
+  X.prio(200) > waiter.prio(110) ⇒ less=true ⇒ requeue=1（写发生）
+  mirror.owner=g_task (>1) ⇒ 关卡③通过
+⇒ 单 MCAST 载体在结构层面已无已知缺陷；剩余风险全在「时序命中」与「owner 语义副作用」
+```

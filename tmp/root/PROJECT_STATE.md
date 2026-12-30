@@ -74864,3 +74864,7 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 ## round 1139
 - 设备仍离线（>2h，ARP INCOMPLETE）。
 - 交付 tmp/root/HANDOFF-2026-12-30-1340.md：判据状态、五道关卡、CLEAN1 布局、三阶段脚本流程、全部实测偏移。
+
+## round 1140（A457）
+- CLEAN1 布局离线自检 19/19 PASS（clean1_layout.py），结构层面无已知缺陷。
+- 设备仍离线（>2.5h）。剩余风险：时序命中率 + owner(g_task) 的 pi 副作用。
