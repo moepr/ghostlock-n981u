@@ -10374,3 +10374,25 @@ KP2127 (06:31:44)：fault=0x3f（= x13+0x40 ⇒ x13=0xffffffffffffffff）pc=chai
   1. 用 LAND_PROBE（未映射魔数）在 p140 上重测落地率（已切好常驻），确认树根置 0 不影响写路径；
   2. 落地率确认后，回到 cred 靶（0x7f8）+ WRITE_VAL 不设（pc=_bufa）做真正的判据 B 尝试；
   3. 若落地样本仍 uid=2000，再动 g_task 来源。
+
+## A646（round 1274）给"身份问题"定一个可判决的实验与判决规则
+```
+【已确认】p140 + LAND_PROBE 在同一时段连续两次 LANDED（KP2130/KP2131，
+  fault=00000000dead0000 WnR=1 pc=rb_erase_cached+0x80）⇒ 落地在这台机器上是**可达且不算罕见**的。
+
+【同时确认的两个工具缺陷（都已修）】
+  · 外部扫 comm 的脚本里有 `[ -n "$c" ] &&` —— 把**空 comm**（正是 WRITE_VAL=0 落地的产物）直接排除；
+  · 现在改为："空 comm 且 cmdline 非空" 也算命中（cmdline 过滤掉正在退出的进程噪声）。
+
+【判决实验（本轮起的常驻配置）】
+  p140 + FAKE_CRED_LOW + TGT_REL=0x8b8(comm) + LM_FAKE2 + TREE_ROOT + COMM_SELF_CHECK
+  （写入值 = _bufa：可映射 ⇒ 链能干净返回、设备存活 ⇒ 证据不被重启抹掉）
+  判定：
+   · comm 变了（selfcomm/maincomm 非 [glfZ]，或外部扫到乱码/空 comm） ⇒ g_task 命中真 task
+   · 连续 6 次开机（每开机一次）comm 都不变           ⇒ 判定 g_task 不是本进程/不是真 task，
+                                                        立即改 task 泄漏来源（在 W 线程内泄漏 current）
+
+【为什么要用"连续 6 次"这个阈值】
+  同一时段 LAND_PROBE 的落地率约为 2/3（连续两次命中）。若 comm 配置 6 次开机全无变化，
+  在"落地率与 LAND_PROBE 相同"的假设下，出现全 miss 的概率 < (1/3)^6 ≈ 0.14%，
+  因此可以合理否证"g_task 正确"这一假设（这不是精确统计，只是给行动设一个不拖延的门槛）。
