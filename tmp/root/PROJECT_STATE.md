@@ -75328,3 +75328,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 实测仍立刻失联 ⇒ 挂死非 comm 引起，更可能是 RKP 对 cred 指针改变的非 syscall 检测。
 - 结论：假 cred 路线在 RKP 设备上不可用；应回到"原地改 cred->uid"，瓶颈是取 cred 地址。
 - 下一步：在 QEMU 里把 leak_cred 算法调通再移植（与 AGENTS R3 一致）。
+
+## round 1215（A566）
+- fidelity 实测 cred 偏移 0x5e8，加 0x210 结构差 ⇒ 设备 0x7f8（与既有结论一致）。
+- 设计了"用链自身泄漏 cred"的方法：lk=g_task+0x7e0 ⇒ leftmost=task->cred 并存进 [sp]。
+- 限制：cred 每进程不同，需在同一运行内把 +0x304 的比较做成成功才能直接写 uid。

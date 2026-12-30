@@ -8187,3 +8187,21 @@ p71 = 4130a60d4d9349a58ff278eb173cd8af
      (c) 或者用"写 0"原语把 **cred->uid 所在页** 的某些位清掉？仍需地址。
    ⇒ 现实做法：在 QEMU 里把 leak_cred() 的算法调通（QEMU 有符号、可断点），
       再把同一算法移植到设备；这也是 AGENTS R3 一直要求的"在 QEMU 里把量测/泄漏做对"。
+
+## A566（round 1215）★ 用 fedelity 的 cred 偏移交叉校验设备值，并给出"用链自身泄漏 cred"的方法
+```
+QEMU（vmlinux.fidelity，gdb 实测）：task->cred 偏移 = **0x5e8**
+设备侧已知：pi_blocked_on fidelity 0x6e8 / 设备 0x8f8 ⇒ 结构整体差 **0x210**
+⇒ 设备 cred = 0x5e8 + 0x210 = **0x7f8** ✓ 与项目既有结论完全一致（该偏移无误）
+（QEMU 里遍历任务表仍找不到 guest 进程，55 项全是内核线程 —— 与之前几次一致，已知限制）
+★ 因此有了一个**不依赖 perf 的 cred 泄漏方法**（用我们已有的受控假锁）：
+   1) 令 lk = g_task + 0x7e0  ⇒ lk+0x18 = g_task+0x7f8 = **task->cred**
+   2) 链在 +0x2f8 执行 `ldr x8,[x21,#24]` ⇒ x8 = *(lk+0x18) = cred
+      +0x300 `str x8,[sp]` ⇒ **cred 被存进栈**
+      +0x304 读 cred->lock(=*(cred+0x38))、+0x308 与 lk 比较，几乎必然失配
+      +0x310 b +0x838 ⇒ BUG/Oops ⇒ **KP 的栈转储里 [sp] 附近就是 cred 指针**
+   3) 从 KP 读出 cred 后，下一轮把 WADDR 设为 cred+4、parent 设为 0（安全路径）⇒ 写 0 到 uid
+★ 限制：cred 每个进程实例都不同，所以"读出 cred"与"写 uid"必须在同一进程内完成。
+   ⇒ 真正的做法：把 +0x304 的比较**做成成功**（让 *(cred+0x38) == lk），就不会 BUG，
+     链会继续走到 +0x318/+0x324，从而在**同一次运行内**完成 erase 写。
+     这需要知道 cred+0x38 处的内容 —— 可用下一轮实验测出来（先跑一次只为读 KP）。
