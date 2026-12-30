@@ -75517,3 +75517,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - land.py 断点符号纠正：用 __arch_copy_from_user($x2==264) 与 rt_mutex_adjust_pi；断点已设成功。
 - 下一步：先从 chain 崩溃/ADJPI 取真实 waiter，反算 SB_ABS，再量 STAMPCOPY dst 与 waiter 的偏移。
 - 设备仍 ping FAIL。
+
+## round 1243（A602）
+- 从 Oops 反算真实 QEMU 栈基 0xffff00000b168000（x27 - 0x3c38）。
+- init_env 支持 G12_GUEST_UID=2000 降权（guest 里 getuid==0 从此有效）。
+- QEMU 端到端跑通且不崩，3 次一致：fv-done first=2000 iters=4000 nohit。
+- 教训：竞态实验不要挂 gdb（断点开销拖没窗口）。
+- 设备仍 ping FAIL。

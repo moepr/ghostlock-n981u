@@ -34,6 +34,19 @@ int main(void)
             if (fd >= 0) { char m[192]; int k = snprintf(m, sizeof m, "[init_env] %s=%s\n", tok, eq + 1); write(fd, m, k); }
         }
     }
+    /* ★A602: 先把 init 降权到 2000，再 exec glf —— 否则 guest 进程天生 uid=0，
+     * "变成 root" 这类判据在 QEMU 里完全无效（A600 的更正）。 */
+    {
+        const char *gu = getenv("G12_GUEST_UID");
+        if (gu && gu[0]) {
+            unsigned u = (unsigned)strtoul(gu, NULL, 0);
+            if (setgid(u) == 0 && setuid(u) == 0) {
+                if (fd >= 0) { char m[128]; int k = snprintf(m, sizeof m, "[init_env] dropped to uid=%u\n", u); if (write(fd, m, k) < 0) {} }
+            } else if (fd >= 0) {
+                if (write(fd, "[init_env] drop failed\n", 24) < 0) {}
+            }
+        }
+    }
     char *av[] = { "glf", "root", NULL };
     execv("/glf", av);
     if (fd >= 0) write(fd, "[init_env] execv failed\n", 24);

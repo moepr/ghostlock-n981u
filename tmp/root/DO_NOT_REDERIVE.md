@@ -9104,3 +9104,32 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    ① 用 G12_SKIP_SLIDE 跑一次，让 chain 崩在 trylock，从 guest 的 Oops 里取 X25(pi_blocked_on)
       或从 ADJPI 断点取 pi_blocked_on，反算真实 栈基 = waiter − 0x3c38；
    ② 用该 SB_ABS 再跑，STAMPCOPY dst 与 ERASE/ADJPI 的 waiter 一减，即得真实盖章几何。
+
+## A602（round 1243）★★ QEMU 变成可用试验台：降权 + 端到端不崩 + 可重复
+```
+【1】从 Oops 现场反算真实栈基（原始寄存器）
+   同配置（SKIP_SLIDE + 占位 SB_ABS）跑出：
+     Unable to handle kernel NULL pointer dereference at 0000000000000108
+     pc : _raw_spin_trylock+0x18/0x70
+     lr : rt_mutex_adjust_prio_chain+0x70/0x564
+     x27: ffff00000b16bc38      ← pi_blocked_on
+     x28: 0000000000000108
+   ⇒ 栈基 = 0xffff00000b16bc38 − 0x3c38 = **0xffff00000b168000**（0x3c38 与 wdepth 测量一致）
+
+【2】★★ init_env 增加降权：G12_GUEST_UID=2000
+   动机：QEMU guest 的 init 天生 uid=0，"变成 root"在 guest 里毫无意义（A600 更正）。
+   实现：init_env 在 execv 前 setgid/setuid(G12_GUEST_UID)，日志打 "[init_env] dropped to uid=2000"。
+   ⇒ 之后 QEMU 里的 getuid()==0 才是有效证据。
+
+【3】★★ 端到端跑通且**不崩**（3 次完全一致，原始输出）
+   [mark] fv-done first=2000 iters=4000 nohit
+   · 进程以 uid 2000 运行，走到触发后的取证阶段，uid 未变 ⇒ 本轮未落地
+   · 但**没有 Oops、没有重启** —— 这是第一次在 QEMU 里得到不崩的完整样本
+   · 主线程能走到 fv（等了 200000 次 yield），说明触发线程没有立即返回（chain 挂住或早退）
+
+【4】gdb 那套的教训（别再踩）
+   rb_erase_cached 断点在 guest 里命中 248 次，全是普通 rtmutex 活动（node 全是堆地址）；
+   gdb 的断点开销把 TOCTOU 窗口直接拖没了 ⇒ **竞态类实验不要挂 gdb**，
+   要么看 guest 日志/marks，要么用"崩溃现场寄存器"反推。
+★ 下一轮（a602 续）：QEMU 里扫参数（T2_DELAY / SPRAY_LOOP / TRIG_N），
+   每次 ~40-90 秒、不用重启；找到能出 fv-HIT 的组合再移植到设备。
