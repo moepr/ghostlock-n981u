@@ -75242,3 +75242,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - KP 寄存器定案：waiter 恒在 sb+0x3ce0；x21 两轮都是 110 ⇒ waiter->lock 偏移 = 0x40（不是 0x38）。
 - 修订字段表：fs+0x48 = lock、fs+0x50 = prio、fs+0x58 = deadline；tree 与 task 位置不变。
 - p62 的 SWAP=1（lk→fs+0x48、prio→fs+0x40）方向正确，等设备恢复验证 x21 是否变成 lk。
+
+## round 1205（A547）★★
+- 发现锁槽偏移在运行之间漂移 8 字节（KP1933 命中 fs+0x40，KP1940/1941 命中 fs+0x48）。
+- 鲁棒化：p63 新增 G12_PS_LK_TRIPLE，把 lk 同时写 0x40/0x48/0x50，prio 挪到 0x20。
+- 已发跑一次，KP 未落盘，待设备恢复后复跑判定。

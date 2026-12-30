@@ -7821,3 +7821,21 @@ p58 = eef4ebbb8d0b8004b2235ebee1f5e226（w-pre-stamp 诊断）
    ⇒ +0x2f8 leftmost = *(lk+0x18) = 0 ⇒ +0x314 ⇒ +0x318 *(waiter)=fs+0x08=毒 ≠ waiter
    ⇒ +0x324 → bl rb_erase_cached(parent=毒) ⇒ **fault ≈ 0xdeadc0d6 = 判据 A 的受控版**
 ★ 设备当前 OFFLINE（19:26 起整机失联），恢复后先跑 p62 验证 x21 是否变成 lk。
+
+## A547（round 1205）★★ 锁槽偏移会在**运行之间漂移**（8 字节级），必须一次填满多槽
+```
+同一 boff=0x3cd8、同一 LK_REL=0x10、lock 都写在 fs+0x40 的两次运行，寄存器结果不同：
+  A538 成功轮 KP1933：x21 = ffffff8014b23ce8 = sb+0x3ce8 = bits+0x10 = **我们写的 lk**
+  p61 轮     KP1940：x21 = 000000000000006e = 110 = **我们写的 prio**（prio 在 fs+0x48）
+⇒ 前者说明"锁槽 = fs+0x40"，后者说明"锁槽 = fs+0x48"
+⇒ 结论：**stack_fds 的绝对位置每次运行会漂移 8 字节级**（栈使用/对齐差异），
+   因此不能把 LK_REL/字段偏移写死在单一假设上。
+★ 鲁棒化（p63 = e0c4264cec80b36813060d10305bfd71）：G12_PS_LK_TRIPLE=1
+   —— 把 lk 同时写进 fs+0x40、fs+0x48、fs+0x50 三个槽，prio 挪到 fs+0x20（pi_tree 区）。
+   lk 取 bits+0x00（LK_REL=0）：首字 fs+0x00=0 ⇒ trylock 必成功；
+   leftmost = *(lk+0x18) = fs+0x18 = rb_left = 0 ⇒ 走 +0x314；
+   owner = *(lk+0x20) = fs+0x20 = prio = 110 > 1。
+⇒ 配置已就位（WREL=0x08 + LK_TRIPLE=1 + LK_REL=0x0），已发跑一次，
+   设备随即重启且 KP 未落盘 ⇒ 本轮未能判定。
+★ 设备行为补充观察：本次是**自行恢复**（约 30 分钟后 uptime 归零重启），不是必须人工断电；
+   但"挂死→自行重启"的等待约 20-40 分钟，人工断电可把这一等待压到 1 分钟。

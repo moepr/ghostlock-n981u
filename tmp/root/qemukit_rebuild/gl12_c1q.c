@@ -2514,10 +2514,17 @@ static void stamp_waiter(void)
          * （WREL=0x08 时是 fs+0x48，WREL=0x10 时是 fs+0x50）。
          * G12_PS_SWAP=1 ⇒ 把 lk 写到 prio 的槽（0x48），prio 改写到 lock 的槽（0x40）。 */
         int _sw = getenv("G12_PS_SWAP") && atoi(getenv("G12_PS_SWAP"));
-        *(uint64_t *)(fw + (_sw ? 0x48 : 0x40)) = getenv("G12_PS_LK_SENTINEL")   /* ★A503: 路径哨兵 */
+        /* ★A547: 锁槽会随每次运行的栈使用漂移（KP1933 命中 fs+0x40，KP1940/1941 命中 fs+0x48/0x50）。
+         * G12_PS_LK_TRIPLE=1 ⇒ 把 lk 同时写进 0x40/0x48/0x50，prio 挪到 0x20（pi_tree 区）。 */
+        int _tri = getenv("G12_PS_LK_TRIPLE") && atoi(getenv("G12_PS_LK_TRIPLE"));
+        if (_tri) {
+            uint64_t _lk0 = getenv("G12_PS_LK_SENTINEL") ? strtoull(getenv("G12_PS_LK_SENTINEL"), NULL, 0) : lk;
+            *(uint64_t *)(fw + 0x40) = _lk0; *(uint64_t *)(fw + 0x48) = _lk0; *(uint64_t *)(fw + 0x50) = _lk0;
+        }
+        *(uint64_t *)(fw + (_tri ? 0x40 : (_sw ? 0x48 : 0x40))) = getenv("G12_PS_LK_SENTINEL")   /* ★A503: 路径哨兵 */
             ? (uint64_t)strtoull(getenv("G12_PS_LK_SENTINEL"), NULL, 0)
             : lk;   /* waiter.lock = mirror */
-        *(uint32_t *)(fw + (_sw ? 0x40 : 0x48)) = (uint32_t)(getenv("G12_PS_PRIO") ? atoi(getenv("G12_PS_PRIO")) : 120);
+        *(uint32_t *)(fw + (_tri ? 0x20 : (_sw ? 0x40 : 0x48))) = (uint32_t)(getenv("G12_PS_PRIO") ? atoi(getenv("G12_PS_PRIO")) : 120);
         /* ★A511: 必须等于 task->prio（普通进程 120），否则 +0x174 的 b.ne 会绕过 +0x198 的 w28 清零 ⇒ 必 BUG */
         *(uint64_t *)(fw + 0x50) = getenv("G12_PS_DL")
             ? (uint64_t)strtoull(getenv("G12_PS_DL"), NULL, 0)
