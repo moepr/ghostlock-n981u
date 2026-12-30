@@ -6024,3 +6024,14 @@ stage1 判读：
       · live_run（带触发）：TRIG_N + FX4_VERIFY（getuid 后自旋）+ PARK_FOREVER 兜底
 二进制 /tmp/root/bin/glf.p13  md5 见输出
 ```
+
+## A453（round 1135）确认 stage1 能真正触发喷涂（g_stamp_go 在 park 之前无条件置位）
+```
+代码顺序核对：
+  3249  g_stamp_go = 1; __sync_synchronize();     ← 无条件（在 STAMP_MAIN 分支之前）
+  3361  if (G12_PARK_FOREVER) { mark("park-forever"); for(;;) yield; }   ← 我们新加的 park
+⇒ main 先放开 W 的喷涂（g_stamp_go=1），之后才 park
+⇒ stage1（CLEAN1 + PARK_FOREVER）路径：main 放开喷涂 → W 做栈泄漏+MCAST 喷涂 → main 自旋不退出
+  ⇒ marks 里应能看到 stack-confirmed / stamp-pre / mjoin r=0，且设备**存活**（无 __fput）
+⇒ 这正是把「泄漏/喷涂问题」与「触发问题」分离的验证点
+```
