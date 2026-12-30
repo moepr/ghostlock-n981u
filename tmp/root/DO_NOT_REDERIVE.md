@@ -5735,3 +5735,18 @@ A431 ★ 根因：不能被"移动"的是 waiter，而不是 buffer 内的偏移
   FX1 在 xmc_spray 之后 mark("xmc mreq=%d ret=%d errno=%d") ⇒ 设备回来后一眼判定 X 是否真的喷上
 二进制 /tmp/glf.p3  md5=7c3f19aea0c6410e468fc7ee1f09ad03
 ```
+
+## A435（round 1116）★ MCAST 结构写错了：0x88 是 gf_fmode 不是 family ⇒ X 从未落地
+```
+opt=46 = MCAST_MSFILTER 对应 struct group_filter：
+  gf_interface   @ 0x00 (u32)
+  gf_group       @ 0x08 (sockaddr_storage 128B) ⇒ ss_family @ 0x08 ✓
+  gf_fmode       @ 0x88 (u32)    ← 我们之前在这里写 AF_INET(2)！
+  gf_numsrc      @ 0x8c (u32)
+  gf_slist[0]    @ 0x90 (sockaddr_storage)  ⇒ ss_family @ 0x90
+⇒ 把 0x88 写成 2 会让 setsockopt 返回 -EINVAL ⇒ **假节点 X 一次都没喷上**
+  （A-记录 2144 行说的 "gsr_source.ss_family@0x88" 属于另一种结构 group_source_req，不是 opt 46）
+修正：0x08 = AF_INET；0x88 = 0（gf_fmode=MCAST_INCLUDE）；0x8c = 0（gf_numsrc=0，不检查 slist ⇒ 0x90 不用碰）
+⇒ 附带好处：family 不再压在 waiter+0x08，组合载体里 pselect 的"覆盖"变成双保险而非必需
+二进制 /tmp/glf.p4 md5 见下
+```

