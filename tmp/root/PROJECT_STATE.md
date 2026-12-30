@@ -75545,3 +75545,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 ## round 1246 补充：设备侧统计
 - 20 次尝试，0 次 ev 命中；两次 STAMP_PATTERN 标定轮的 fault 是 0x214/0x21c（不是 0x51AD00xx）
   ⇒ 这两次印章没落到 waiter；下一步改为每轮都跑 pattern，先锁定落点，再谈命中率。
+
+## round 1247（A605）
+- KP2035 fault=0x51AD0017 证明印章精确落在 waiter->lock（buf=waiter-0x80 几何正确）。
+- 读出 chain 干净退出条件：+0x600/+0x648 ⇒ task->pi_blocked_on 必须为 NULL。
+- 载荷两次跑：一次干净返回（设备活）、一次崩；去掉 OWNER_TASK 无改善。
+- 下一步：leaf-zero 写 task->pi_blocked_on（g_task+0x8F8），把链引导到干净返回。

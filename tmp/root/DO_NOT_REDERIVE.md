@@ -9187,3 +9187,37 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
    建议：把 pattern 模式做成**每一轮都跑**（而不是 1/4），连续 10 轮统计 fault 分布：
      · 若全是 0x214/0x21c 这类小值 ⇒ 说明 buf 根本没到 waiter，需要重测几何（G12_BUF_OFF / WAITER_OFF / 载体）；
      · 若出现 0x51AD00xx ⇒ 用索引反解偏移，直接修正 STAMP_OFF。
+
+## A605（round 1247）★★ 落地已被证明；chain 的干净退出条件被逐条读出
+```
+【1】★★★ 决定性证据：印章落点正确（KP2035，pattern 标定轮 T2_DELAY=500）
+   fault = 0000000051ad0017
+   0x51AD0017 = pattern word i=0x17 ⇒ buf+0xB8 = **waiter+0x38 = waiter->lock**
+   ⇒ 印章确实按 buf = waiter−0x80 落下，几何正确；"从没落地"的旧判断作废（是概率问题）。
+
+【2】chain 在 erase 之后为什么会崩（KP2037）
+   fault = 0000000100000037  pc = rt_mutex_adjust_prio_chain+0x60c
+   ⇒ 0x100000037 − 0x38 = 0xFFFFFFFF ⇒ [task+0x8F8] = task->pi_blocked_on 是垃圾
+   反汇编（原始）：
+     +600  ldr x8,[x19,#2296]   ; task->pi_blocked_on
+     +608  cbz x8,+0x61c        ; NULL ⇒ x26 = 0
+     +60c  ldr x26,[x8,#56]     ; 否则 x26 = waiter->lock
+     +610  ldr x22,[x21,#24]    ; leftmost
+     +648  cbz x26,+0x758       ; ★ next_lock==0 才是干净退出
+   ⇒ **干净退出的充分条件：此时 task->pi_blocked_on == NULL**。
+     我们让它指向假 waiter 时 next_lock 恒非零，只能继续绕圈 → 绕圈里再炸。
+
+【3】KP2036 fault=0x19 pc=release_task+0x48（do_exit 路径）
+   ⇒ 另一种失败：上一轮把进程的退出状态搞坏，退出时崩。
+
+【4】owner 变体实测（去掉 G12_OWNER_TASK，owner=0，T2_DELAY=500）
+   第 1 次：ev = 475307d0…（干净返回，设备存活，uid 仍 2000）
+   第 2 次：崩（无 ev、无 marks）
+   ⇒ owner=0 没有明显改善。
+
+★ 下一轮（A606）最具体的一步：
+   做一次 **leaf-zero 写 task->pi_blocked_on**（target = g_task+0x8F8，pc=0）：
+     · pc=0 ⇒ rb_erase_cached 走 +0x128 干净返回（KP2008 已证这条路无副作用）
+     · 返回值 0 正好清掉悬垂指针 ⇒ chain 在 +0x608 看到 NULL ⇒ next_lock=0 ⇒ 干净退出
+   若这次设备存活并留下 ev/marks，就证明"链可以被人为引导到干净返回"，
+   之后才谈第二次触发（换 cred 目标）。
