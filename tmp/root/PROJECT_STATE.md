@@ -75124,3 +75124,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 毒靶 0xdeadbeef（p47=8dc0c3c6）未出现在 KP ⇒ **rb_erase_cached 从未执行**。
 - 判据 A 在设备侧仍未达成；连改三次 leftmost 无任何反映 ⇒ 偏移模型有系统性错误。
 - 下一步 A522：用 KP 的 x19/x25 交叉验证 pi_blocked_on(0x8f8) 这个尚未验证过的基础量。
+
+## round 1191（A522-A523）★★★
+- sb 打印被 128B 截断（末位 0 + D=/W=/build= 丢失），已修为 256B；x25 = sb_true+0x3ce0 三轮精确成立 ⇒ waiter 地址量正确。
+- p48（lk=bits+0x10，mirror 移入第二块，target=0xdeadc0de）：行为改变，不再 +0x838，改为 RCU stall。
+- KP1920 出现我们的毒值 0xdeadc0d6，X3/X21 指向它（0x...3c68），X25=0x...3c60 ⇒ 内核首次读到我们喷的字段；
+  但链把它当锁指针 trylock（首字非 0）⇒ 自旋 → RCU stall → 重启。
+- 下一步 A524：用 KP1920 的栈内存块与我们 120B 图案逐字对齐，定出真实 base 后修正 lock/leftmost/owner 写入位置。

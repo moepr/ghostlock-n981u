@@ -7253,3 +7253,53 @@ KP1919：
    改用"把 **x19(task)+0x8f8(pi_blocked_on)** 与 x25 对照"的方式反推真实偏移：
    若 x25 与 *(x19+0x8f8) 不等，说明 pi_blocked_on 的偏移也不是 0x8f8。
    这是唯一还没被交叉验证过的基础量。
+
+## A522（round 1191）sb 打印截断被误当偏移错误；x25 = sb_true + 0x3ce0 精确成立
+```
+我上一步的核对脚本算出 x25 - sb = 0xefffff88339a8ce0（荒谬值）。
+逐项核对后确认是**打印截断**，不是偏移错误：
+  代码：char _b[128]; snprintf(_b, sizeof _b, "stamp-pre off=0x%x lock=0x%llx sb=0x%llx D=%x W=%x sh=%d build=%s %s", ...)
+  marks 实际输出："stamp-pre off=0x80 lock=0xffffff802e150100 sb=0xffffff802e15000"   ← 15 位，D=/W=/build= 全丢
+  真实 sb = 0xffffff802e150000（16 位）；被 128 字节缓冲区截掉了末位 0 之后的所有字段
+补末位 0 后三轮全部精确成立：
+  A503 x25=ffffff803842bce0 sb=0xffffff8038428000 ⇒ x25-sb = 0x3ce0
+  A519 x25=ffffff8024f0bce0 sb=0xffffff8024f08000 ⇒ x25-sb = 0x3ce0
+  A521 x25=ffffff80370b3ce0 sb=0xffffff80370b0000 ⇒ x25-sb = 0x3ce0
+⇒ 结论：**pi_blocked_on 指向的 waiter 就是 bits+0x08 = sb+0x3ce0**，这个基础量没有问题；
+  a522 的判据（x25 是否等于我们的喷涂槽）**通过**。
+⇒ 同时修掉 marks 的 128 字节截断（→256），否则每轮都会丢 D=/W=/build= 三个诊断字段。
+```
+
+## A523（round 1191）★★★ p48 行为改变：内核第一次读到我们喷的字段（毒值出现在 KP）
+```
+p48 = 3a60355b0c0f4c4db9d12e750aa2eb0b
+改动：新增 G12_PS_LK_REL（lk = bits + off），本轮 lk=bits+0x10 ⇒ mirror 全字段落在**第二块**(outp)：
+      wait_lock bits+0x10(0) / rb_root bits+0x20(0) / leftmost bits+0x28(0) / owner bits+0x30(0)
+      （依据：fs+0x40 的第二块写入在 A503 生效，而 fs+0x68 的第三块 exp 写入三次全无反映）
+      target = 0xdeadc0de（G12_MC_TARGET_ABS）
+真机：**不是 +0x838 BUG**，而是 RCU stall → 重启（KP1920，17:02:26）
+KP1920 关键原始行：
+  rcu: INFO: rcu_sched self-detected stall on CPU
+  pc : _raw_spin_unlock_irq+0x2c/0x68
+  lr : rt_mutex_adjust_prio_chain+0x2e0/0x858        ← +0x2dc 的 bl（trylock 失败后的 unlock_irq）
+  rt_mutex_adjust_prio_chain+0x2e0 ← rt_mutex_adjust_pi+0xa0 ← __sched_setscheduler+0x8f0
+  X3:  0xffffff802e153c68: 3c68  deadc0d6 00000000 09b3ca88 ffffff80 ...
+  X21: 0xffffff802e153c68: 3c68  deadc0d6 00000000 09b3ca88 ffffff80 ...
+  X25: 0xffffff802e153c60: 3c60  00000000 00000000 deadc0d6 00000000 09b3ca88 ffffff80 ...
+marks（本轮）：
+  ps bits=ffffff802e153cd8 waiter=ffffff802e153ce0 lk=ffffff802e153ce8 tgt=deadc0de ret=106 L0=0
+  ← ps 之后就没有 trig-loop 标记 ⇒ 卡死在触发阶段
+⇒ 三个首次成立的事实：
+  (1) **我们写的毒值 0xdeadc0d6（= target-8，即 waiter->tree.parent_color）出现在内核栈上并被寄存器指向**
+      ⇒ 判据 A 的"读侧"第一次成立：链确实走到了我们喷的数据
+  (2) 崩溃语义从"+0x30c 的 top_waiter 断言失败(BUG)"变成"+0x2d0 trylock 失败→+0x2e0 自旋→RCU stall"
+      ⇒ 说明链路更进了一步（进了 prio 不等分支后的 trylock 段）
+  (3) 但链把 **0x3c68（毒值所在的地址）当成锁指针**去 trylock，其首字 = 0xdeadc0d6 ≠ 0
+      ⇒ trylock 必失败 ⇒ +0x2d8/+0x2dc unlock_irq 后 retry → 无限循环
+⇒ 结构化推断（标注"推断"）：链读 `waiter->lock` 时拿到的不是我们放在 fs+0x40 的 lk(=0x3ce8)，
+  而是 0x3c68 —— 与 lk 相差正好 0x80，且 0x3c68 = 毒值地址 = 我们语义上的 waiter+0。
+  ⇒ 两种可能：(a) 喷涂缓冲真实基址比我们假设的 boff=0x3cd8 低 0x78/0x80；
+             (b) 链的 waiter 指针不是 0x3ce0 而是 0x3c60/0x3c68（X25 显示 0x3c60 = 毒地址-8）
+★ 下一步（A524）：把 KP1920 里 0x3c00–0x3d80 的整段内存与我们的 120 字节图案**逐字对齐**，
+  定出真实 base（fs+0x00 落在哪个地址），再把 waiter->lock / leftmost / owner 写到正确位置。
+  这是纯离线分析，不消耗设备窗口。
