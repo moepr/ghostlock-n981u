@@ -65,6 +65,11 @@ extern int g_soff_base;
  *             pbo=0xffff00000acd3c38 stack=0xffff00000acd0000 depth=0x3c38
  * 结论：QEMU 64 位 guest 的 WAITER_DEPTH = 0x3c38
  *      （与 round 1069 实测的 32 位 compat 深度 0x3c38 相同）
+ * ★A533（round 1196）30 个 KP 全量复核：对每个 Oops 现场取 X25（pi_blocked_on），
+ *   计算 X25 - (X25 & ~0x3fff)，**30/30 全部等于 0x3ce0**（无一个例外）。
+ *   ⇒ 设备 WAITER_DEPTH = 0x3ce0 已从"三次抽样"升级为"全量统计"，
+ *     对应 pselect 载体：bits(G12_BUF_OFF) = 0x3cd8，waiter = bits + 0x08 = 栈基 + 0x3ce0。
+ *   ⇒ 期间一度改用 0x3c60 是错的（那只是某次 X25 被 +0x60c 的 ldr x25,[x8,#56] 覆盖后的值）。
  * 注意：**设备实测是 0x3ce0**（KP1602/1613/1616 的 x0 三次确认），
  *      说明设备与该 QEMU 构建的帧深不同，设备侧仍需用 0x3ce0。
  */

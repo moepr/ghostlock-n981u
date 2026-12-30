@@ -7533,3 +7533,21 @@ ENVS 变更：G12_W_TIMEOUT_MS=3000 → **30000**；G12_PS_LK_INITPI 移除 → 
 ⇒ 本轮无法判定该配置落在哪个分支；设备重启后需重跑同一配置取 KP
 ★ 注意：W 超时改 30s 后单轮耗时变长，若链进入 trylock 重试或 RCU 路径，重启窗口会明显拉长
    ⇒ 后续扫描类实验应把 G12_W_TIMEOUT_MS 保持 30s 但把 stage7 的等待上限同步放大
+
+## A533（round 1196）★★★ R3 答案用设备证据定死：WAITER_DEPTH = 0x3ce0（30/30）
+```
+对 tmp/root/kp 下所有 KP 逐个人工解析 Oops 现场的 X25（= task->pi_blocked_on），
+计算 X25 - (X25 & ~0x3fff)：
+  KP1875 0x3ce0 / KP1885 0x3ce0 / … / KP1928 0x3ce0
+  共 30 个样本，**全部 0x3ce0，零例外**
+⇒ 设备侧 WAITER_DEPTH = 0x3ce0 定案（此前只有 KP1602/1613/1616 三次抽样）
+⇒ 与之配套的 pselect 载体基址：bits = waiter − 0x08 = **栈基 + 0x3cd8**（即默认 boff）
+⇒ **A528 里改用 0x3c60 是错的**：0x3c60 只是某次 X25 被 +0x60c 的 `ldr x25,[x8,#56]`
+  覆盖后看到的中间值，不能当 waiter 地址。
+★ 于是正确几何（boff=0x3cd8）：
+   fs+0x08 → waiter+0x00 = tree.parent_color = 毒
+   fs+0x40 → waiter+0x38 = waiter->lock = lk 值
+★ 本轮把 ENVS 改成 G12_BUF_OFF=0x3cd8 + G12_PS_LK_REL=0x0（lk=bits+0x00，
+   首字 fs+0x00=0 ⇒ trylock 成功；leftmost=*(bits+0x18)=fs+0x18=0 ⇒ 走 +0x314）
+★ 设备状态：192.168.31.142 自 17:53 起**整机失联**（ping 100% loss、5555 No route to host），
+   属硬 hang，需物理重启后才能验证该配置。

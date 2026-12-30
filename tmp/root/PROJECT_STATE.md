@@ -75172,3 +75172,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 ## round 1195（A532）
 - W 超时 3s→30s、假锁回到 bits+0x10（p54），运行后设备整机失联、无新 KP，本轮未判定。
 - 设备恢复后需以同配置重跑并取 KP。
+
+## round 1196（A533）★★★
+- 30 个 KP 全量统计：X25-(X25&~0x3fff) 恒为 0x3ce0 ⇒ 设备 WAITER_DEPTH=0x3ce0 定案，已写回 target_c1q.h。
+- 由此确认 boff 应为 0x3cd8（A528 的 0x3c60 是误判：那是 x25 被 ldr x25,[x8,#56] 覆盖的中间值）。
+- ENVS 改为 BUF_OFF=0x3cd8 + LK_REL=0x0，几何自检通过；设备整机失联（硬 hang）待物理重启后验证。
