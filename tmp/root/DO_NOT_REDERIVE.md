@@ -7303,3 +7303,45 @@ marks（本轮）：
 ★ 下一步（A524）：把 KP1920 里 0x3c00–0x3d80 的整段内存与我们的 120 字节图案**逐字对齐**，
   定出真实 base（fs+0x00 落在哪个地址），再把 waiter->lock / leftmost / owner 写到正确位置。
   这是纯离线分析，不消耗设备窗口。
+
+## A524（round 1192）★★ 对齐锚点解出真实基址 + 崩点从 +0x838 推进到 +0x7fc（insert 已执行）
+```
+用 KP1920 的两个寄存器锚点反解（纯算术，可复核）：
+  X25(链的 waiter) - sb = 0x3c60     我们假设 0x3ce0  ⇒ 差 -0x80
+  X21(链的 next_lock) - sb = 0x3c68  我们假设 0x3ce8  ⇒ 差 -0x80
+  lk 常量 = bits_coord + 0x10 = 0x3c68 = X21 ✓  ⇒ bits_coord = sb+0x3c58
+⇒ **真实 stack_fds 基址 = sb + 0x3c58，我们的默认 boff=0x3cd8 高了 0x80**
+⇒ 修正：G12_BUF_OFF=0x3c58（waiter = bits+0x08 = sb+0x3c60 ✓ 与 KP 的 X25 完全一致）
+  同时 G12_PS_LK_REL=0x18（假锁指到"两侧都是 0"的字，避开毒值所在字，避免 trylock 死循环）
+p48b（boff=0x3c58 + lk=+0x18）第一次跑：**没喷涂成功**——marks 停在 rq1，无 stamp-pre/ps。
+  KP1922? 不，那轮 KP 显示 lr=+0x2d4、pc=_raw_spin_trylock+0x1c、fault addr=e7dc73dd125d2b00（垃圾）
+  ⇒ 链打在**未喷涂的旧 waiter** 上（lock 字段是垃圾值）⇒ 与 boff 无关，是泄漏值不可信导致喷涂被拒
+⇒ 加两个保护（p49 = 04af3b09506d20b3730a4210139c0826）：
+  (1) 16K 对齐拒绝分支加 mark("stamp-reject-align")（原来只 printf，marks 里看不见）
+  (2) main 的 trig-loop 增加 g_ps_bits 门：**没喷涂就不触发**（否则白崩一次设备）
+p49 实机（boff=0x3c58 + lk=+0x18 + prio=110 + target=0xdeadc0de）：
+  marks: …|stamp-pre off=0x80 lock=0xffffff8036a90100 sb=0xffffff8036a9000|
+         ps bits=ffffff8036a93c58 waiter=ffffff8036a93c60 lk=ffffff8036a93c70 tgt=deadc0de ret=103 L0=0|
+  ← **喷涂这次落地了**：bits=sb+0x3c58、waiter=sb+0x3c60（与 KP 的 X25 一致）
+  KP1922（17:13:37）：
+    kernel BUG at kernel/locking/rtmutex_common.h:60!
+    pc : rt_mutex_adjust_prio_chain+0x7fc/0x858
+    lr : rt_mutex_adjust_prio_chain+0x3f8/0x858        ← +0x3f4 的 bl _raw_spin_unlock 的返回地址
+⇒ 两条硬结论：
+  (1) 崩点从 +0x838（+0x310 的 top_waiter 断言）**推进到 +0x7fc**——是同一个函数里更靠后的断言
+  (2) lr=+0x3f8 意味着 **+0x3ec 的 bl rb_insert_color_cached 执行过**
+      ⇒ 链这次真正走完了 dequeue(+0x32c 一簇) → enqueue(+0x3ec)，进入了 requeue 语义
++0x7fc 的触发条件（设备反汇编 +0x7e4..+0x7fc）：
+  +420 ldr x8,[x21,#32] ; +424 cmp x8,#1 ; +428 b.ls +0x7e4     ← **owner <= 1 才走这条**
+  +7e4 ldr x8,[x21,#24] (leftmost) ; +7e8 cbz +0x800
+  +7ec ldr x10,[x8,#56] (w->lock) ; +7f4 cmp x10,x21 ; +7f8 b.eq +0x804
+  +7fc **brk #0x800**   ← leftmost 非 0 且 leftmost->lock != lock
+⇒ 即：本轮满足 owner<=1，而 leftmost 指向一个 lock 字段不匹配的节点
+⇒ 推断：owner 字段（lk+0x20 = fs+0x38 = waiter->task 那个字）很可能被 do_select 写回清掉了；
+   同理 leftmost（lk+0x18 = fs+0x30）也不是我们期望的 0
+★ 下一步（A525）：
+  (1) 把 lk 指到能同时满足 val=0 / leftmost=0 / owner>1 的位置——优先用**第一块(in)**里的字，
+      因为 in 块的就绪 fd（0/1/2 之类）少、写回破坏面小；同时把 owner 直接写成 0xffffffc0… 的合法 task 指针。
+  (2) 或者绕开 owner 检查：让链在 +0x428 之前就 return（把 owner 设成极小值的反面——即确保 owner>1）。
+  (3) 判据 A 的近路：既然 insert 已经执行，说明 erase 也执行了；只要让 erase 那一步的 parent 是毒值
+      （waiter->tree.parent_color = fs+0x08）并确认它没被 +0x334 的 str x25,[x25] 抢先覆盖即可。

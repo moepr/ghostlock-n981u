@@ -75131,3 +75131,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - KP1920 出现我们的毒值 0xdeadc0d6，X3/X21 指向它（0x...3c68），X25=0x...3c60 ⇒ 内核首次读到我们喷的字段；
   但链把它当锁指针 trylock（首字非 0）⇒ 自旋 → RCU stall → 重启。
 - 下一步 A524：用 KP1920 的栈内存块与我们 120B 图案逐字对齐，定出真实 base 后修正 lock/leftmost/owner 写入位置。
+
+## round 1192（A524）★★
+- 锚点反解：真实 stack_fds = sb+0x3c58（默认 boff 0x3cd8 高 0x80），waiter=sb+0x3c60 与 KP 的 X25 一致。
+- p49（boff=0x3c58 + lk=+0x18）：喷涂落地；崩点从 +0x838 推进到 **+0x7fc**，lr=+0x3f8 ⇒ rb_insert_color_cached 已执行。
+- +0x7fc = owner<=1 且 leftmost->lock != lock 的断言 ⇒ owner 字段（fs+0x38）疑似被 do_select 写回清零。
+- 新增保护：stamp-reject-align 标记 + 没喷涂就不触发（g_ps_bits 门）。

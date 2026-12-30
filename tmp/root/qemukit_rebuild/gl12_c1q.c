@@ -1644,6 +1644,7 @@ static void stamp_waiter(void)
     if ((g_stack_base & 0x3fffUL) || !g_stack_base) {   /* ★A447: 栈基不可信 ⇒ 拒绝喷涂（避免错位崩设备） */
         mark("stamp-reject-misalign");
         printf("[!] stamp rejected: stack base %#lx not 16K aligned\n", (unsigned long)g_stack_base);
+        mark("stamp-reject-align");   /* ★A524: 让拒绝在 marks 里可见（否则看起来像"什么都没做"） */
         g_w_stamped = 1; __sync_synchronize();         /* 让 main 不要干等 */
         return;
     }
@@ -3457,7 +3458,9 @@ static int run_stage(uint64_t pc, uint64_t right)
         { for (;;) { if (g_pause_go) break; __asm__ __volatile__("yield" ::: "memory"); } }
         printf("[pause] released\n"); fflush(stdout);
     }
-    if (getenv("G12_TRIG_N")) {   /* ★A310: 边喷涂边触发 —— 反复 sched_setattr，抢 TOCTOU 窗口 */
+    if (getenv("G12_TRIG_N") && !g_ps_bits) {   /* ★A524: 喷涂没落地就别触发，否则打在旧 waiter 上白崩一次 */
+        mark("trig-skip-no-spray");
+    } else if (getenv("G12_TRIG_N")) {   /* ★A310: 边喷涂边触发 —— 反复 sched_setattr，抢 TOCTOU 窗口 */
         int _m = atoi(getenv("G12_TRIG_N")), _i; struct { unsigned int size, policy;
              unsigned long long flags; int nice; unsigned int priority;
              unsigned long long rt, dl, period; } _sa3;
