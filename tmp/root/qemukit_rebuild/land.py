@@ -2,11 +2,14 @@ import gdb, struct
 inf = gdb.selected_inferior()
 
 def sym(n):
-    return int(gdb.parse_and_eval("(unsigned long)&%s" % n))
+    try:
+        return int(gdb.parse_and_eval("(unsigned long)&%s" % n))
+    except Exception:
+        return 0
 
-IMS = sym("do_ip_setsockopt")   # ★264B 的 copy_from_user 在这里
-CFU = sym("_copy_from_user")
-gdb.write("land: ip_mc_source=%#x _copy_from_user=%#x\n" % (IMS, CFU))
+CFU = sym("__arch_copy_from_user")     # copy_from_user 的真实实现
+RMAPI = sym("rt_mutex_adjust_pi")      # rt_mutex_adjust_prio_chain 被内联进它
+gdb.write("land: __arch_copy_from_user=%#x rt_mutex_adjust_pi=%#x\n" % (CFU, RMAPI))
 
 def rd(a):
     try:
@@ -18,35 +21,35 @@ def cur_stack():
     cur = int(gdb.parse_and_eval("(unsigned long)$sp_el0"))
     return cur, rd(cur + 0x20)
 
-class Ims(gdb.Breakpoint):
+class Copy(gdb.Breakpoint):
+    """只关心 264B 的 group_source_req 拷贝（盖章）"""
     def stop(self):
+        try:
+            sz = int(gdb.parse_and_eval("(unsigned long)$x2"))
+        except Exception:
+            return False
+        if sz != 264:
+            return False
+        dst = int(gdb.parse_and_eval("(unsigned long)$x0"))
         cur, stk = cur_stack()
-        gdb.write("IP_MC_SOURCE task=%#x stack=%#x sp=%#x\n"
-                  % (cur, stk, int(gdb.parse_and_eval("(unsigned long)$sp"))))
-        # 单步到 _copy_from_user，抓 dst（x0）
-        for i in range(4000):
-            try:
-                gdb.execute("si", to_string=True)
-            except Exception:
-                break
-            pc = int(gdb.parse_and_eval("(unsigned long)$pc"))
-            if pc == CFU:
-                dst = int(gdb.parse_and_eval("(unsigned long)$x0"))
-                sz = int(gdb.parse_and_eval("(unsigned long)$x2"))
-                gdb.write("STAMPCOPY dst=%#x size=%#x off_in_stack=%#x\n"
-                          % (dst, sz, (dst - stk) if stk else 0))
-                break
-            if i == 3999:
-                gdb.write("STAMPCOPY not reached (pc=%#x)\n" % pc)
+        gdb.write("STAMPCOPY dst=%#x size=%#x task=%#x stack=%#x off=%#x\n"
+                  % (dst, sz, cur, stk, (dst - stk) if stk else 0))
+        return False
+
+class AdjPi(gdb.Breakpoint):
+    def stop(self):
+        t = int(gdb.parse_and_eval("(unsigned long)$x0"))
+        wa = rd(t + 0x8f8)          # task->pi_blocked_on（A600: 0x8F8）
+        cur, stk = cur_stack()
+        gdb.write("ADJPI task=%#x pi_blocked_on=%#x curtask=%#x curstack=%#x waiter_sb=%#x\n"
+                  % (t, wa, cur, stk, (wa - 0x3c38) if wa else 0))
         return False
 
 class Erase(gdb.Breakpoint):
     def stop(self):
         n = int(gdb.parse_and_eval("(unsigned long)$x0"))
         r = int(gdb.parse_and_eval("(unsigned long)$x1"))
-        cur, stk = cur_stack()
-        gdb.write("ERASE node=%#x root=%#x task=%#x stack=%#x node_off=%#x\n"
-                  % (n, r, cur, stk, (n - stk) if stk else 0))
+        gdb.write("ERASE node=%#x root=%#x\n" % (n, r))
         try:
             f = inf.read_memory(n, 0x50).tobytes()
             pc, rgt, lft = struct.unpack("<QQQ", f[0:24])
@@ -57,6 +60,9 @@ class Erase(gdb.Breakpoint):
             gdb.write("    rd err %r\n" % (e,))
         return False
 
-Ims("do_ip_setsockopt", internal=False)
+if CFU:
+    Copy("__arch_copy_from_user", internal=False)
+if RMAPI:
+    AdjPi("rt_mutex_adjust_pi", internal=False)
 Erase("rb_erase_cached", internal=False)
-gdb.write("land: bps set\n")
+gdb.write("land: bps set (copy=%d adjpi=%d)\n" % (1 if CFU else 0, 1 if RMAPI else 0))

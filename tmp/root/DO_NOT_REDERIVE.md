@@ -9067,3 +9067,40 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
 【4】现状：QEMU 里 perf 泄漏不可用（无 PMU），我们的配置停在
    "[!] current leak failed / current unavailable - cred-only path"，
    盖章段没跑到 ⇒ 需要先用 SB_ABS/TASK_ABS 喂值才能继续；本轮到此为止。
+
+## A601（round 1242）QEMU 试验台打通到 chain；断点符号纠正
+```
+【1】★ 关键突破：QEMU 里能跑到我们自己的 chain 了
+   配置：G12_SKIP_LEAK=1 G12_SKIP_SLIDE=1 G12_SB_ABS=<占位> G12_TASK_ABS=<随便一个 task>
+        G12_CLEAN1=1 G12_HIJACK=1 G12_CREDHIJACK=1 G12_MCAST_OPT=43 G12_SSM_JOIN=1 ...
+   guest 原始日志：
+     _raw_spin_trylock+0x18/0x70
+     rt_mutex_adjust_prio_chain+0x70/0x564
+     rt_mutex_adjust_pi+0x74/0xb0
+     __sched_setscheduler+0x488/0x860
+     __arm64_sys_sched_setattr+0x224/0x2d0
+   ⇒ 说明整条流水线（喷涂→触发→chain）在 QEMU 里确实执行；
+     崩在 chain+0x70 的 trylock，是因为 SB_ABS 是占位值，假锁地址没指向真实栈。
+
+【2】★ 跳过泄漏的正确开关组合（QEMU 无 PMU，泄漏重试极慢）
+   · 只设 G12_SKIP_LEAK 不够：仍会跑 leak_current_v4/v5/v1 + 8 次重试（每次扫 14563 个地址，
+     QEMU 下 200 秒都跑不完）；
+   · 必须 G12_SKIP_SLIDE=1 **且不要设** G12_TASK_FROM_CUR ⇒ 完全跳过泄漏，
+     再由 G12_TASK_ABS 直接喂 g_task。
+
+【3】★ land.py 断点符号纠正（vmlinux.fidelity 里实际存在的）
+   存在 T 符号：__arch_copy_from_user / ip_mc_source / rb_erase_cached / __arm64_sys_setsockopt
+   不存在：_copy_from_user、do_ip_setsockopt（被内联）、rt_mutex_adjust_prio_chain（内联进 rt_mutex_adjust_pi）
+   ⇒ 264B 盖章拷贝要断 __arch_copy_from_user 并按 $x2==264 过滤；
+     chain 要断 rt_mutex_adjust_pi，再从 task+0x8F8 取 pi_blocked_on。
+   实测断点设置成功：
+     Breakpoint 1 at 0xffff000008adcf40 (__arch_copy_from_user)
+     Breakpoint 2 at 0xffff000008122ea0: kernel/locking/rtmutex.c, line 1132
+     Breakpoint 3 at 0xffff000008aeb530: include/linux/rbtree_augmented.h, line 168
+     land: bps set (copy=1 adjpi=1)
+   ERASE 本轮命中 248 次，但 node 全是堆地址（普通 rtmutex 活动），
+   ADJPI / STAMPCOPY 尚未命中 ⇒ 还差"真实 SB_ABS"这一步。
+★ 下一轮（a601 继续）：
+   ① 用 G12_SKIP_SLIDE 跑一次，让 chain 崩在 trylock，从 guest 的 Oops 里取 X25(pi_blocked_on)
+      或从 ADJPI 断点取 pi_blocked_on，反算真实 栈基 = waiter − 0x3c38；
+   ② 用该 SB_ABS 再跑，STAMPCOPY dst 与 ERASE/ADJPI 的 waiter 一减，即得真实盖章几何。

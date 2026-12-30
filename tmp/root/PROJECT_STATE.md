@@ -75510,3 +75510,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 更正历史误判：QEMU guest 本身就是 uid=0，initrd_mid2b 的 "we are root" 不能作为 cred 写入证据。
 - 新建 QEMU 参数化试验台：init_env（读 /proc/cmdline）、qrun_env.sh、qrun_land.sh + land.py（断点改到 do_ip_setsockopt）。
 - 设备仍 ping FAIL。
+
+## round 1242（A601）
+- QEMU 已能跑到我们自己的 chain（崩在 chain+0x70 的 trylock，因 SB_ABS 是占位值）。
+- 跳过泄漏的正确组合：G12_SKIP_SLIDE=1 且不设 G12_TASK_FROM_CUR + G12_TASK_ABS。
+- land.py 断点符号纠正：用 __arch_copy_from_user($x2==264) 与 rt_mutex_adjust_pi；断点已设成功。
+- 下一步：先从 chain 崩溃/ADJPI 取真实 waiter，反算 SB_ABS，再量 STAMPCOPY dst 与 waiter 的偏移。
+- 设备仍 ping FAIL。
