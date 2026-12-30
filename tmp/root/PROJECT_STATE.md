@@ -75647,3 +75647,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 G12_TGT_REL（p127=feecc0c1），可把写入目标改为 task 上任意偏移（comm 用于身份判别）。
 - 首轮：fakecredlow tgt=0xffffffc1b55fd438（g_task=0xffffffc1b55fcb80），随后挂住、无 KP、进程消失；
   未取到进程存在期间的 comm 观察点（pidof 可能因 comm 变乱码而匹配失败，待下一轮用 ps/proc 全扫验证）。
+
+## round 1263（A622）
+- comm 靶（task+0x8B8）跑 3 次：全为干净返回、无乱码 comm ⇒ 均未落地（符合 ~1/3 落地率）。
+- 进程定位改用 /proc/*/cmdline（不依赖 comm），实测抓到 pid=14685。
+- 刷样本升级：固定 G12_TGT_REL=0x8b8 + 每轮全盘扫 comm，发现乱码即写 "★★★ GARBAGE-COMM" 到日志。

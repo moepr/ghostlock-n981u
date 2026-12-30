@@ -9699,3 +9699,34 @@ KP2056  fault = 0000000051ad0017
 ★ 下一轮（A622）：
    用 `ps -A | grep -i glf` + /proc/*/comm 全扫（不依赖 pidof 按名字匹配）来抓观察点；
    并在启动后 0.3s 一次高频轮询，确保在 prep 阶段就锁定 pid。
+
+## A622（round 1263）comm 身份判别：3 次全为"干净返回、无落地"；已做成常驻自动判定
+```
+【1】设备实测（p127=feecc0c1，G12_TGT_REL=0x8b8，uptime 139s）
+   3 次 comm 靶：
+     tgt(A) = ffffffc1c756f2b0  ⇒ g_task = ffffffc1c756e9f8
+     tgt(B) = ffffffc1c9c2c4f0  ⇒ g_task = ffffffc1c9c2bc38
+     (C)    未打印（现场未取到）
+     三次 stage 都是 trig-verify uid=2000 → fv-done nohit，设备存活
+   全盘扫 /proc/*/comm（非可打印字符）**没有发现任何乱码 comm**
+   ⇒ 这 3 次都没有落地（与 ~1/3 落地率相符，0/3 属正常波动），
+     因此"comm 是否变乱码"这一判据本轮尚未得到一次真正的落地样本。
+
+【2】进程定位方法修正
+   pidof glfZ 依赖 comm 名字匹配；一旦 comm 被改写就会"看不见进程"。
+   改用 **/proc/*/cmdline 含 glfZ** 定位（cmdline 不受 comm 影响）：
+     实测成功抓到 pid=14685 comm=glfZ
+
+【3】刷样本已升级为"自动身份判定"
+   E 里加入 G12_TGT_REL=0x8b8；每轮结束后全盘扫 comm，发现非可打印就写日志：
+     ★★★ GARBAGE-COMM: <pid> <hex>
+   ⇒ 只要有一次落地，日志里就会自动留下"是谁被打中"的证据，不需要我在线盯。
+
+【4】检索（无关但记一笔）
+   同 CVE 有个 perf 采样 KASLR 泄漏的文档（cve-2026-43499-419-poc/docs/03-kaslr-bypass.md），
+   说明 4.19 + Android 14 上 /proc/kallsyms、dmesg、timer_list 全被关，perf 采样是主流手段
+   —— 与我们现有 leak 路线一致。
+
+★ 下一轮（A623）：让刷样本继续跑，等待第一次 GARBAGE-COMM 命中：
+   · 命中且 pid 是我们的进程 ⇒ 目标身份正确，问题只在"落地率 + 后续链"；
+   · 命中但 pid 是别的进程 ⇒ g_task 泄漏选错了 task，需要改泄漏目标。
