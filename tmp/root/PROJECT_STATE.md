@@ -75273,3 +75273,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - init_task 地址与 syms.txt 完全一致（0xffffff800ac2f980），但设备上报未映射（ESR 0x96000007）
   ⇒ 设备静态内核 VA 与链接地址不同（KASLR/不同 KIMAGE_VADDR），不能再用静态符号当地址。
 - 下一步：改用运行期活的堆指针（task_struct）作为假锁基址。
+
+## round 1209（A555）★
+- 假锁改活堆指针（g_task+0x8e0）后设备存活、无崩：锁的问题解决了。
+- 但 comm 未变 ⇒ erase 被跳过；结合 A549/A550/A553 判定：悬垂 waiter 在**已释放的内核栈**上，
+  喷涂覆盖不到它；A538 那次能进 erase 是时序凑巧。
+- 下一步：压缩喷涂→触发间隔 + 去掉 stage7 的 timeout（避免 25s 后杀进程释放所有栈）。

@@ -7976,3 +7976,30 @@ KP1945 原始：
    用 g_task（活的堆指针）+ 一个已知为 0 的字段当假锁：lk = g_task + X，要求
    *(lk)=0 且其 owner 槽（lk+8）=0、并让 leftmost=*(lk+0x18)=0。
    若 g_task 本身也不可信，则先用现有 marks 里的 task 值校验（KP 的 x19 = 真实 task 指针）。
+
+## A555（round 1209）★ 假锁改用活堆指针后**不再崩**，同时暴露出真正的性质：悬垂 waiter 在已释放栈上
+```
+p64 = 56474e6b6deafc9b2b9cca0da4d651b1（新增 G12_PS_LK_TASKREL）
+配置：lk = g_task + 0x8e0（pi_waiters.rb_node，活堆地址）+ LK_TRIPLE=1 + target=0xdeadc0de
+实机 marks（完整）：
+  …|stamp-pre off=0x80 … sb=0xffffff80219b8000 D=3a8 W=328 sh=0 build=Dec 30 2026 20:35:09|
+   ps-fds=320/320 errno=0|
+   ps bits=ffffff80219bbcd8 waiter=ffffff80219bbce0 **lk=ffffffc0dce336a0** tgt=deadc0de ret=161|
+   trig-loop n=1 done|comm_self='glfZ|'|comm2='glfZ|'
+   stamp-done ret=161 rr=0 errno=0|park-forever|
+⇒ **设备存活，无任何内核崩**（对比 p63 的 +0x280 fault）：假锁换成活堆地址后，
+   链不再因访问未映射地址而崩 —— 说明 trylock 成功、链路走完了。
+⇒ 但 comm 未变 ⇒ **erase 被跳过**（+0x318 判成 RB_EMPTY_NODE）⇒ 毒值没落在 waiter 上。
+事后 pidof glfZ = none（进程已退出），设备存活。
+★ 由此得到本项目最关键的一条性质（把 A549/A550/A553 串起来）：
+   **那个悬垂 waiter 位于"已经释放的内核栈"上** ——
+   · KP1942/1943 里 +0x280 读 waiter+0x38 报 ESR=0x96000007（PTE 无效）
+   · 我们的喷涂只能落在**当前还映射**的栈上，所以永远覆盖不到它
+   · A538 那次之所以能进 rb_erase_cached，是因为那一次 waiter 所在栈**还没被回收**（时序凑巧）
+⇒ 结论：这不是字段偏移问题，而是**时序/UAF 窗口问题**。
+   必须让"喷涂"与"链走 waiter"都发生在栈被回收之前。
+★ 下一步（A556）：压缩喷涂→触发的间隔并让拥有该 waiter 的线程保持存活：
+   (1) 把 G12_RQ_DELAY_MS / G12_T2_DELAY 调小（当前 50/500），让触发紧跟喷涂；
+   (2) 在 w_thr 里确认喷涂后 park（已有）；并把 stage7 的 `timeout 25` 去掉，
+       避免 25s 后被 timeout 杀掉导致所有线程栈释放；
+   (3) 判据：KP 出现 fault ≈ 0xdeadc0d6（说明毒值真的落在 waiter 上并被 erase 使用）。
