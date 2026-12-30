@@ -75407,3 +75407,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 关掉后 KP1975 栈里 waiter+0x38 = 我们的 lk（ffffff8035c8bc88）⇒ 盖章落地被证实。
 - 写指令 rb_erase_cached+0x80 出现在调用栈 ⇒ 写已执行；随后静默挂死（无新 KP）。
 - 新卡点：写之后链不返回 ⇒ main 回不到用户态，getuid 取证跑不到。下一步让写后能返回。
+
+## round 1225（A580）
+- 独立线程触发已实现（p95）：只触发一次；main 200ms 后自己 getuid。
+- 但 KP1977/1978 均为"章未落地"（rb_right 读到 0x214，而我们写的是常量 0）⇒ 与地址计算无关，
+  是 waiter 栈深度漂移；marks 每次停在 trig-thread-start，200ms 内设备已崩。
+- 结论：必须先用 QEMU（AGENTS R3）测出真实 WAITER_DEPTH，再谈稳定落地。

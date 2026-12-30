@@ -8558,3 +8558,24 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
         ② 用 G12_PS_PRIO / deadline 让 requeue 不进入（改 waiter.prio 与 task->prio 关系）；
         ③ 把 wipe 目标换成"写后必然返回"的路径（+0x84 b.eq 那条：parent_color==0 时无副作用直接 ret）。
    判据仍是 marks 里 fx4 getuid=0，或 /proc/<pid>/status 的 Uid: 0 0 0 0。
+
+## A580（round 1225）独立线程触发可行，但"落地"仍在波动（KP1977/1978 均为未落地）
+```
+【1】触发线程改造（p94/p95）
+  动机：A579 证明链在写之后挂死 ⇒ 若 main 自己触发，main 永远回不到用户态，getuid 取证跑不到。
+  做法：pthread 里只做一次 sched_setattr(W)，main 等 200ms（40×5ms）后自己 getuid 并 mark。
+  实测 p94：**触发线程死循环**反复触发 ⇒ KP1977 fault=0f8344b418adee53、pc=rb_erase_cached+0x20
+            （第一次 erase 已改写树，后续触发读到被改过的树）
+          p95：改成只触发一次 ⇒ KP1978 fault=0000000000000214、pc=rb_erase_cached+0x20
+            ⇒ 仍是"章未落地"（rb_right 读到 0x214，不是我们写的 0）
+  marks 每次都停在 `trig-thread-start`，始终没出现 `trig-thread getuid=` ⇒ 200ms 窗口内设备已崩/挂。
+【2】落地波动与 g_stack_base 无关的证据
+  rb_right 我们写的是**常量 0**；KP1978 里读到 0x214 ⇒ 那一格根本不是我们的数据
+  ⇒ 是"章有没有盖在 waiter 上"的问题，不是地址算错。
+  已排除：①setsockopt 失败（marks 显示 ssm-join r=0，且拷贝在 family 校验前完成）
+          ②盖章后 W 再发 syscall（A579 已把 HIJACK2/3 关掉）
+  ⇒ 剩下的最可能解释是 **waiter 的栈深度每次运行有偏移**（futex 路径帧深），
+     这正是 AGENTS R3 一直要求用 QEMU 断点测量 WAITER_DEPTH 的原因。
+★ 下一轮（A581）：执行 AGENTS R3 —— 在 QEMU 的 rt_mutex_adjust_prio_chain 断点处遍历
+   init_task.tasks，打印每个 pi_blocked_on != 0 的 (pi_blocked_on - stack)，得到真实 WAITER_DEPTH，
+   写回 target_c1q.h，再用它反推 buf 与 waiter 的确定关系（而不是靠每次 KP 反推）。
