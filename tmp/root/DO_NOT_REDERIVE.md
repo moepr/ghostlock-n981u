@@ -10044,3 +10044,34 @@ KP2056  fault = 0000000051ad0017
    **保持"不带 LM_WAITER"** —— 这个组合以前从没测过（历史 FAKE_CRED_LOW 全部带着 LM_WAITER）。
    注意 pc=_bufa 时 +0x88/+0x94 的 parent 修补也落在我们自己的页内（可写）⇒ 写完之后不会立刻崩，
    这正是"写完还能活着回来"的必要条件。
+
+## A633（round 1270 续）cred 靶首次用"不带 LM_WAITER"的几何上机：KP2086 是 stamp-loss，不是配置错
+```
+KP2086 (04:10:42): fault=0000000000000214  WnR=0  pc=rb_erase_cached+0x20
+                  lr=rt_mutex_adjust_prio_chain+0x330
+                  Call trace: rb_erase_cached+0x20 → rt_mutex_adjust_pi+0xa0
+⇒ 崩在左子树路径首次解引用（x9=rb_right=0x204）⇒ 这一枪**没落地**（stamp-loss），
+   与 KP2085 命中同一配置族、只是没打中 ⇒ 属 7%-17% 落地率的正常未命中，不是配置错误。
+
+【关键推论：pc 必须是"页内假 cred 地址"】
+  rb_erase 写完 +0x80 之后还会继续：
+    +0x7c ands x9,pc,#~3 ; +0x84 b.eq +0x128（pc&~3==0 才干净跳过，但那样写入值只能是 0/1/2/3）
+    +0x88 ldr x10,[x9,#16] ; +0x8c cmp ; +0x94 str x8,[x9,#8]
+  ⇒ pc=&init_cred（公开实现做法）：+0x94 写 init_cred+8 —— 本机该页只读 ⇒ 必崩（KP2061/2062 实证）
+  ⇒ pc=_bufa（页内假 cred）：+0x88/+0x94 **都落在我们自己的可写页内** ⇒ 写完后不崩；
+     代价是 buf+8（假 cred 的 gid 字段）被打成垃圾 —— 正是 umi 实现里"事后 setresgid 修 gid"的来源。
+
+【本轮定的常驻配置（已送进刷样本 pid 9355）】
+  p130 + G12_FAKE_CRED_LOW + G12_CRED_REAL(real_cred=0x7f0) + G12_TREE_ROOT + LEAK_IN_W + TASK_FROM_CUR
+  **不带 LM_WAITER / LM_FAKE / LM_FAKE2**（都让 leftmost==node ⇒ 写路径被堵死）
+  TREE_ROOT：lock->waiters.rb_node(buf+0x38)= 页内自指假根(buf+0x50)，供写后 chain+0x3ec 的 insert 用。
+
+## A633b 工程纪律（我被自己的 pkill 杀过两次，记下来）
+```
+· `pkill -9 -f 'run_credhack\.sh'` 会匹配**执行该命令的 shell 自身**（其 cmdline 含该字符串）
+  ⇒ 直接把自己的 bash -c 杀掉（SIGKILL，后续命令全没执行）。
+· 方括号 `run_credhack[.]sh` 也不够：同一条命令里若还有 `bash -n tmp/root/run_credhack.sh` 这类字面量，
+  仍然自匹配。
+· 正确做法：① 先 `ps` 列 PID（用 `grep -F 'cr'"edhack.sh"` 之类拆分写法避免自匹配），
+  ② 再 `kill -9 <具体PID>`。清理与改脚本分两步做，且改脚本前必须先杀旧实例
+  （运行中的 bash 按字节偏移读脚本，改文件会让旧实例读到错位内容）。

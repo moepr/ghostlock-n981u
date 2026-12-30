@@ -75708,3 +75708,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   去掉 LM_WAITER 后写路径可达。历史上所有"干净返回但 uid 不变"都是这个原因。
 - 新增 G12_LM_FAKE2（p130=6e1edf4a）：把 leftmost 换成页内假节点(buf+0xA0, 其 +0x38=buf+0xD8=lock)，
   解决旧 LM_FAKE 假节点 +0x38 与 waiter->rb_right 字段冲突的问题。
+
+## round 1270 续（A633）
+- cred 靶首次用"无 LM_WAITER"几何上机：KP2086 fault=0x214 pc=rb_erase_cached+0x20 ⇒ stamp-loss，未落地。
+- 推论：pc 必须是页内假 cred 地址（+0x94 的 parent 修补才不会碰只读的 init_cred+8）。
+- 常驻配置：p130 + FAKE_CRED_LOW + CRED_REAL + TREE_ROOT + LEAK_IN_W（无 LM_WAITER），pid 9355。
+- 记录 pkill 自匹配陷阱：清理必须先列 PID 再 kill，不能在同一命令里用会匹配到自身的 pattern。
