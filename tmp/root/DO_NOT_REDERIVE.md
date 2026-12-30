@@ -6011,3 +6011,16 @@ stage1 判读：
   marks "stack-unreliable" ⇒ A450 的众数没凑够，泄漏方法仍需改进
   CRASH ⇒ 喷涂本身就有问题（与触发无关），可立刻定位
 ```
+
+## A452（round 1134）★ 找到 __fput panic 的直接触发路径：我们自己让程序退出
+```
+问题：stage1/live_run 的 ENVS 里都带 G12_SKIP_TRIGGER=1，而该分支的代码是：
+      if (getenv("G12_SKIP_TRIGGER")) { meas_stop(); mark("no-trigger: exiting"); return 0; }
+  ⇒ **main 主动 return ⇒ 进程退出 ⇒ 退出路径 __fput(g_sock)（UDP）卡死 180s ⇒ 内核 panic**
+  这正是 KP1880 里 "Kernel panic - not syncing: __fput() for UDP file is not finished for 180 sec" 的直接成因，
+  与链路本身无关（链可能已经跑完了）
+修正：新增 G12_PARK_FOREVER=1 —— 在退出分支之前就 park（纯用户态自旋），进程永不退出 ⇒ 不会 __fput
+      · stage1（不触发）：CLEAN1 + PARK_FOREVER ⇒ 只验泄漏/喷涂，设备应存活
+      · live_run（带触发）：TRIG_N + FX4_VERIFY（getuid 后自旋）+ PARK_FOREVER 兜底
+二进制 /tmp/root/bin/glf.p13  md5 见输出
+```

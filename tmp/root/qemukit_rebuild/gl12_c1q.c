@@ -3358,6 +3358,10 @@ static int run_stage(uint64_t pc, uint64_t right)
     { char _b[80]; snprintf(_b, sizeof _b, "stamp-done ret=%d rr=%d errno=%d off=0x%x lock=%llx",
                             g_stamp_ret, g_stamp_rr, g_stamp_errno, g_soff_base,
                             (unsigned long long)g_lock); mark(_b); }
+    if (getenv("G12_PARK_FOREVER")) {   /* ★A452: 永不退出 —— 进程一旦退出就会 __fput(g_sock) 卡死 180s ⇒ 内核 panic */
+        mark("park-forever");
+        for (;;) __asm__ __volatile__("yield" ::: "memory");
+    }
     if (getenv("G12_PARK_AFTER_WRITE")) {   /* ★A393: 写完后驻留，供外部读取验证（避开退出路径的延迟崩） */
         mark("park-after-write");
         for (;;) __asm__ __volatile__("yield" ::: "memory");
