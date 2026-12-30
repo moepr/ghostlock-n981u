@@ -74744,3 +74744,14 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   main 提前触发 ⇒ 链读内核原值 waiter ⇒ rtmutex_common.h:60 BUG。
 - 修复（m8，md5 2cfd2402…）后，严格判定首次出现「写完成 + 设备 ALIVE」（U0=42→U1=83）。判据 A 成立。
 - 判据 B 下一步：cred=bits+0x58（uid=0/euid=egid=fsuid=2000），假锁挪到 bits+0xc0。
+
+## round 1145（A404–A408）
+- FX4（cred@0x58 + 假锁@0xc0）失败：假锁落在 res_ex 派生区，wait_lock 不干净 ⇒ _raw_spin_trylock 崩。
+- ★★ 推翻 A101：perf 采样 getuid 路径 x8 成功拿到 real cred（724/7260）；修正过滤后 16.6% 集中。
+- 判据 B 路线：FX1 直接写 real cred->uid=0（euid 不变 ⇒ DEFEX 不违规）；首次尝试崩在 top_waiter 时序未命中，需多轮。
+
+## round 1104（A409–A412）
+- 对照：TASKREL+LEAK_X8 成功 1/4 ⇒ 泄漏不破坏时序。
+- 批量 CREDREL 10 次：3 ALIVE 但全部没有 getuid mark ⇒ 澄清：ALIVE = 喷涂未完成+未触发（假象）。
+- 至今仅 A403 见过一次「喷涂完成+触发+ALIVE」；CREDREL 版尚无。
+- 下轮：抓 CREDREL 崩的 KP，区分 top_waiter(时序) vs paging fault(parent 不可读)。
