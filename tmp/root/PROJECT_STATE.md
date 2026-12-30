@@ -75424,3 +75424,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 哨兵自证成功：KP1980 fault=5ea00098（=哨兵+0x10，pc=rb_erase_cached+0x20）⇒ staging 全程正确。
 - 但同 binary 去哨兵后两次尝试（KP1981/1982）均未落地（rb_right 读到 0x214）。
 - 结论：落地与"节点是否仍是我们盖章的 waiter"都逐次随机；下一步缩短 stamp→trigger 间隔或改哨兵槽位。
+
+## round 1228（A583）
+- 查证：官方载体是 PR_SET_MM_MAP auxv 栈拷贝；stamp-loss 是文档化问题，缓解=用户态自旋+绑核+跨 boot 重试。
+- 实现 p97（44f8bd3d）：W pin CPU1、触发器 pin CPU0、紧自旋等盖章、只触发一次。
+- 本轮未取得落地样本（KP 仍是旧的 0x214）。
+- 下一步：在该配置下先用哨兵自证并统计落地率，再跑 cred。

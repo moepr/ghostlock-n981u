@@ -8635,3 +8635,26 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    ② 或者做成"哨兵+写"两用：哨兵放在**链不读的槽**（如 waiter.deadline@buf+0xC8），
       这样既能自证落地，又保留 rb_right=0 的写路径 —— 需先用反汇编确认 deadline 不被读。
    判据仍为 marks 里 fx4/trig-thread getuid=0。
+
+## A583（round 1228）查证 stamp-loss 的官方缓解并落地；本轮仍未拿到落地运行
+```
+【1】搜索结论（本轮实抓）
+  · 官方链的载体是 **PR_SET_MM_MAP 的 auxv 栈拷贝**（不是 pselect），与我们的 MCAST 属同一类：
+    "PR_SET_MM_MAP 将 auxv 复制到 unsigned long user_auxv[AT_VECTOR_SIZE] 栈缓冲区，
+     位于大致与已释放 waiter 相同栈深度"；clone/setsockopt/pselect/keyctl 同样适用。
+  · **stamp-loss 是文档化问题**：盖章后的 waiter 若在 syscall 退出路径被内核栈帧覆盖
+    （__schedule / do_notify_resume 等），W->lock 被写坏，walk 会 panic。
+  · 官方缓解：盖章后**用户态自旋 park**、**独占一个 CPU**、**触发器放另一个 CPU**、拒绝同 CPU；
+    失败视为概率事件，跨 boot 重试（panic_on_oops=1 会自动重启）。
+  来源：Nebula IonStack part II 摘要 https://daily.dev/posts/ionstack-part-ii-ghostlock-...
+        腾讯云通告 https://cloud.tencent.com/announce/detail/2368
+        HLK 文档 docs/EXPLOIT.md 第 5.1 节 stamp-loss
+【2】本轮实现（p97 = 44f8bd3d）
+  · 盖章线程（W）在 setsockopt 之前 pin 到 CPU1；触发器线程 pin 到 CPU0（不同 CPU）
+  · 触发器**紧自旋**等待 g_w_stamped（无 syscall、无 ms 轮询），然后只触发一次
+  · 盖章后 W 走 G12_PARK_SPIN 纯用户态自旋（A580 已加）
+【3】本轮结果
+  marks 仍停在 trig-thread-start，未出现 getuid 行；拉到的 KP 仍是旧的 1984（fault=0x214，未落地）
+  ⇒ 本轮没有拿到"落地"的样本，绑核+紧自旋的效果尚未验证（需要再跑并配哨兵自证）
+★ 下一轮（A584）：在**绑核+紧自旋**配置下先跑"哨兵自证"（G12_SENTINEL=0x5ea00088），
+   连续 2-3 次统计落地率；若落地率显著上升，再切到 cred 目标跑取证。
