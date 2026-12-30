@@ -7839,3 +7839,23 @@ p58 = eef4ebbb8d0b8004b2235ebee1f5e226（w-pre-stamp 诊断）
    设备随即重启且 KP 未落盘 ⇒ 本轮未能判定。
 ★ 设备行为补充观察：本次是**自行恢复**（约 30 分钟后 uptime 归零重启），不是必须人工断电；
    但"挂死→自行重启"的等待约 20-40 分钟，人工断电可把这一等待压到 1 分钟。
+
+## A548（round 1206）p63（TRIPLE）喷涂落地，但 KP 未落盘 ⇒ 本轮未能判定 x21
+```
+stage7：CRASH（U0=369 U1=none），md5=e0c4264cec80b36813060d10305bfd71
+marks（设备恢复后读到，证明喷涂落地且确认 TRIPLE 生效）：
+  …|stamp-pre off=0x80 lock=0xffffff800c580100 sb=0xffffff8022720000 D=3a8 W=328 sh=0 build=Dec 30 2026 19:56:07|
+   ps-fds=320/320 errno=0|
+   ps bits=ffffff8022723cd8 waiter=ffffff8022723ce0 **lk=ffffff8022723cd8** tgt=deadc0de ret=153 L0=0|
+  ⇒ lk = bits+0x00 ✓（TRIPLE 配置生效），320/320 fd 全开，ret=153
+随后设备整机失联，等待 2×20 轮仍未恢复；KP 目录最新仍是 1941（19:30）
+⇒ **p62(SWAP) 与 p63(TRIPLE) 两轮的 KP 都没落盘**，无法看到 x21 是否已变成我们的 lk。
+   规律：这两轮都是"运行后整机挂死"，而挂死时 dumpstate 来不及写 KP；
+   之前能拿到 KP 的都是"panic 后正常重启"的轮次。
+★ 下一轮（A549）：
+   (1) 设备一恢复，**先拉最新 KP**（可能是 p63 那轮的迟到产物），再决定是否重跑；
+   (2) 若长期拿不到 KP，改用"可控 panic"取证：在触发前把 target 设为一个必然 panic 的值
+       （例如 G12_MC_TARGET_ABS=0 → NULL 写），并在触发线程里加一个"触发前 mark"，
+       这样即使挂死，marks 也能留下"触发已发出"的证据；
+   (3) 另一条更稳的取证：把 W 的 park 改成 sleep 循环并让 main 在触发后 2 秒读
+       /proc/<tid>/stack（若内核已崩则整机重启，marks 仍在 /sdcard）。
