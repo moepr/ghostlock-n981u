@@ -6035,3 +6035,14 @@ stage1 判读：
   ⇒ marks 里应能看到 stack-confirmed / stamp-pre / mjoin r=0，且设备**存活**（无 __fput）
 ⇒ 这正是把「泄漏/喷涂问题」与「触发问题」分离的验证点
 ```
+
+## A454（round 1136）补齐判据 B 的第二条取证通道（W 读 /proc）
+```
+缺口：CLEAN1 配置原本只在 main 侧 getuid 拿证据；若 main 卡在内核里（我们已见 dtw/exit 死锁场景），
+      即使 cred+4 被写成 0 也拿不到任何证据
+补法：live_run / stage1 的 ENVS 增加 G12_FX2_UID=1（不开 RESPRAY）
+      ⇒ W（凭据未变）在喷涂后读 /proc/<pid>/status，把 Uid: 行写 /data/local/tmp/fx2_uid.txt
+      ⇒ 脚本轮询两个来源并双判据：
+         marks 出现 "fx4 getuid=0"      → 判据 B（进程内 getuid）
+         uidfile 出现 "Uid:" 且首值为 0 → 判据 B（内核视角）
+```
