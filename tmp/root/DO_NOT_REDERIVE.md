@@ -6953,3 +6953,24 @@ p44 = e45ae0dfe454b85aed21404d10110670
    办法：让内核自己打印——用 `panic_on_oops` 已有的 `Code:` 不够，
    改用"分段验证"：把某一处 BUG 的先决条件做成可区分（例如让 +0x4c0 那段的 x8/x25 取值明显不同），
    或者直接对比 Oops 里 x19/x21/x25/x29 等寄存器在几种假设下的差异
+
+## A509（round 1179）★ 设备 task_struct 偏移比 vmlinux.fidelity 大 0x1F0；dl.deadline@0x430 得到交叉验证
+```
+gdb vmlinux.fidelity：
+  &task->dl = 0x1f8 ; sizeof(sched_dl_entity)=0xd8 ; &dl->deadline = 0x48
+  &task->prio = 0x6c ; &rt_mutex_waiter->deadline = 0x48
+  ⇒ fidelity: task->dl.deadline = 0x1f8+0x48 = 0x240
+设备反汇编用的却是：
+  +0x184 ldr x8, [x19, #1072]   ⇒ 0x430
+  +0x?   add x26, x19, #0x8c8   ⇒ task+0x8c8 = pi_lock
+  +0x?   ldr x25, [x19, #2296]  ⇒ task+0x8f8 = pi_blocked_on
+  ⇒ **设备 task_struct 比 fidelity 大 0x1F0**（0x8f8 vs fidelity 的 0x6e8）
+  ⇒ 于是 dl.deadline：fidelity 0x240 + 0x1F0 = **0x430** ✓ 与反汇编完全吻合
+⇒ 结论：+0x184 确实在比 task->dl.deadline(0x430) vs waiter->deadline(0x48)，
+   而我们的 waiter->deadline 已经写成 0x1234567800000000（非 0）却仍走 +0x2f8
+⇒ 说明 w28 在 +0x1f8 处并不取 +0x198 的结果，或者 +0x2f8 段另有入口
+⇒ 另：本轮同时**撤回我在 A508 的"pc 不精确"怀疑**——
+   内核 %pS 打印是精确的，Code 行相同只是因为六处都是同一 brk 字节，
+   但 pc 值本身可信（+0x838 来自 +0x310）
+⇒ 下一步（A510）：把 w28 相关的两处 csel（+0x198 / +0x2bc）以及 +0x2f8 的所有前驱
+   在设备反汇编里做**前驱闭包**（backward slice），列出全部到达路径

@@ -75061,3 +75061,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 发现关键方法问题：+0x838..+0x84c 是 6 个连续 brk，Code 行无法区分，KP 的 pc 精度 ±0x10 不可靠。
 - 因此之前按 +0x838 语义做的七轮推理可能全错在起点。
 - 下一步 A509：拿精确 pc 或做分段可区分实验。
+
+## round 1179（A509）★
+- 设备 task_struct 比 fidelity 大 0x1F0：pi_lock@0x8c8、pi_blocked_on@0x8f8、dl.deadline@0x430 全部吻合。
+- 撤回 A508 对 pc 精度的怀疑：%pS 精确，+0x838 来自 +0x310 可信。
+- deadline 已非 0 却仍走 +0x2f8 ⇒ w28 取值来源需做前驱闭包。
