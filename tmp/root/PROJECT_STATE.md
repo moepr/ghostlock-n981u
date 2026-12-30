@@ -75258,3 +75258,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 崩点移到 +0x280（读 waiter->lock），fault=sb+0x3d18（waiter+0x38）报未映射 ⇒ waiter 所属线程的栈已释放。
 - 关键线索：marks 里缺少 "park-forever" ⇒ W 线程喷涂后没 park 而是退出。
 - 下一轮：让 W 在喷涂后保持存活（park），使 waiter 的栈保持映射。
+
+## round 1207（A550）
+- lk=bits+0x10 + TRIPLE 使 x21 变成我们的 lk（链路前进）。
+- 但 +0x280 重读 [waiter+0x38] 时该页必然未映射（两次复现，sb+0x3d18）⇒ 拥有该栈的线程确定性地退出。
+- 下一步：找出退出线程并让它 park。

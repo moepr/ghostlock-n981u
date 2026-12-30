@@ -7882,3 +7882,19 @@ KP1942（20:22:52）原始：
        若无法加 mark（喷涂后不能有 syscall），就在 main 侧 2 秒后读 /proc/<tid_w>/stat 判断 W 是否还活着；
    (3) 一旦 W 保持存活，waiter 的栈保持映射，+0x280 就能读到我们的 lock，
        随后应走到 +0x2f8 → +0x314 → +0x318 → +0x324 → erase(parent=毒) ⇒ fault ≈ 0xdeadc0d6。
+
+## A550（round 1207 续）复现确认：链在 +0x280 读 waiter->lock 时该栈页**必然**未映射
+```
+第 1 次：KP1942（sb=ffffff8024580000）fault=ffffff8024583d18，pc=+0x280，lr=+0x2ec
+第 2 次：KP1943（sb=ffffff8014800000）fault=ffffff8014803d18，pc=+0x280，lr=+0x2ec
+两次 marks 都是 ps bits=…3cd8 / waiter=…3ce0 / lk=…3ce8 / ret=146（完全一致）
+⇒ **完全可复现**，不是竞态
+推导：
+  · x21（next_lock）在第 1 次里 = sb+0x3ce8 = 我们的 lk  ⇒ 说明**进入链时** [waiter+0x38] 读成功
+  · 到 +0x280（重试循环里重读 [x25+0x38]）时同一地址报未映射
+  ⇒ 中间发生了"该页被解除映射" ⇒ 拥有该栈的线程在这段时间内退出了
+  ⇒ 且是**确定性地退出**（两次一致）
+★ 下一步（A551）：找出是谁拥有这个 waiter 并让它活下去：
+   (1) 检查 w_thr 的 ps 分支是否真的 park（读代码确认 park 是否在 if 分支内）；
+   (2) 若 W 已 park，则需要找另一个会退出的线程（H_B/T1/T2），并给它们加 park；
+   (3) 取证手段：让 main 在触发后 2 秒读 /proc/<tid>/stat（若线程已消失即证实）。
