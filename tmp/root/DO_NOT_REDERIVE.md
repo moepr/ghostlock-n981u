@@ -5970,3 +5970,18 @@ KP1880 真实死因：
    若真实值偏差 0x800，截断后仍错 0x800 ⇒ 喷涂整体错位 ⇒ 链在早期崩
 ⇒ 必须做 A447：在 leak_own_stack_verify 的确认分支校验 16KB 对齐、拒绝 3089 的 0x4000 兜底值
 ```
+
+## A449（round 1131）A447 落地：泄漏只认 16KB 对齐 + 不可信栈基拒绝喷涂
+```
+改动 1（leak_own_stack_verify 的确认分支）：
+  旧：if (prev == g_stack_base) same = 1;
+  新：if (prev == g_stack_base && !(g_stack_base & 0x3fff)) same = 1;
+  ⇒ 非 16KB 对齐的样本永远不能"确认"，只能继续重采样（最多 10 轮）
+改动 2（stamp_waiter 入口保险）：
+  if ((g_stack_base & 0x3fff) || !g_stack_base) { mark("stamp-reject-misalign"); g_w_stamped=1; return; }
+  ⇒ 万一泄漏不可信，**宁可不喷涂也不把假节点喷到错位地址**（错位喷涂必崩设备、且吃掉 10 分钟重启窗口）
+二进制 /tmp/root/bin/glf.p11  md5=701c1f96bec5cdd3091e8ea4e87ffcf0
+判读：若设备回来后 marks 出现 "stamp-reject-misalign" ⇒ 瓶颈就是泄漏精度（下一步换泄漏方法：
+     QEMU 已实测 WAITER_DEPTH=0x3c38 / 设备 0x3ce0，可改用"多次采样取众数 + 16K 对齐"或
+     用 MCAST 侧已知落点反推栈基）
+```

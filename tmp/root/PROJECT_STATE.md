@@ -74851,3 +74851,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   `__fput() for UDP file is not finished for 180 sec` panic。
 - 推断：A443 把 mirror.owner 设成 g_task ⇒ 链污染 main 的 pi_waiters ⇒ 退出时 __fput 死锁。
 - 修正方向：owner 必须指向 idle（init_task），不能是用户态 task；需要泄漏 init_task 地址。
+
+## round 1131（A449）
+- A447 落地：泄漏确认只认 16KB 对齐样本；栈基不可信时拒绝喷涂（保护设备的 10 分钟重启窗口）。
+- 二进制 glf.p11（701c1f96…）；设备仍离线。
+- 若下次 marks 出现 stamp-reject-misalign ⇒ 瓶颈转为泄漏精度，需换泄漏方法。

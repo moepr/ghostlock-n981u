@@ -1609,6 +1609,12 @@ static void xmc_spray(uint64_t X, uint64_t lk)   /* ★A432: 用 MCAST 264B 先�
 
 static void stamp_waiter(void)
 {
+    if ((g_stack_base & 0x3fffUL) || !g_stack_base) {   /* ★A447: 栈基不可信 ⇒ 拒绝喷涂（避免错位崩设备） */
+        mark("stamp-reject-misalign");
+        printf("[!] stamp rejected: stack base %#lx not 16K aligned\n", (unsigned long)g_stack_base);
+        g_w_stamped = 1; __sync_synchronize();         /* 让 main 不要干等 */
+        return;
+    }
     if (getenv("G12_SKIP_STAMP")) return;   /* ★A375 */
 
     /* ★A158: 设备几何的自引用假锁：
@@ -2584,7 +2590,7 @@ static void leak_own_stack_verify(void)
         g_stack_base = 0;
         leak_own_stack();
         if (!g_stack_base) continue;
-        if (prev && prev == g_stack_base) { same = 1; break; }
+        if (prev && prev == g_stack_base && !(g_stack_base & 0x3fffUL)) { same = 1; break; }   /* A447: 只认 16KB 对齐 */
         prev = g_stack_base;
     }
     if (same) { g_stack_base = prev; printf("[+] stack leak confirmed %#lx\n", (unsigned long)g_stack_base); }
