@@ -9398,3 +9398,28 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
    ① 继续刷 credhack 样本（因为这是唯一"写完即 root 且 SELinux 不再崩"的路径）；
    ② 若 init_cred 页为只读导致副作用 fault，就退回 fake-cred，但把 fake cred 放到
       buf+0x00（让 security@+0x78 落在 264B 窗口内）并给它一个 fake tss（sid=1）。
+
+## A611（round 1253）★★ 检索到三星同平台经验：关键是 boot quiet window（开机后等 ≥120s）
+来源：https://github.com/i3BSKA/root-my-s24 （docs/sm-s9380-rmg-root-experience.md，SM-S9380 / One UI 8.5 / 同一 CVE）
+
+```
+【1】★★ 时序参数（原文）
+   「pselect 返回 ret>0 写窗口打开；ret==0 写窗口关闭」
+   「开机 60 秒启动：boot 分配器活跃期，写窗口打不开（ret=0，write status=256 ok=0），**必失败**」
+   「开机 120 秒启动：quiet window，写窗口稳定打开（ret=8，write status=0 ok=1），基本一轮秒杀」
+   「实测：120→60 改小后反复重启 5 小时一次不成；换回 120 重启一次直接成功」
+   「提高命中率正确方向：保证 120 秒窗口 + 干净开机环境，而不是改内核延迟常量」
+   ⇒ 我们的刷样本脚本一直在 uptime≈20-50s 就开跑 —— **正好落在"必失败"区间**。
+      这可以解释为什么最近十几次全是 stamp-loss 类崩溃（rb_erase_cached+0x20）。
+
+【2】其他可复用要点
+   · 稳定基线：APP_MIN_BOOT_UPTIME_SEC=120；EXPLOIT_ATTEMPTS=24；单次超时 45/120s；PSELECT_DELAY_USEC=20000
+     —— 「重试预算无需堆大（192/90/240 无益），堆大反而掩盖时序问题」
+   · Shell 域能跑通 ≠ App 域能跑通：SELinux 上下文 / cgroup 归属（影响 kmalloc 落哪个 cache）/ seccomp 都不同
+   · 失败日志特征：cache08=dead000000000100 ⇒ SLUB 毒化（回收状态/时序不对）；
+     cache08=fffffffe… ⇒ 读到 vmemmap ⇒ struct page 偏移算错
+
+【3】本轮改动
+   run_credhack.sh 加 MINUP 门（默认 130 秒）：wait_dev 要求 uptime > MINUP 才跑
+   日志里每轮记录 MINUP，便于对照
+★ 下一轮：观察 MINUP=130 下的落地率是否显著改善（这是有出处、可量化的一次参数变更）。

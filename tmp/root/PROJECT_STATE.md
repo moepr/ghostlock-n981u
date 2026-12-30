@@ -75581,3 +75581,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 G12_CREDHACK=<addr>（p120=a734e988）：target=g_task+0x7f8/0x7f0，value=init_cred。
 - 两次实测均 stamp-loss（KP fault=垃圾、WnR=0、pc=rb_erase_cached+0x20），还没到写。
 - 目标文件已追加检索要求（每轮至少检索一次）。
+
+## round 1253（A611）
+- 检索到三星同平台经验（SM-S9380）：写窗口由「开机后等待时长」决定，<60s 必失败，120s 后稳定。
+- 我们此前一直 uptime 20-50s 就开跑 ⇒ 落在必失败区间，这解释了最近的 stamp-loss 崩溃。
+- run_credhack.sh 新增 MINUP=130 门并重启；后台 pid 见下。
