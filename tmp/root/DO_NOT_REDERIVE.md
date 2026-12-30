@@ -7704,3 +7704,18 @@ p57 = a23e98c1，配置 = A538 成功配置 + 仅加 G12_PS_RIGHT_ABS=0xdead0001
    加 mark("w-pre-stamp")。喷涂之后禁止再有任何 syscall（mark 就是 open/write/fsync 会覆盖喷涂区），
    所以只能标"之前"。下次空跑时若看到 w-pre-stamp 而无 ps ⇒ W 已到喷涂点但 stamp 内部早退；
    若连 w-pre-stamp 都没有 ⇒ W 卡在 waitv 之前（requeue 舞步没把它唤醒）。
+
+## A540b（round 1201）p58 诊断运行：喷涂落地但设备存活（erase 被跳过）
+```
+p58 = eef4ebbb8d0b8004b2235ebee1f5e226（w-pre-stamp 诊断）
+配置：A538 成功配置 + G12_PS_RIGHT_ABS=0xdead0001
+实机：**ALIVE**（U0=43 U1=78），marks 完整：
+  …|rq1=-35 w_ret=0 w_retd=0 dt0=756 dtw=50|w-pre-stamp|
+   stamp-pre off=0x80 lock=0xffffff8030bb0100 sb=0xffffff8030bb0000 D=3a8 W=328 sh=0 build=Dec 30 2026 19:15:47|
+   ps bits=ffffff8030bb3cd8 waiter=ffffff8030bb3ce0 lk=ffffff8030bb3ce8 tgt=deadc0de ret=118 L0=0|
+事后检查：pidof glfZ = none（进程已退出），设备存活
+⇒ w-pre-stamp 出现 ⇒ W 确实走到了喷涂点（不是"W 没到"），stamp-pre/ps 也都写了 ⇒ 喷涂已落地
+⇒ 但**没有内核崩** ⇒ 推断：链走到了 +0x318 的 RB_EMPTY_NODE 判断并 b.eq +0x338 跳过 erase
+   （即 node->__rb_parent_color == node 自身），而不是我们写的毒值。
+   —— 这与 A539 的结论一致：in 块（fs+0x00..0x27）里我们写的字节在链读取时已不是我们的值。
+⇒ 所以"喷涂落地率"不是唯一问题，更关键的是 **in 块的字段不受控**。
