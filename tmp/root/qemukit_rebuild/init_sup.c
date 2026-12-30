@@ -75,6 +75,18 @@ static int read_uid_line(pid_t pid, char *out, size_t cap)
     return 1;
 }
 
+static void apply_env(char *buf)
+{
+    char *save = NULL;
+    for (char *tok = strtok_r(buf, " \t\n", &save); tok; tok = strtok_r(NULL, " \t\n", &save)) {
+        if (strncmp(tok, "G12_", 4) != 0) continue;
+        char *eq = strchr(tok, '=');
+        if (!eq) continue;
+        *eq = 0;
+        setenv(tok, eq + 1, 1);
+    }
+}
+
 int main(void)
 {
     mkdir("/proc", 0755);
@@ -83,22 +95,16 @@ int main(void)
     mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
     con = open("/dev/console", O_WRONLY);
 
-    /* 1) 解析 cmdline */
+    /* 1) 先读 initramfs 里的 /env.txt（★A603: 长 cmdline 会让 guest 静默不启动，>~500B 就别放 cmdline 了） */
     char buf[4096];
     int n = -1;
-    FILE *f = fopen("/proc/cmdline", "r");
-    if (f) { n = (int)fread(buf, 1, sizeof buf - 1, f); fclose(f); }
-    if (n > 0) {
-        buf[n] = 0;
-        char *save = NULL;
-        for (char *tok = strtok_r(buf, " \t\n", &save); tok; tok = strtok_r(NULL, " \t\n", &save)) {
-            if (strncmp(tok, "G12_", 4) != 0) continue;
-            char *eq = strchr(tok, '=');
-            if (!eq) continue;
-            *eq = 0;
-            setenv(tok, eq + 1, 1);
-        }
-    }
+    FILE *f = fopen("/env.txt", "r");
+    if (f) { n = (int)fread(buf, 1, sizeof buf - 1, f); fclose(f);
+             if (n > 0) { buf[n] = 0; apply_env(buf); say("[SUP] env.txt applied\n"); } }
+    /* 2) cmdline 覆盖（短小覆盖项） */
+    f = fopen("/proc/cmdline", "r");
+    if (f) { n = (int)fread(buf, 1, sizeof buf - 1, f); fclose(f);
+             if (n > 0) { buf[n] = 0; apply_env(buf); } }
 
     unsigned guest_uid = 0;
     const char *gu = getenv("G12_GUEST_UID");

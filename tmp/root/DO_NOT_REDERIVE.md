@@ -9133,3 +9133,38 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    要么看 guest 日志/marks，要么用"崩溃现场寄存器"反推。
 ★ 下一轮（a602 续）：QEMU 里扫参数（T2_DELAY / SPRAY_LOOP / TRIG_N），
    每次 ~40-90 秒、不用重启；找到能出 fv-HIT 的组合再移植到设备。
+
+## A603（round 1246）QEMU supervisor 可用；长 cmdline 会让 guest 静默不启动
+```
+【1】★ 新的失败模式（KP2024，原始）
+   fault = 000000744c510650
+   pc    : try_to_take_rt_mutex+0x130/0x218
+   trace : __rt_mutex_slowlock ← rt_mutex_lock ← process_notifier ← profile_task_exit ← do_exit
+   Process: samsungcloud.com (pid 9204)   ← **不是我们的进程**
+   ⇒ 这说明印章落错位置时，会把**别人的 rt_mutex 结构**搞坏；
+     受害者在退出路径上取锁时才崩 ⇒ 崩点看起来"毫不相干"，但根因仍是我们的 stamp。
+
+【2】★ init_sup（QEMU supervisor）可用
+   实测：
+     [SUP] try=0 SB_ABS=(unset)
+     [start] uid=2000 euid=2000 gid=2000 egid=2000   ← 降权成功
+     [SUP] try=0 ended (status=-1)
+   功能：fork 子进程（setuid 2000 后 exec /glf）→ 父进程每 100ms 读 /proc/<pid>/status 的 Uid →
+        出现 0 就打 [SUP] ROOT!；子进程结束则从 /dev/kmsg 捞最后一条 "x27:"，
+        按 SB_ABS = x27 − 0x3c38 自校准后重试。
+
+【3】★★ 陷阱：qemu -append 太长（实测 632 字节）⇒ guest **静默不启动**
+   现象：qemu 正常运行到超时，但一点 console 输出都没有（连 "Booting Linux" 都没有）；
+        换成短 append（<300B）立刻正常启动。
+   修法（已实现）：把整串 G12_* 写进 initramfs 的 /env.txt，init_sup 先读它再读 /proc/cmdline
+        （cmdline 仍然优先，用于跑少数覆盖项）。
+   实测：
+     [SUP] env.txt applied
+     [SUP] try=0 SB_ABS=0xffff00000b000000
+     ...（4 次尝试，全部 status=-1，没有 x27 可校准）
+
+【4】全量设备开关（含 LM_WAITER/OWNER_TASK/WTASK_ZERO/CRED_REAL）在 QEMU 里
+   既不崩也不落地（20 秒窗口内 4 次都是被 supervisor 杀掉）
+   ⇒ 说明这套开关在 QEMU 里让链"安全地早退"，落地还需要别的东西（timing 或载体）。
+★ 下一轮：用 /env.txt 版 supervisor 扫 T2_DELAY / SPRAY_LOOP / TRIG_N，
+   判据 fv-HIT 或 /proc Uid=0（已降权，有效）。

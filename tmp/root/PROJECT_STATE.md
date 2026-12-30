@@ -75534,3 +75534,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 tmp/root/watch_device.sh：设备掉线 ≥10 分钟自动推微信
   （http://192.168.31.12:10666/pushWechat，实测 http=200 success），恢复时也推一条；重复提醒间隔 30 分钟。
 - 后台常驻：watchdog pid 62601、刷样本 run_cred.sh pid 62634。
+
+## round 1246（A603）
+- KP2024 揭示新失败模式：印章落错会把别人的 rt_mutex 搞坏（samsungcloud 退出时崩在 try_to_take_rt_mutex）。
+- init_sup（QEMU supervisor）可用：降权 2000、盯 /proc、从 /dev/kmsg 的 x27 自校准栈基。
+- 重要陷阱：qemu -append 超过约 500 字节会让 guest 静默不启动；已改为把环境写进 initramfs 的 /env.txt。
+- 全量设备开关在 QEMU 里不崩也不落地（4 次被 supervisor 杀掉）。
+- 设备期间短暂掉线后自行恢复；看门狗未误报（<10 分钟）。
