@@ -6260,3 +6260,28 @@ BUG_ON 语义（源码实证，kernel/locking/rtmutex_common.h）：
    pselect nfds=128 ⇒ size=16 ⇒ 三块仅覆盖 bits+0x00..0x30 = waiter-0x08..waiter+0x28
    ⇒ 恰好只写 tree(pc/right/left) + pi_tree 前部，**task@0x38 / lock@0x40 / prio@0x48 全部保留内核原值**
    ⇒ 链会拿真实锁、真实 owner，quit 用我们的 pc 做 rb_erase ⇒ 写 target（与 A444 QEMU 成功同一模式）
+
+## A473（round 1148）p26（nfds=128 最小喷涂）→ NULL 解引用 lock==NULL，与 p25 的 BUG_ON 分叉
+```
+p26 = 5811092b7cdbdbda22642344e79c7fc5（md5 已核验，stage3 + G12_PS_NFDS=128 + PS_MARK）
+运行：设备崩（U0=1404 → 重启后 U1=76）
+KP1890：
+  Unable to handle kernel NULL pointer dereference at virtual address 0000000000000000
+  ESR = 0x96000006
+  pc : _raw_spin_trylock+0x1c/0xa0
+  lr : rt_mutex_adjust_prio_chain+0x2d4/0x858      ← 与 A467 同一个调用点
+  sp : ffffff8029eb3ca0                             （栈基+0x3ca0）
+对照：
+  p24/p25（nfds=320，覆盖 bits+0x00..0x78）→ BUG_ON  rtmutex_common.h:60
+  p26     （nfds=128，覆盖 bits+0x00..0x30）→ NULL    lock == NULL
+两种读法（都还没被排除）：
+ (a) bits 的真实位置不是 0x3cd8：48B 的覆盖区正好落在某个 waiter 的 lock 字段上把它清零
+     ⇒ waiter+0x38 ∈ [bits, bits+0x30) ⇒ waiter ∈ [bits-0x38, bits-0x08)
+     （若成立，则我们写 tree.pc 的位置根本不是 waiter 起点，p25 的 BUG_ON 是被"另一个 waiter"触发的）
+ (b) task->pi_blocked_on 此时指向一个已被 rt_mutex_init_waiter 重置过的 waiter（lock=NULL），
+     即 W 并没有真正阻塞在 PI 上，喷涂再准也没用
+缺少的关键数据：设备上 waiter 的**真实**栈偏移（bits 与 waiter 到底差多少）
+⇒ 下一步优先做「无破坏方式的偏移测量」：
+   1) 用 pselect 的 res 区回写（copy_to_user(outp, bits+4*size)）验证 bits 观测点；
+   2) 或让 W 在喷涂后 park，用 G12_PS_MARK 打印 bits/waiter/lk 三个值 + 与 Oops 的 sp 对齐；
+   3) 同时修 QEMU tasks 遍历（scanned=2 提前退出），拿到 pbo-stack 的真实 delta 作交叉验证

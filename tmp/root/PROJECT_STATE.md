@@ -74902,3 +74902,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - BUG_ON(rtmutex_common.h:60) = rt_mutex_top_waiter 里 w->lock != lock；
   触发原因是我们把 waiter->lock 改成了 mirror（真实锁的 leftmost 仍指向该 waiter）。
 - 下一步 A472：pselect nfds=128 最小喷涂，只写 tree.pc/rb_right/rb_left，保留 lock/task/prio。
+
+## round 1148（A473）
+- p26（nfds=128 最小喷涂）真机 → NULL 解引用（lock==NULL），与 p25 的 BUG_ON 分叉。
+- 两种解释待排除：bits 偏移错（覆盖区打在某 waiter 的 lock 上）或 pi_blocked_on 指向已释放 waiter。
+- 下一步：先做无破坏的偏移测量（res 区回写 / PS_MARK + Oops sp 对齐），并修 QEMU tasks 遍历。
