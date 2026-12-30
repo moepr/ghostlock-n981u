@@ -3577,15 +3577,22 @@ static int run_stage(uint64_t pc, uint64_t right)
             { char _b4[80]; snprintf(_b4, sizeof _b4, "fx4 getuid=%d (0=SUCCESS)", u4); mark(_b4); }
             for (;;) __asm__ __volatile__("yield" ::: "memory");
         }
+        if (getenv("G12_COMM_MARK"))   /* ★A565: 触发后再 syscall（open/read/mark）会被 DEFEX 抓到 ⇒ RKP panic；
+                                        * 默认关闭，只有调试时才开 */
         { int _f3 = open("/proc/self/comm", O_RDONLY);   /* ★A323: main 自己的 comm（g_task 通常就是 main） */
           if (_f3 >= 0) { char _c3[64]; int _n3 = (int)read(_f3, _c3, sizeof _c3 - 1);
               if (_n3 > 0) { _c3[_n3] = 0; { char _b[96]; snprintf(_b, sizeof _b, "comm_self='%s'", _c3); mark(_b); } }
               close(_f3); } }
+        if (getenv("G12_COMM_MARK"))
         { char _p2[64]; int _f2; snprintf(_p2, sizeof _p2, "/proc/self/task/%d/comm", (int)g_tid_w);
           _f2 = open(_p2, O_RDONLY);
           if (_f2 >= 0) { char _c[64]; int _n = (int)read(_f2, _c, sizeof _c - 1);
               if (_n > 0) { _c[_n] = 0; { char _b[96]; snprintf(_b, sizeof _b, "comm2='%s'", _c); mark(_b); } }
               close(_f2); } }
+    }
+    if (getenv("G12_PARK_AFTER_TRIG")) {   /* ★A565: 触发后 main 立即纯自旋，绝不 syscall（保护已交换的 cred） */
+        mark("pre-park-after-trig");
+        for (;;) __asm__ __volatile__("yield" ::: "memory");
     }
     if (getenv("G12_STAMP_FX2")) {   /* ★A293: 触发已发生 ⇒ 让 W 报 getuid()（此时 cred 应已换成 fake） */
         g_fx2_go = 1; __sync_synchronize();

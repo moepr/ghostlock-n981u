@@ -75322,3 +75322,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   parent 指向喷涂区内合法节点时后续只有一次无害写并 ret（不崩）。
 - 但把 task->cred 指到假 cred 后设备立刻失联 ⇒ 剩余风险在假 cred 的 security/user_ns 字段为 0。
 - 下一轮：或补假 cred 字段（security 自指），或回到"写 0"路线（需 cred 地址）。
+
+## round 1214（A565）
+- 定位并关闭了触发后无条件的 comm syscall（p72）；新增 PARK_AFTER_TRIG。
+- 实测仍立刻失联 ⇒ 挂死非 comm 引起，更可能是 RKP 对 cred 指针改变的非 syscall 检测。
+- 结论：假 cred 路线在 RKP 设备上不可用；应回到"原地改 cred->uid"，瓶颈是取 cred 地址。
+- 下一步：在 QEMU 里把 leak_cred 算法调通再移植（与 AGENTS R3 一致）。

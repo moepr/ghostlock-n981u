@@ -8163,3 +8163,27 @@ p71 = 4130a60d4d9349a58ff278eb173cd8af
    (b) **假 cred 补字段**：把 security 槽填成 orig_cred->security —— 但我们拿不到 orig_cred；
        退而求其次：把假 cred 放在**喷涂区内、并把 +0x78 也填上同一个栈地址**（自己指向自己），
        让 SELinux 的 security 解引用落在映射区里，可能能通过也可能崩，值得试一次。
+
+## A565（round 1214）★ 关掉触发后所有 syscall 仍立刻失联 ⇒ 不是 comm 读取导致的
+```
+发现并修复：trig-loop 之后代码**无条件**执行
+    open("/proc/self/comm") + read + close + mark
+    open("/proc/self/task/<tid>/comm") + read + close + mark
+  —— 这些都在 cred 交换之后，按代码自己的注释会被 DEFEX 抓到（RKP panic）。
+改动（p72 = cc111e352345778f0bce5c0574fcdc84）：
+  · 两处 comm 读取改为仅在 G12_COMM_MARK 下执行（默认关闭）
+  · 新增 G12_PARK_AFTER_TRIG=1：trig-loop 之后 main 立刻纯自旋，绝不 syscall
+实机（带 G12_PARK_FUTEX=1 G12_PARK_AFTER_TRIG=1，且不开 FX4/COMM_MARK）：
+  push md5 核验一致 → 后台启动 → 6 秒后 pidof=none，adb 立即 device offline
+⇒ **即便触发后一个 syscall 都不发，设备仍在触发前后立刻挂死**
+⇒ 说明挂死不是 comm 读取引起的，而更可能是 cred 指针被换掉后被
+   Samsung DEFEX/RKP 的*非 syscall 路径*（例如调度/凭据校验钩子）发现并 panic。
+★ 结论与下一步：
+   假 cred 路线（改 task->cred 指针）在 RKP 设备上大概率不可用。
+   应改回**原地修改 cred->uid**（指针不变，RKP 不会察觉），难点只剩"取到 cred 地址"：
+     (a) leak_cred() 失败（A561）；
+     (b) 需要新的 cred 泄漏手段：候选——用受控写把 task->cred 的**低 32 位**清掉？
+         不行（会破坏指针）。
+     (c) 或者用"写 0"原语把 **cred->uid 所在页** 的某些位清掉？仍需地址。
+   ⇒ 现实做法：在 QEMU 里把 leak_cred() 的算法调通（QEMU 有符号、可断点），
+      再把同一算法移植到设备；这也是 AGENTS R3 一直要求的"在 QEMU 里把量测/泄漏做对"。
