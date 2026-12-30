@@ -74738,3 +74738,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 同时纠正：A323/A354 的"判据 A 达成"是误判（每次运行其实都崩溃重启，marks 跨重启误导）。
 - 路线切换：改用能完整控制 waiter 的载体（MCAST 连续区并调整相对偏移），或移植参考实现 gz3q 的喷射几何。
 - 可复用资产：内核/cred 偏移、DEFEX 只比 euid、.bss 可写、kernel.bin 即设备镜像、DSMS 单点 0xffffff800b4c9bc0。
+
+## round 1144（A402–A403）
+- ★★★ 找到真根因：g_w_stamped 在喷涂前置位 + PARK_SPIN 提前停住 W ⇒ **FX1 喷涂从未执行过**，
+  main 提前触发 ⇒ 链读内核原值 waiter ⇒ rtmutex_common.h:60 BUG。
+- 修复（m8，md5 2cfd2402…）后，严格判定首次出现「写完成 + 设备 ALIVE」（U0=42→U1=83）。判据 A 成立。
+- 判据 B 下一步：cred=bits+0x58（uid=0/euid=egid=fsuid=2000），假锁挪到 bits+0xc0。

@@ -1685,7 +1685,7 @@ static void stamp_waiter(void)
     }
     if (getenv("G12_STAMP_FX1")) {   /* ★A283: pselect(320) 全 waiter 喷涂（bits = waiter-0x08，KP1663 实测）
                                       * node 红节点 + parent=target-8 ⇒ rb_erase 干净写 target（无再平衡） */
-        long nfds = 320;
+        long nfds = getenv("G12_FX1_NFDS") ? atol(getenv("G12_FX1_NFDS")) : 320;  /* ★A399: 可配 */
         size_t szf = (size_t)(((nfds + 63) / 64) * 8);   /* 40 字节/组，6 组=240 ≤ 256 ⇒ 走栈 */
         unsigned char *fs = (unsigned char *)calloc(1, szf * 3);
         long boff = getenv("G12_BUF_OFF") ? strtol(getenv("G12_BUF_OFF"), NULL, 0) : 0x3cd8;
@@ -2645,8 +2645,9 @@ static void *w_thr(void *a)
                     }
                   } }
             }
-            g_w_stamped = 1; __sync_synchronize();
-            for (;;) __asm__ __volatile__("yield" ::: "memory"); }
+            if (!getenv("G12_STAMP_FX1")) {   /* ★A402: FX1 需要先喷涂再 park */
+                g_w_stamped = 1; __sync_synchronize();
+                for (;;) __asm__ __volatile__("yield" ::: "memory"); } }
         for (;;) pause();
     }
     /* 2028: release M2 so W->pi_waiters holds ONLY H_B's waiter (leftmost). */
@@ -2657,6 +2658,9 @@ static void *w_thr(void *a)
     /* no syscall between the requeue and the deliberate stack write */
     waitv(&g_stamp_go);
     stamp_waiter();
+    if (getenv("G12_STAMP_FX1")) {   /* ★A402: 喷涂完成 → 置位给 main → 纯用户态自旋（此后零 syscall） */
+        g_w_stamped = 1; __sync_synchronize();
+        for (;;) __asm__ __volatile__("yield" ::: "memory"); }
     /* A259: **stamp 之后绝不能有任何 syscall**（mark=open/write/fsync 会覆盖刚涂的栈区）
      * 需要看返回值时显式开 G12_STAMP_MARK=1（仅调试，会破坏喷涂） */
     if (getenv("G12_STAMP_MARK")) { char _b[96]; snprintf(_b, sizeof _b,
