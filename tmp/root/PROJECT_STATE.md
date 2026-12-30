@@ -74933,3 +74933,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 定位必崩点：T2 在 ms(20) 后的 lock_pi_to(M2) 会走 task_blocks_on_rt_mutex；而 main 等 3 秒 ⇒ 必崩。
 - 新增 G12_T2_DELAY（p28=4232aeb5）；T2_DELAY=8000 时设备首次 ALIVE（U0=119→159）。
 - 取舍：T2 推迟后环不成立（rq1=1，原 -35）。下一轮扫 200/500/1000 找中间值。
+
+## round 1155（A480）
+- T2_DELAY 扫描（SKIP_SPRAY）：D=200 CRASH/rq1=1；D=500 CRASH/rq1=-35；D=1000 ALIVE/rq1=1。
+- 结论：ALIVE 与 rq1=-35 不共存；"环成立后再触发"路线无窗口。
+- 下一步：拉 D=500 的 KP 确认崩点归属。

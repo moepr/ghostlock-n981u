@@ -6394,3 +6394,17 @@ stage5 = CLEAN1 + SKIP_SPRAY + TRIG_N + PARK_FOREVER + NO_EXIT
 ⇒ 取舍明确：T2 越早，环越容易成立，但 20ms 后必崩；T2 越晚，设备活着但环不成立
 ⇒ 正确参数区间：T2_DELAY 取"足够让「喷涂+main触发」完成、又仍能让环成立"的中间值
    下一轮扫 T2_DELAY ∈ {200, 500, 1000}（SKIP_SPRAY 先验 ALIVE 且 rq1=-35），锁定后再加喷涂
+
+## A480（round 1155）T2_DELAY 扫描：ALIVE 与 rq1=-35 不共存
+```
+扫描脚本 tmp/root/scan_t2delay.sh（SKIP_SPRAY，p28=4232aeb5，每值 md5 已核验）
+  D=200   verdict=CRASH  rq1=1  （环未成立）marks 到 park:no-exit-rq1
+  D=500   verdict=CRASH  rq1=-35（环成立）  marks 到 …|stamp-pre off=0x80 lock=0xffffff8039418100
+          sb=0xffffff803941800|ifidx=9 …|mjoin r=0|skip   ← SKIP_SPRAY 生效
+  D=1000  verdict=ALIVE  rq1=1  （环未成立）marks 到 park:no-exit-rq1
+⇒ 规律：**环成立(-35) 一律 CRASH；环不成立(1) 才可能 ALIVE**
+⇒ 说明"等环成立后再从容喷涂+触发"这条路线在本时序下不存在窗口
+⇒ 需要判断：D=500 的崩到底是 T2 第二次阻塞造成的，还是环成立本身带来的
+   下一步：拉 D=500 那次运行的 KP（崩点在 /data/log 里），确认翻底是 task_blocks_on_rt_mutex
+   还是 rt_mutex_adjust_prio_chain 自己
+```
