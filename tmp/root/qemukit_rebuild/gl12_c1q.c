@@ -2487,8 +2487,8 @@ static void stamp_waiter(void)
         *(uint32_t *)(fs + 0x48) = 110;                /* waiter.prio   */
         *(uint64_t *)(fs + 0x50) = 0;                  /* waiter.deadline */
         *(uint64_t *)(fs + 0x58) = 0;                  /* mirror.wait_lock */
-        *(uint64_t *)(fs + 0x60) = waiter;             /* mirror.waiters.rb_node  = waiter */
-        *(uint64_t *)(fs + 0x68) = getenv("G12_PS_L0") ? 0 : waiter;   /* ★A469: leftmost=0 对照 */
+        *(uint64_t *)(fs + 0x60) = 0;                  /* ★A490: mirror.waiters.rb_root = 0（空树） */
+        *(uint64_t *)(fs + 0x68) = 0;                  /* ★A490: leftmost = 0 ⇒ top_waiter(mirror)=NULL，不触发断言 */
         *(uint64_t *)(fs + 0x70) = (uint64_t)g_task;   /* mirror.owner = g_task (>1) */
         { struct rlimit rl; rl.rlim_cur = rl.rlim_max = (rlim_t)(nfds + 1024); setrlimit(RLIMIT_NOFILE, &rl); }
         { int k; for (k = 0; k < (int)nfds; k++) if (open("/dev/null", O_RDONLY) < 0) break; }

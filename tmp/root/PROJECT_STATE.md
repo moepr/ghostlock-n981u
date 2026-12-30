@@ -74964,3 +74964,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 设备与 186 均未开 CONFIG_DEBUG_RT_MUTEXES ⇒ waiter 结构偏移与 CLEAN_PS 布局逐项吻合。
 - BUG_ON 只剩"真实锁的 top_waiter 检查遇到被改过 lock 的 waiter"这一种解释（同 A476）。
 - 下一步 A490：mirror 改成空树（leftmost=0），让 top_waiter 返回 NULL 以绕过断言。
+
+## round 1160（A490）
+- 空树 mirror（p34=9ffe9731）仍触发 rtmutex_common.h:60 的 BUG_ON。
+- KP1901 寄存器：x25=waiter(sb+0x3ce0)、x21=mirror(sb+0x3d30)，与 marks 完全一致 ⇒ 喷涂确实生效。
+- 结论：BUG_ON 的 lock 不是 mirror（或 leftmost 非从 mirror 读）；下一步逐行对 [7]~[12] 源码与 +0x2c0..0x340 反汇编。

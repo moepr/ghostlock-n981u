@@ -6515,3 +6515,26 @@ p33 = 022af4137fbbb620556c9721bd49958e（CLEAN_PS 里 g_task 优先取 g_cur）
 ⇒ 下一轮（A490）：把 mirror 的 waiters 设成**空树**（rb_root=0 且 leftmost=0），
    让 rt_mutex_top_waiter(mirror) 直接返回 NULL（不触发断言），
    同时观察链是否因此能走到 requeue/erase（若不能，就说明必须让 waiter 出现在真实锁的 top 位上）
+
+## A490（round 1160）空树 mirror 无效；但寄存器证明 waiter 与 mirror 都被内核真正用上
+```
+p34 = 9ffe9731b720dab4317b3a7504e2ff2b（把 mirror 的 rb_root 与 leftmost 都置 0）
+真机 marks：bits=ffffff802288bcd8 waiter=ffffff802288bce0 lk=ffffff802288bd30 tgt=ffffffc0d5b99740 ret=128
+结果：仍 CRASH；KP1901：
+  kernel BUG at kernel/locking/rtmutex_common.h:60!
+  pc : rt_mutex_adjust_prio_chain+0x838/0x858
+  lr : rt_mutex_adjust_prio_chain+0x2d4/0x858
+  x25: ffffff802288bce0   ← **正是我们喷涂的 waiter**（sb+0x3ce0）
+  x21: ffffff802288bd30   ← **正是我们的 mirror**（sb+0x3d30）
+  x20: ffffff800ad86000   x19: ffffffc017df0000
+⇒ 两点结论：
+   1) waiter 与 mirror 都真的被内核拿来用了（x25/x21 与 marks 完全一致）—— 喷涂链路无问题
+   2) 但把 mirror 做成空树**没用** ⇒ 这条 BUG_ON 的 lock 不是 mirror（或 leftmost 不是从 mirror 读的）
+⇒ 源码定位（4.19.113，已读）：
+     [4] lock = waiter->lock;          ← 这里拿的是 mirror
+     [5] raw_spin_trylock(&lock->wait_lock)
+     [6] if (lock == orig_lock || rt_mutex_owner(lock) == top_task) { … -EDEADLK }
+     [7] 之后才出现 rt_mutex_top_waiter（带 BUG_ON）—— 需要把 [7] 整段读完，
+         确认它用的 lock 变量在 [7] 之前是否被重新赋值（例如 next_lock / orig_lock）
+⇒ 下一步（A491）：把 4.19.113 的 [7]~[12] 段源码完整读出来，逐行对应反汇编 +0x2c0..+0x340，
+   确定 +0x2d4 那条 BUG_ON 的实参到底是哪个 lock
