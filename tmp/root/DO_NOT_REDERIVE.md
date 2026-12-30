@@ -7648,3 +7648,28 @@ KP1933（18:35:06）原始：
    而是被 do_select 写回改过的位图（形如 bit0/bit32/bit33 的 0x300000011）。
    ⇒ 下一步 A539：让 waiter->tree 的字段落在"一定被写回保留"的位上（或直接开满 nfds 个 fd，
      使 ret 接近 nfds），把 parent 恢复成受控指针，才能把"崩一下"变成"写到指定地址"（判据 B 的跳板）。
+
+## A539（round 1200）erase 用的指针不是 fs+0x08 —— 两次不同毒值给出同一个 fault 地址
+```
+判据实验：把 G12_MC_TARGET_ABS 从 0xdeadc0de 换成 0xdeadf00d，其余不动
+  marks（第二次）：ps bits=ffffff803ca53cd8 waiter=ffffff803ca53ce0 lk=ffffff803ca53ce8 tgt=deadf00d ret=102
+  KP1934：pc = rb_erase_cached+0x20/0x3f8，fault = **0000000300000011**（与上一次完全相同）
+           deadf00d 在整份 KP 里**出现 0 次**
+⇒ 结论：rb_erase_cached 内部解引用的那个指针**不是**我们写在 fs+0x08 的毒值，
+   而是稳定的位图 0x0000000300000011（= 低位 1 与 bit32/33）。
+   也就是说 in 块里我们写的值在 erase 时刻已经被 do_select 的写回替换成"就绪位图"。
+
+设备侧符号表（tmp/root/kernel_extract/syms.txt 原始行）：
+  65981:ffffff800996f5cc T rb_erase   ← 普通 erase
+  65983:ffffff800996fa9c T rb_erase_cached
+QEMU 同版本 vmlinux 的 rb_erase_cached 前 0x24 字节（判断内部行为）：
+  +0x00 ldp x5, x3, [x0, #8]     ← 读 node->rb_right / rb_left
+  +0x08 cmn x1, #0x8 ; +0x0c b.eq ; +0x10 ldr x2,[x1,#8]  ← root->rb_leftmost 比较
+  +0x18 cbz x3 → +0x240 ; +0x1c cbz x5 → +0x318
+  +0x20 ldr x2, [x5, #16]        ← **解引用子节点**（正是设备 +0x20 崩的位置）
+⇒ 与现场 x9=0x0000000300000001、fault=x9+0x10 完全对应 ⇒ 崩在"读子节点的子指针"。
+⇒ 于是下一步必须让 tree 的 right/left/parent 三个字段都受控，先确认"我们写进去的值到底有没有保留"。
+★ 已实装（p57 = a23e98c133b124c294f43b8fab9cbaf1）：
+   G12_PS_RIGHT_ABS / G12_PS_LEFT_ABS —— 把 node->rb_right / rb_left 写成可识别哨兵，
+   用 fault 地址是否随之变化来判定"我们的写是否真实落到栈上"。
+   已发跑（G12_PS_RIGHT_ABS=0xdead0001 G12_PS_LEFT_ABS=0xdead0002），但设备随即重启，KP 未落盘。

@@ -2497,8 +2497,10 @@ static void stamp_waiter(void)
                 (unsigned long long)bits, (unsigned long long)waiter, (unsigned long long)lk); mark(_b); }
             if (fs) free(fs); g_w_stamped = 1; __sync_synchronize(); return; }
         *(uint64_t *)(fs + 0x08) = (target - 8ULL) | (getenv("G12_MC_BLACK") ? 1ULL : 0ULL);
-        *(uint64_t *)(fs + 0x10) = 0;                  /* tree.rb_right */
-        *(uint64_t *)(fs + 0x18) = 0;                  /* tree.rb_left  */
+        *(uint64_t *)(fs + 0x10) = getenv("G12_PS_RIGHT_ABS")
+            ? (uint64_t)strtoull(getenv("G12_PS_RIGHT_ABS"), NULL, 0) : 0;   /* ★A539: 子节点哨兵 */
+        *(uint64_t *)(fs + 0x18) = getenv("G12_PS_LEFT_ABS")
+            ? (uint64_t)strtoull(getenv("G12_PS_LEFT_ABS"), NULL, 0) : 0;    /* ★A539: 子节点哨兵 */
         *(uint64_t *)(fs + 0x20) = 0;                  /* pi_tree.pc    */
         *(uint64_t *)(fs + 0x28) = 0;
         *(uint64_t *)(fs + 0x30) = 0;

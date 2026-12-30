@@ -75203,3 +75203,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   leftmost=0 走 +0x314；main 等喷涂 ≥20s（新增 G12_STAMP_WAIT_MS）。
 - 待办：erase 时 tree 父子指针被 do_select 写回改过（0x300000011），需让它们落在保留位上，
   才能把 parent 变成受控指针（走向判据 B）。
+
+## round 1200（A539）
+- 判别实验证明：erase 内部解引用的不是 fs+0x08 的毒值（两次不同毒值 fault 地址恒为 0x300000011）。
+- 设备符号：rb_erase_cached = 0xffffff800996fa9c；QEMU 同版本前段显示 +0x20 是"读子节点的子指针"，
+  与现场 x9=0x300000001、fault=x9+0x10 对应。
+- 新增 G12_PS_RIGHT_ABS/LEFT_ABS（p57=a23e98c1）做"写是否落地"的判定；已发跑，设备重启中 KP 未取到。
