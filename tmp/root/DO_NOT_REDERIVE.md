@@ -6653,3 +6653,25 @@ qspinlock 带 DEBUG_QSPINLOCK_OWNER 时：val(4) + owner_cpu(4) + owner(4) ⇒ �
        leftmost    @ 0x68         → fs+0x68
        owner       @ 0x70         → fs+0x70 ✓（不再越界）
      waiter 仍 @ bits+0x08（tree 0x08 / pi_tree 0x20 / task 0x38 / lock 0x40 / prio 0x48）
+
+## A495（round 1165）mirror 前移到 bits+0x50 仍 BUG；owner=0 的假设未生效
+```
+p37 = 7a384916100ea80fc8d870d290b1ce52（lk 从 bits+0x58 改为 bits+0x50）
+真机 marks：bits=ffffff80360bbcd8 waiter=ffffff80360bbce0 **lk=ffffff80360bbd28(=bits+0x50)** tgt=ffffffc19ecb9740 ret=133
+仍 CRASH；KP1904：
+  kernel BUG at kernel/locking/rtmutex_common.h:60!
+  pc : rt_mutex_adjust_prio_chain+0x838 ; lr : +0x2d4
+  x21: ffffff80360bbd28（=新的 lk ✓）  x25: ffffff80360bbce0（waiter ✓）
+按设备反汇编推演（ch.s）：
+  +0x1e0: ldr x8,[x21,#32]  → and x8,~1        ⇒ x8 = owner = *(lock+0x20)
+  +0x1f4: tbnz w28,#0, +0x2f8                  ⇒ 若 requeue 标志位为 1 则直接到 cbz
+  +0x2f8: cbz x8, +0x314                       ⇒ **owner==0 就该跳过 +0x2fc..+0x30c**
+  +0x30c: b +0x838（BUG）
+而本轮 owner 写的是 fs+0x70 = 0（G12_PS_OWNER_REL 未设）⇒ 理论上应走 cbz 分支，实测却仍 BUG
+⇒ 说明至少有一个前提不成立，候选：
+   (a) fs+0x70 实际没写进去（但 0x70=112 < 120，应在前三块内）
+   (b) +0x2f8 的 cbz 判断的不是 owner（x8 在 +0x1f8..+0x2f0 之间可能被改写）
+   (c) requeue 标志 w28 bit0 为 0 时走的是另一条路径，那条路径最后也到 +0x30c
+⇒ 下一步（A496）：把 owner 写成一个**唯一可识别**的值（例如 0x41414141），
+   并在同一轮同时观察 BUG 是否消失/地址是否变化，以此判断 owner 到底有没有生效；
+   同时把 ch.s 里 +0x1f8..+0x2f0 整段读完，确认 x8 在这段里是否被重写

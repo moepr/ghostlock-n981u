@@ -74989,3 +74989,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 根因定位：CONFIG_DEBUG_QSPINLOCK_OWNER=y ⇒ raw_spinlock_t=16B ⇒ rt_mutex: wait_lock@0, rb_root@0x10, leftmost@0x18, owner@0x20。
 - 我们的 mirror 布局按 owner@0x18 写，整体错位 8B：owner 位置读到的是 leftmost(=waiter) ⇒ +0x30c 必 BUG。
 - 修正：mirror 前移到 bits+0x50，wait_lock@0x50..0x60 / rb_root@0x60 / leftmost@0x68 / owner@0x70。
+
+## round 1165（A495）
+- mirror 前移 bits+0x50（p37=7a384916），x21 实测=bits+0x50 ✓，但 BUG 位置未变。
+- owner 写 0 但 +0x2f8 的 cbz 未生效，三种候选待查。
+- 下一步：owner 写哨兵值 + 读完 +0x1f8..+0x2f0 确认 x8 是否被重写。
