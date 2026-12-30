@@ -75177,3 +75177,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 30 个 KP 全量统计：X25-(X25&~0x3fff) 恒为 0x3ce0 ⇒ 设备 WAITER_DEPTH=0x3ce0 定案，已写回 target_c1q.h。
 - 由此确认 boff 应为 0x3cd8（A528 的 0x3c60 是误判：那是 x25 被 ldr x25,[x8,#56] 覆盖的中间值）。
 - ENVS 改为 BUF_OFF=0x3cd8 + LK_REL=0x0，几何自检通过；设备整机失联（硬 hang）待物理重启后验证。
+
+## round 1197（A534）★★
+- QEMU 实测：core_sys_select 的 stack_fds = base+0x3cc8（waiter=base+0x3cd0），与 A133 一致。
+- 设备 30/30 KP：waiter = base+0x3ce0 ⇒ boff = 0x3cd8。两法互证，0x3c60 正式作废。
+- 设备仍 ping FAIL（硬 hang），毒靶实验待物理重启。

@@ -7551,3 +7551,16 @@ ENVS 变更：G12_W_TIMEOUT_MS=3000 → **30000**；G12_PS_LK_INITPI 移除 → 
    首字 fs+0x00=0 ⇒ trylock 成功；leftmost=*(bits+0x18)=fs+0x18=0 ⇒ 走 +0x314）
 ★ 设备状态：192.168.31.142 自 17:53 起**整机失联**（ping 100% loss、5555 No route to host），
    属硬 hang，需物理重启后才能验证该配置。
+
+## A534（round 1197）★★ QEMU 实测 stack_fds 偏移 = base+0x3cc8，与设备 30/30 的 0x3ce0 交叉验证
+```
+造了最小 pselect guest（/root/glqemu/pi_psel.c，pselect(320) 后 sleep），
+在 QEMU 里断 core_sys_select 并打印局部数组地址（原始输出）：
+  PSEL#1 sp=0xffff00000804bdd0 base=0xffff000008048000 &stack_fds=0xffff00000804bcc8  OFF=0x3cc8
+  waiter(=stack_fds+0x08) = base+0x3cd0
+与 A133 当年 QEMU 量的 0x3cc8 完全一致 ✓（说明测量方法可靠、构建未变）
+设备侧（A533，30/30 KP）：waiter = base + 0x3ce0 ⇒ stack_fds = base + 0x3cd8
+⇒ **两套独立方法给出同一结论：设备 boff = 0x3cd8**
+⇒ 与 QEMU 相差 0x10（帧深不同，target_c1q.h 已注明设备与 QEMU 不同）
+⇒ 彻底否定 A528 的 0x3c60：那会让 waiter 落在 base+0x3c68，与 30/30 实测直接矛盾
+★ 设备仍硬 hang（ping FAIL），无法跑毒靶；本轮交付的是"几何双重确认"+最小 pselect 测量方法。
