@@ -75071,3 +75071,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - w28=1 的终极来源：+0x170 比较 task->prio(0xac) 与 waiter->prio(0x40)，不等则 b.ne +0x1a8 绕过 +0x198 的 w28 清零。
 - 我们写 prio=110、task=120 ⇒ 不等 ⇒ w28 恒 1 ⇒ 必跳 +0x2f8 ⇒ 必 BUG。
 - 修正：waiter->prio 写 120（fs+0x48，位于 outp 块，不污染 exp）。
+
+## round 1181（A511-A512）
+- prio=120 无效（第九次同现场）。
+- 完整路径确认：orig_waiter=NULL ⇒ 必进 +0x130 段 ⇒ 必过 +0x198 的 w28 清零。
+- 与实测冲突 ⇒ task->prio 可能不是 120，或 w28 被后续 csel 覆盖。
+- 下一步 A513：扫 prio 100/110/120/130/139 看崩点是否变化。

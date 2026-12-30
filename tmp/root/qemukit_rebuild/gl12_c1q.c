@@ -2488,7 +2488,8 @@ static void stamp_waiter(void)
         *(uint64_t *)(fs + 0x40) = getenv("G12_PS_LK_SENTINEL")   /* ★A503: 路径哨兵 */
             ? (uint64_t)strtoull(getenv("G12_PS_LK_SENTINEL"), NULL, 0)
             : lk;   /* waiter.lock = mirror */
-        *(uint32_t *)(fs + 0x48) = 110;                /* waiter.prio   */
+        *(uint32_t *)(fs + 0x48) = (uint32_t)(getenv("G12_PS_PRIO") ? atoi(getenv("G12_PS_PRIO")) : 120);
+        /* ★A511: 必须等于 task->prio（普通进程 120），否则 +0x174 的 b.ne 会绕过 +0x198 的 w28 清零 ⇒ 必 BUG */
         *(uint64_t *)(fs + 0x50) = getenv("G12_PS_DL")
             ? (uint64_t)strtoull(getenv("G12_PS_DL"), NULL, 0)
             : 0x1234567800000000ULL;   /* ★A508: 低32位=wait_lock.val=0(trylock 成功)，

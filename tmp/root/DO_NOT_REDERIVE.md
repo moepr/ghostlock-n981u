@@ -7007,3 +7007,38 @@ gdb vmlinux.fidelity：
   ⇒ 这才是八轮同一现场的终极原因；deadline/leftmost/owner 全是次要变量
 ★ 修正：把 waiter->prio（bits+0x48 = fs+0x48，在第二块 outp 内，不污染 exp）写成 **120**，
   使 prio 相等 ⇒ 过 +0x174 ⇒ 走到 +0x198 把 w28 清 0 ⇒ 不跳 +0x2f8 ⇒ 进 requeue ⇒ rt_mutex_dequeue → rb_erase
+
+## A511（round 1181）prio=120 仍无效（第九次同一现场）⇒ 执行流根本没走到 +0x130 那段
+```
+p45 = 6a6ebede60f369f7277c18ea7f6ffbef（waiter->prio = 120）
+真机 marks 正常；KP1912：pc=+0x838、lr=+0x2d4、Code 行**第九次逐字节相同**
+关键推理：+0x130 那个判定块里有**三处**能把 w28 清 0（+0x154 csel、+0x198 csel、以及 +0x13c/+0x144 的提前退出）
+  只要执行流真的进过 +0x130，w28 极大概率已被清 → 不会跳 +0x2f8
+  但实际仍在 +0x838，说明 **w28 保持初值 1（+0x48 mov w28,#1）**
+  ⇒ **执行流根本没经过 +0x130 那个块**，是从别的入口直接到 +0x1a8/+0x1d4 的
+⇒ 下一步（A512）：求 +0x130 与 +0x1a8 的**全部前驱**，尤其找"能跳过 +0x130 却仍到 trylock"的路径
+   （例如 +0x1f8 之前还有别的 tbnz/cbz 分支能直接落到 +0x1d4）
+```
+
+## A512（round 1181 续）完整路径：orig_waiter==NULL ⇒ 必进 +0x130 段 ⇒ w28 必被清 ⇒ 与实测冲突
+```
+设备反汇编 +0x70..+0x110（从函数入口下来的主路径）：
+  +70 ldr x25, [x19, #2296]      ← task->pi_blocked_on(0x8f8)
+  +74 cbz x25, +0x710            ← 空则退出
+  +78 ldur x8, [x29, #-8]        ← 栈上 saved 的 orig_waiter（入口 stur x4）
+  +7c cbz x8, **+0x130**         ← **orig_waiter==NULL ⇒ 跳 +0x130 段**
+  +80..+0x94: orig_lock 路径（owner>=2、waiter->lock==x21 等检查）
+  +c4..+0xd0: task->prio(0xac) vs waiter->prio(0x40)，不等 ⇒ b.ne +0x104
+  +104..+0x10c: trylock #1，成功 ⇒ +0x1d4
+  +130..+0x198: 另一份同样的检查（pi_waiters、prio、deadline），
+                +0x174 prio 不等 ⇒ b.ne +0x1a8（绕过 +0x198）
+                +0x198 prio 相等路径 ⇒ csel w28, w28, wzr, eq ⇒ **w28 被清 0**
+  +1a8 trylock #2 ⇒ +0x1d4
+  +1f8 tbnz w28,#0 ⇒ +0x2f8 ⇒ +0x310 ⇒ +0x838(BUG)
+⇒ rt_mutex_adjust_pi 传的 orig_waiter = NULL（源码实证）⇒ **+0x7c 必跳 +0x130** ⇒ 必过 +0x198
+⇒ 我们已把 prio 设成 120（与普通进程一致）⇒ 应得 w28=0 ⇒ 不该跳 +0x2f8
+⇒ 但实测仍 +0x838（第九次）⇒ **w28 在 +0x1f8 处仍为 1**
+⇒ 剩下的可能：task->prio 不是 120（glfZ 的实际 nice/prio 需实测），
+   或 +0x130 段里的某次 csel（+0x154/+0x198）之后又被 +0x2bc 覆盖
+⇒ 下一步（A513）：实测 task->prio —— 让 W 通过 getpriority/或者用 sched_setattr 前后对比；
+   更直接：把 waiter->prio 依次扫 100/110/120/130/139，看崩点是否变化（若全不变，说明 prio 不是变量）
