@@ -9649,3 +9649,28 @@ KP2056  fault = 0000000051ad0017
 ★ 下一轮（A620）：连续刷这套配置，抓"落地"的样本：
    · 若出现 uid=0 ⇒ 成立；
    · 若出现 fault=<g_task 附近地址> ⇒ 说明落地了但目标不是我们（再修 g_task 来源）。
+
+## A620（round 1261）p126 刷样本：干净返回样本稳定复现；检索确认"uid=0 不依赖 SELinux"
+```
+【1】设备实测（p126=467a9c3e，grinder 第 1 轮，uptime>130）
+   ev   = 475307d0 4f4b4f4b / 475307d0 4d41494e / 475307d0 57565756 / 475307d0 52454143
+   mark = Uid: 2000 2000 2000 2000 | fv-first=2000 | fv-done first=2000 iters=4000 nohit
+   ⇒ 触发线程返回（uid 2000）、主线程走完 fv、uid 未变、无 KP。
+   注意：同一条日志里的 KP2069 时间戳是 03:04:41，**早于** p126 推送的 03:08，
+        属于旧样本（hijack 目标 ffffff800ac2dfd0），不要当成 p126 的结果。
+
+【2】★ 检索（HackTricks: 任意读写后的 Android Kernel SELinux Bypass）
+   原文要点："UID 0 和 Linux capabilities **不会**移除 task 的 SELinux domain"
+   ⇒ 拿到 uid 0 之后要想真正可用（执行 su、访问设备节点），还需要单独绕 SELinux；
+     但对我们的**判据 B**（getuid()==0 / getenforce Permissive）来说，
+     getuid 不走任何 LSM hook，所以 **不需要先绕 SELinux**。
+     这也意味着"假 cred 的 security 必须合法"只是为了让后续 syscall 不被 AVC 打死，
+     不是判据 B 的前置条件。
+
+【3】当前唯一未定项：目标 task 身份
+   · fakecredlow 打出的 tgt = g_task+0x7f8；手动样本里 g_task = 0xffffffc1c653ce80
+   · 若目标就是 W，落地后 w-verify 应打印 getuid=0；实测仍是 2000
+   ⇒ 两种可能：没落地（约 2/3），或目标不是 W。
+   ⇒ 下一轮继续堆 p126 样本；同时准备一个"身份判别"实验：
+     把写入目标换成 g_task+comm（写一个可读字符串指针），
+     或用 g_task+pid 之类可外部观察的字段，落地后从 /proc 侧验证。

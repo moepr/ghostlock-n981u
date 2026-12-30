@@ -75636,3 +75636,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 首次跑通完整样本：rq1=-35 + fakecredlow 生效 + trig-ret=0 + 链干净返回 + 设备存活，uid 仍 2000。
 - 目标 task = 0xffffffc1c653ce80（g_task+0x7f8），与泄漏的 g_cur 不一致 ⇒ 目标身份仍待确认。
 - 刷样本已切 p126，常驻。
+
+## round 1261（A620）
+- p126 干净返回样本复现：ev 记录 uid 2000、fv-done、无 KP；设备存活。
+- 检索确认：uid=0 与 SELinux domain 相互独立；判据 B 不依赖绕过 SELinux。
+- 遗留：目标 task 身份未定（落地后 w-verify 仍 2000）——下一轮做身份判别实验。
