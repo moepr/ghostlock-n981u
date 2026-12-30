@@ -7673,3 +7673,19 @@ QEMU 同版本 vmlinux 的 rb_erase_cached 前 0x24 字节（判断内部行为�
    G12_PS_RIGHT_ABS / G12_PS_LEFT_ABS —— 把 node->rb_right / rb_left 写成可识别哨兵，
    用 fault 地址是否随之变化来判定"我们的写是否真实落到栈上"。
    已发跑（G12_PS_RIGHT_ABS=0xdead0001 G12_PS_LEFT_ABS=0xdead0002），但设备随即重启，KP 未落盘。
+
+## A539b（round 1200）子节点哨兵两轮都没进内核：一轮无 KP、一轮是用户态崩溃
+```
+p57 = a23e98c133b124c294f43b8fab9cbaf1（G12_PS_RIGHT_ABS / G12_PS_LEFT_ABS）
+配置：G12_PS_RIGHT_ABS=0xdead0001 G12_PS_LEFT_ABS=0xdead0002，其余同 p56 那次成功配置
+第 1 轮（18:45）：stage7 报 CRASH，但设备重启后**没有新 KP**（最新仍是 1934）
+第 2 轮（19:00）：stage7 报 CRASH；KP1936 原始：
+    pc : 0000007b82539190      ← **用户态地址**
+    dead0001/dead0002/deadc0d6/300000011 在 KP 里全部 0 次
+⇒ 两轮都**没有进入内核 erase 路径**：一次没有 Oops（可能被 watchdog 杀），一次是 glfZ 用户态崩。
+⇒ 说明给 tree 子节点写哨兵会让程序在用户态或更早的内核路径上就出问题（也可能是时序再次不齐 */
+   喷涂未落地）。因此"写是否落地"这个问题仍未判定。
+★ 下一轮（A540）：把实验收敛到最小改动 —— 以上一轮**成功复现判据 A 的 p56 配置**为基线，
+   只加 G12_PS_RIGHT_ABS=0xdead0001（不动 LEFT），并且连跑两次确认可重复；
+   若仍不进内核，则问题在"加了 env 后喷涂时序变化"，应改成"先跑通再改字段"的两阶段法：
+   阶段1 固定时间窗复现 A538 的 KP1933；阶段2 同一 boot 内改用哨兵值再触发。
