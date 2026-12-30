@@ -8801,3 +8801,36 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
       间接观察是否出现 0（不可行，uid 仍 2000）。
    ③ 回 QEMU：在 fidelity 内核里用 gdb 直接读 `current->cred`，把 (cred - task) 的**关系**确认后，
       再用一次"写 task->cred = 已知合法 cred"之外的方案 —— 需要 init_cred 可写（不可，RO）。
+
+## A589（round 1234）映射段内的可用符号清单 + 任意目标/值开关；三次探测仍未落地
+```
+【1】★ 符号可用性（以 .kernel 段 0xffffff8008080000..0xa715260 为"运行期可映射"判据）
+   在段内（可用）：
+     init_cred                 0xffffff800a4e50d0   （RO，A572 已证）
+     selinux_enforcing         0xffffff800a4e5200   （RO，KP1959 已证）
+     selinux_enforcing_boot    0xffffff800a4e5204
+     security_hook_heads       0xffffff800a4cf7f8   ← 可写性未知，值得测
+   段外（pte=0，不可用）：
+     init_task 0xffffff800ac2f980 / modprobe_path 0xffffff800ac3ded0 /
+     core_pattern 0xffffff800ac70238
+   未在 syms.txt：policydb / selinux_state / cap_bset / selinux_ops / coredump_sysctls
+   ⇒ 官方链里的 inet6_protos / modprobe_path / core_pattern 在本机**都不可达**。
+   ⇒ 若要控制流劫持，目标必须在 .kernel 段内（security_hook_heads 是当前唯一可疑候选）。
+
+【2】新增开关（p104=577108ae）
+   G12_HIJ_TGT_ABS / G12_HIJ_VAL_ABS —— 任意写目标/任意写入值，
+   用于判"某个内核页是否可写"：把 0xdead0000 写进目标槽，
+   若目标可写 ⇒ 副作用会立刻读 [0xdead0000+0x10] 并 fault 在 0xdead0010（这是判据）。
+
+【3】三次探测结果（都还没落地，未取得结论）
+   KP2000：fault=001bb51f32f8b7bd  pc=rb_erase_cached+0x20   （未落地）
+   KP2001：fault=0000000000000080  pc=rb_erase_cached+0xac   （走了另一条分支）
+   KP2002：fault=0db26e11bd555366  pc=rb_erase_cached+0x20   （未落地）
+★ 现状研判（诚实）：
+   判据 A 已稳固（受控写可重复）；判据 B 卡在"没有读原语 + cred 在 RO 页且地址不可得"。
+   官方链在本机不可用的关键原因：它依赖 inet6_protos / modprobe_path / core_pattern 等
+   **落在 .kernel2 段**的符号，而本机该段运行期未映射（pte=0 三次实测）。
+   因此要么
+     (a) 在 .kernel 段内找到可劫持的指针槽（候选 security_hook_heads，待验可写性）；
+     (b) 找到一条"读"能力来取 cred 地址，再用 leaf-zero 干净写 0；
+     (c) 换设备/换固件（例如能拿到带符号且无 RKP 的同型机做验证）。

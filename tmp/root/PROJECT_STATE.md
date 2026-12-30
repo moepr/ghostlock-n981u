@@ -75459,3 +75459,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 重新认识：leaf-zero 变体（pc=0）写 0 后走 +0x84 b.eq 直接安全返回、无副作用 ⇒
   若能拿到 cred 地址，可一次写完并干净返回，不触发 requeue 死锁。
 - 因此判据 B 的唯一瓶颈仍是 cred 地址。
+
+## round 1234（A589）
+- 扫出映射段内可用符号：init_cred/selinux_enforcing（RO）、security_hook_heads（可写性待测）；
+  init_task/modprobe_path/core_pattern 都在段外（pte=0 不可用）⇒ 官方链目标在本机全不可达。
+- 新增 G12_HIJ_TGT_ABS/VAL_ABS 任意写开关（p104=577108ae）。
+- 三次探测 security_hook_heads 可写性均未落地（+0x20 垃圾 / +0xac 另一分支）。
+- 研判：判据 B 卡在"无读原语 + cred 不可得"，可选路径 (a)(b)(c) 已写入 DO_NOT_REDERIVE。
