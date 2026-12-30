@@ -74912,3 +74912,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - pselect 源码边界确认：nfds≤320 走栈（size≤42），前三块 3*size 是纯用户数据。
 - 反转 A471：p26 未覆盖 lock 却读到 NULL ⇒ 悬垂 waiter 的 lock 本来就是 NULL ⇒ 必须写 mirror。
 - p25 的 BUG_ON 只剩"waiter 地址或 mirror 字段算错"一种解释。
+
+## round 1149-1151（A475）
+- 造出 QEMU 可跑 CLEAN_PS 的启动器（t80/init_ps.c）与 initrd_ps.cpio.gz，gl12g 已进 mode 28。
+- 但 QEMU perf 采样拿不到 SP（W stack leak failed），g_stack_base 恒为 0 ⇒ CLEAN_PS 在 QEMU 不可运行。
+- R3 判定不可行（平台缺能力，非脚本问题）；偏移验证全部回到真机。

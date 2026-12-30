@@ -6309,3 +6309,23 @@ pselect 源码（fs/select.c 4.19.113 实证）：
         确认 bits 到底是 0x3cd8 还是别的（若 bits 变，waiter=bits+0x08 也随之变）
  方案2  用 G12_FX1 那条早已验证过的等价路径（bits+0x80 当 X、owner=g_text 相对值），
         它自带 G12_FX1_X / FX1_L0 / FX1_LK_OFF 三个可调项，可直接扫参数空间
+
+## A475（round 1149–1151）★★ QEMU 无法作为 CLEAN_PS 的验证平台（缺 perf 栈泄漏）
+```
+改造过程（都在 186 上做）：
+  1) initrd 里的 gl12g 是 12-29 旧版（strings 无 G12_CLEAN_PS / G12_PS_NFDS）⇒ 换入 p26
+  2) 旧启动器 t80/init_mid2.c 设 G12_SKIP_LEAK=1 + 硬编码地址的 mid2 拓扑 ⇒ 从不真泄漏
+     新写 t80/init_ps.c：G12_TEXT_BASE(kallsyms) / G12_TASK_ABS=init_task / G12_SKIP_SLIDE=1
+                        / G12_LEAK_VERIFY=1 / G12_CLEAN_PS=1 / G12_PS_NFDS=320
+                        / G12_MC_TASKREL=0x800 / G12_TRIG_N=1 / G12_NO_EXIT=1 / G12_PS_MARK=1
+  3) 首跑：current v4/v2 failed（g_cur 拿不到）→ 加 G12_SKIP_SLIDE=1 + G12_TASK_ABS 绕过 ✓
+  4) 再跑（mode 28 已进 CLEAN_PS）：
+       [mark] leak-start
+       [!] W stack leak failed (best=0 votes=0 min=8)   × 5
+       [!] stage: W stack leak failed
+⇒ QEMU 的 armv8_pmuv3 给不出 PERF_SAMPLE_REGS_INTR 的 SP 样本 ⇒ leak_own_stack 恒失败
+⇒ **QEMU 无法提供 g_stack_base，因此 CLEAN_PS 在 QEMU 不可运行**
+⇒ AGENTS.md R3（QEMU 里测 WAITER_DEPTH）到此**不可行**，原因不是脚本写法，而是平台缺能力
+   （tasks/tasks2/tasks3/tasks4 四版都试过：tb 零命中、pbo 全 0、栈泄漏恒失败）
+⇒ 后续所有偏移验证只能在真机做；QEMU 仅保留"反汇编/符号/源码"这三类离线用途
+可用产物：/root/glqemu/initrd_ps.cpio.gz（含 p26 + init_ps.c 启动器，给将来有 PMU 的环境用）
