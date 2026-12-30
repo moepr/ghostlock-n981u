@@ -6232,3 +6232,31 @@ stage3（CLEAN_PS + PS_L0=1 + PS_MARK）→ 仍崩；KP1889：
 反汇编线索：函数体里可见的 brk 只有 +796（0x31c 偏移）；+0x838(=2104) 落在另一段（.cold / BUG 桩）
 ⇒ 下一轮：objdump 直取 函数基址+0x800..0x858，并用源码确认 rtmutex_common.h:60 的断言语义
 ```
+
+## A471（round 1147）★★★ 推翻：MCAST_MSFILTER 用 memdup_user ⇒ 拷到堆，从不写内核栈
+```
+内核源码树存在：186:/root/glqemu/linux-4.19.113（Makefile VERSION=4 PATCHLEVEL=19 SUBLEVEL=113 ✓ 同版本）
+net/ipv4/ip_sockglue.c  case MCAST_MSFILTER（setsockopt 分支）：
+    gsf = memdup_user(optval, optlen);        ← kmalloc + copy_from_user ⇒ **堆**
+    ...
+    if (psin->sin_family != AF_INET) err = -EADDRNOTAVAIL;
+    msf = kmalloc(IP_MSFILTER_SIZE(...));
+    err = ip_mc_msfilter(sk, mgf, ifindex);   ← 参数是内核堆里的副本
+⇒ **MCAST 的任何 optname 都不把用户数据拷到内核栈**
+⇒ A462–A467 的"144B 栈拷贝"结论作废（其实是 0 字节）
+⇒ A467 的 ret=0 只表示选项设置成功，假节点从未落地；
+   那次 rt_mutex_adjust_prio_chain 的崩溃是**真实 PI 链**（T1/T2 正常竞争），与我们的喷涂无关
+⇒ 唯一真正的内核栈写载体：pselect6 → core_sys_select 的 stack_fds（bits = waiter-0x08，A131/A132 实测 buf+0x40 == waiter->lock）
+BUG_ON 语义（源码实证，kernel/locking/rtmutex_common.h）：
+    static inline struct rt_mutex_waiter *rt_mutex_top_waiter(struct rt_mutex *lock) {
+        struct rb_node *leftmost = rb_first_cached(&lock->waiters);
+        struct rt_mutex_waiter *w = NULL;
+        if (leftmost) { w = rb_entry(leftmost, ..., tree_entry); BUG_ON(w->lock != lock); }
+        return w;
+    }
+⇒ p24/p25 的 BUG_ON 说明：**真实锁**的 waiters.leftmost 指向我们的 waiter，
+   而我们把 waiter->lock 改成了 mirror ⇒ w->lock(mirror) != lock(真实锁) ⇒ 必崩
+⇒ 正确构造（A472）：**不要改 waiter->lock**，只改 tree.pc(=target-8) 与 rb_right/rb_left(=0)
+   pselect nfds=128 ⇒ size=16 ⇒ 三块仅覆盖 bits+0x00..0x30 = waiter-0x08..waiter+0x28
+   ⇒ 恰好只写 tree(pc/right/left) + pi_tree 前部，**task@0x38 / lock@0x40 / prio@0x48 全部保留内核原值**
+   ⇒ 链会拿真实锁、真实 owner，quit 用我们的 pc 做 rb_erase ⇒ 写 target（与 A444 QEMU 成功同一模式）

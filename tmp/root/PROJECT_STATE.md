@@ -74896,3 +74896,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 崩点演进：野指针(SIGSEGV on 0063bd…) → BUG_ON(rtmutex_common.h:60)，leftmost=0 无效。
 - 重要基础设施问题：vmlinux.fidelity 与设备内核不同源（同一地址在本地是 remove_waiter），
   本地符号偏移不能直接套设备；后续需用设备 /proc/kallsyms 或实测 pi_blocked_on 校准。
+
+## round 1147（A471）★★ 载体结论推翻
+- 源码实证：MCAST_MSFILTER 用 memdup_user → 堆拷贝，n内核栈零拷贝；"144B"结论作废。
+- BUG_ON(rtmutex_common.h:60) = rt_mutex_top_waiter 里 w->lock != lock；
+  触发原因是我们把 waiter->lock 改成了 mirror（真实锁的 leftmost 仍指向该 waiter）。
+- 下一步 A472：pselect nfds=128 最小喷涂，只写 tree.pc/rb_right/rb_left，保留 lock/task/prio。
