@@ -10075,3 +10075,42 @@ KP2086 (04:10:42): fault=0000000000000214  WnR=0  pc=rb_erase_cached+0x20
 · 正确做法：① 先 `ps` 列 PID（用 `grep -F 'cr'"edhack.sh"` 之类拆分写法避免自匹配），
   ② 再 `kill -9 <具体PID>`。清理与改脚本分两步做，且改脚本前必须先杀旧实例
   （运行中的 bash 按字节偏移读脚本，改文件会让旧实例读到错位内容）。
+
+## A634（round 1270 补）★★ KP2087 证明链能整条走完 —— 死在收尾唤醒，不是写
+```
+KP2087 (04:13:45): fault=00000000000008c8  WnR=0  pc=_raw_spin_lock_irqsave+0x3c/0x98
+                  lr=try_to_wake_up+0x4c/0x6f0
+                  Call trace:
+                    _raw_spin_lock_irqsave+0x3c
+                    rt_mutex_adjust_prio_chain+0x828/0x858   ← chain 的收尾唤醒
+                    rt_mutex_adjust_pi+0xa0/0xb8
+⇒ 0x8C8 = task->pi_lock 偏移，fault 在 0+0x8c8 ⇒ 被唤醒的 task 是 NULL。
+  +0x828 是 chain 尾部 `wake_up_process(top_waiter->task)`（A592 已读出的 +0x7e4 出口之后）
+  ⇒ 这一次 **erase 之后的全部代码都跑通了**，包括写；只差"top_waiter->task 是个真 task"。
+  top_waiter = lock->waiters.rb_leftmost ⇒ 只要 leftmost 指向页内假节点并给出合法的 task，就能收尾。
+
+【A634 改动（p131=66f4c2ca）】
+  把 G12_LM_FAKE2 从 LAND_PROBE 分支里提出来做成独立块（对任意分支生效），并补齐：
+    buf+0x40 = fake            (lock->waiters.rb_leftmost = 页内假节点)
+    buf+0xA0 = fake            (fake.pc 自指 ⇒ 黑、parent=self ⇒ 再平衡时 [self+8] 落在页内)
+    buf+0xD8 = _bufa+0x28      (fake+0x38 = fake.lock = 真锁 ⇒ chain 的 BUG_ON 校验通过)
+    buf+0xD0 = g_task          (★ fake+0x30 = fake.task = 真 task ⇒ 唤醒有目标)
+
+【设备实测（p131，干净 boot uptime=139，md5 已校验 66f4c2ca）】
+  fakecredlow cred=ffffff801dee3c60 tss=ffffff801dee3d50 tgt=ffffffc1908d35b0   ⇒ g_task=ffffffc1908d2dc0
+  lm-fake2b  lmost=ffffff801dee3d00 task=ffffffc1908d2dc0 lock=ffffff801dee3c88
+  trig-verify uid=2000 → w-verify getuid=2000 → trig-ret=0 errno=0 done=0 → fv-done nohit
+  设备存活
+  ⇒ 换了 fake.task 之后**不再出现 0x8c8 的唤醒崩溃**（KP2087 那条已消失），链干净返回。
+  ⇒ 但 uid 仍未变 ⇒ 这一枪未落地（落地率 7%-17%），或落地但写入值/目标需再确认。
+    注意：本次没有 KP，说明连"erase 执行了"的迹象都没有（真落了地且 pc=_bufa 时，
+    理论上不该崩，所以"无 KP"不能区分"未落地"与"落地且写入未生效"——
+    要区分必须用 LAND_PROBE（未映射目标）跑同一套几何，见下一轮）。
+
+## A634b 工程纪律（本轮踩到的第二个坑）
+```
+· 设备会短暂离线，`adb push` 静默失败、`md5sum` 返回空 —— 此时若照常开跑，
+  跑的是**上一个二进制**，结论完全不可归因（本轮 04:20 那次就把 p130 的结果当成了 p131）。
+· 已加 tmp/root/pushbin.sh：等设备 → push → 校验 md5 → 不匹配就重试（最多 6 轮），
+  实测第一次就输出 `OK md5=66f4c2ca… (尝试 1, uptime=275)`。以后**一律**用它部署。
+```

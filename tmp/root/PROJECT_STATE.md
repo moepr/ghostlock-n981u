@@ -75714,3 +75714,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 推论：pc 必须是页内假 cred 地址（+0x94 的 parent 修补才不会碰只读的 init_cred+8）。
 - 常驻配置：p130 + FAKE_CRED_LOW + CRED_REAL + TREE_ROOT + LEAK_IN_W（无 LM_WAITER），pid 9355。
 - 记录 pkill 自匹配陷阱：清理必须先列 PID 再 kill，不能在同一命令里用会匹配到自身的 pattern。
+
+## round 1270 补（A634）
+- KP2087 调用栈 rt_mutex_adjust_prio_chain+0x828 → try_to_wake_up → fault=0x8c8(task->pi_lock, task=NULL)
+  ⇒ 链已整条跑通（erase 之后一路到收尾唤醒），只差"top_waiter->task 是真 task"。
+- p131(66f4c2ca)：LM_FAKE2 独立成块，假 leftmost 补齐 fake.lock/fake.task。
+- 设备实测（干净 boot）：lm-fake2b 生效、链干净返回、唤醒不再崩 0x8c8、uid 仍未变（该枪未落地）。
+- 新增 pushbin.sh：部署必须校验 md5，避免"跑的是旧二进制"（本轮已踩过一次）。
