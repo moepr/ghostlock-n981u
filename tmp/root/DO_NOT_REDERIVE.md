@@ -6151,3 +6151,17 @@ KP1885：
 ⇒ 下一步诊断：开 G12_DUMP_BUF=1 让 CLEAN1 在 setsockopt 之前打印 stamp-pre（off/lock/sb），
    并逐步缩小范围（先只做 IP_ADD_MEMBERSHIP + 一次 MCAST_MSFILTER，见是否仍崩）
 ```
+
+## A462–A464（round 1145）★★★ MCAST 喷涂一直失败：gf_interface 退化到 lo（ifindex=1）
+```
+stage1（不触发链，设备保持 ALIVE）逐轮实测：
+  A462 把 gf_interface 设为 if_nametoindex("wlan0")/("eth0")/1 的兜底 ⇒ stamp-done ret=-99 (EADDRNOTAVAIL)
+  A463 把 mjoin 改用 ip_mreqn（带 imr_ifindex）与 msfilter 保持一致 ⇒ 仍 ret=-99
+  A464 打印实际值：**ifidx=1  wlan0=0  eth0=0**
+       ⇒ 进程看不到 wlan0/eth0（接口名不存在或 netns 限制）⇒ 退化到 ifindex=1 = lo
+       ⇒ lo 不支持多播 ⇒ ip_mc_msfilter 返回 -EADDRNOTAVAIL(99)
+⇒ **结论：MCAST 264B 载体从未真正写入内核栈**（stamp-done ret=-99 一直是证据，只是之前没打出来）
+   这也解释了为什么 mjoin r=0 / rq1=-35 / w_ret=0 都"正常"却总是失败 —— 假节点根本不存在
+⇒ 修法（下一轮）：从 /proc/net/dev 里挑一个非 lo 的接口名，再 if_nametoindex；
+   若仍为 0，则改用 INADDR_ANY + gf_interface=0（内核按组地址自选设备）
+```

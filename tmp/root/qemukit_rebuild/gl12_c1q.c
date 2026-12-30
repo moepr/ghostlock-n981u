@@ -2416,6 +2416,17 @@ static void stamp_waiter(void)
                                   * lock@buf+0x00(wait_lock/rb_root/leftmost/owner)
                                   * X(fake waiter)@buf+0x30 : prio=50 < waiter 110 \u21d2 \u63d2\u5230 X \u53f3\u4fa7\uff0cleftmost \u4fdd\u6301 X
                                   * waiter@buf+0x80 : pc/right/left/task/lock/prio */
+        /* ★A462: ip_mc_msfilter 需要明确的接口索引（gf_interface=0 ⇒ -EADDRNOTAVAIL=99，MCAST 喷涂一直失败） */
+        { unsigned _ifi = 0;
+          const char *_ifn = getenv("G12_MC_IF");
+          if (_ifn && _ifn[0]) _ifi = if_nametoindex(_ifn);
+          if (!_ifi) _ifi = if_nametoindex("wlan0");
+          if (!_ifi) _ifi = if_nametoindex("eth0");
+          if (!_ifi) _ifi = 1;
+          *(uint32_t *)(buf + 0x00) = _ifi;
+          { char _b[96]; snprintf(_b, sizeof _b, "ifidx=%u wlan0=%u eth0=%u", _ifi,
+              (unsigned)if_nametoindex("wlan0"), (unsigned)if_nametoindex("eth0")); mark(_b); }
+        }
         uint64_t _bufa = g_stack_base + 0x3c60UL;
         uint64_t _Xa   = _bufa + 0x30UL;
         uint64_t _lk   = _bufa + 0xD8UL;   /* ★A437: mirror 放在 waiter(0x80..0xD0) 之后，避开 family@0x08 与 waiter 字段 */
@@ -2461,12 +2472,13 @@ static void stamp_waiter(void)
     }
     {
         struct sockaddr_in *_ga = (struct sockaddr_in *)(buf + 8);
-        struct ip_mreq _mr; int _jr;
+        struct ip_mreqn _mr; int _jr;   /* ★A463: 用 ip_mreqn 带 ifindex，与 msfilter 的 gf_interface 保持一致 */
         if (_ga->sin_family != AF_INET || _ga->sin_addr.s_addr == 0)
             _ga->sin_addr.s_addr = htonl(0xEFFF0001UL);   /* 239.255.0.1 */
         memset(&_mr, 0, sizeof _mr);
         _mr.imr_multiaddr = _ga->sin_addr;
-        _mr.imr_interface.s_addr = htonl(0x00000000UL);     /* INADDR_ANY */
+        _mr.imr_address.s_addr = htonl(0x00000000UL);        /* INADDR_ANY */
+        _mr.imr_ifindex = (int)*(uint32_t *)(buf + 0x00);    /* 与 gf_interface 同一个 ifindex */
         errno = 0;
         _jr = setsockopt(g_sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &_mr, sizeof _mr);
         { char _b[80]; snprintf(_b, sizeof _b, "mjoin r=%d errno=%d grp=%08x",

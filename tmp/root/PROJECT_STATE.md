@@ -74873,3 +74873,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 设备短暂恢复（ping 628ms）：stage1(p17) 跑到 stack-confirmed + rq1=-35/w_ret=0，随后在喷涂阶段崩。
 - 崩型变为「喷涂期野指针 54fdf1bb504113bc」，rtmutex_common/__fput 均不再出现 ⇒ A458–A460 修复有效。
 - 下一步：开 G12_DUMP_BUF 看 stamp-pre，并逐步缩小喷涂范围定位。
+
+## round 1145（A462–A464）
+- stage1 加 DUMP_BUF 后拿到铁证：stamp-done ret=-99 (EADDRNOTAVAIL)，MCAST 喷涂从未成功。
+- ifidx=1 / wlan0=0 / eth0=0 ⇒ 接口名不可见，退化到 lo ⇒ 多播被拒。
+- 下一步：从 /proc/net/dev 取真实接口名再 if_nametoindex。
