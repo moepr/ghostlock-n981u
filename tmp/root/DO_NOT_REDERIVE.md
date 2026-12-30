@@ -6058,3 +6058,16 @@ stage1 判读：
   ⇒ 通过则说明「链路 + 喷涂 + 触发 + 不崩」全部成立，下一轮把靶换回 cred+4 即可
 二进制 /tmp/root/bin/glf.p14  md5=190ad6f17de5186e7f4db27486584e0d
 ```
+
+## A456（round 1138）QEMU 验证 owner=pi_waiters 污染：注入命中但未出现我们的 erase（概率）
+```
+原始输出：
+  ready-piw
+  BEFORE owner(init).pi_waiters=0x0 leftmost=0x0         ← init_task 的 pi_waiters 初始为空
+  task pi_waiters before=0xffff000008063660              ← 我们设的 WAIT（关卡④通过）
+  （无 ERASE ours=True —— 这轮没命中，链在其它关卡返回）
+⇒ 无法在单次内确认"链调用后 owner 的 pi_waiters 是否被污染"
+⇒ 该问题转为**真机判定**更划算：
+   stage2（靶=comm，无害）如果 ALIVE ⇒ 说明链路+触发不致死，
+   那时再看 stage3 的 cred 靶是否因 pi 污染而死；两者对比即可定位。
+```
