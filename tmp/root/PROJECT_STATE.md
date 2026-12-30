@@ -75695,3 +75695,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   这解释了 KP2080/2081 崩在 rb_erase_cached+0x20（双子树）：被 erase 的节点不是我们盖章的帧。
 - 刷样本 panic 后先等设备回来再拉 KP（原来会丢最关键的判据）；新增 kp_verdict.py + LAND_STATS + 去重。
 - 修自己的 bug：清理实例用 `P=run_credhack` 拼成 `run_run_credhack.sh`，从来没杀到进程（重复实例真因）。
+
+## round 1269 终（A631）
+- KP2083 fault=002b3c4d5e6f7790 与 probe 值 0x1a2b3c4d5e6f7788 同源（低56位+8）⇒ 我们的盖章数据第一次被
+  rb_erase 内部当指针消费（+0x144 = 用 node->pc 当 parent 解引用）。
+- 但走的是双子树路径（rb_right≠0），没到我们要的 +0x80 写路径 ⇒ 被 erase 的节点与盖章 waiter 不是同一个。
+- 下一步：把 rb_right 设成页内合法节点，让双子树路径留在页内，看能否走到写。
