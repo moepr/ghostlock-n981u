@@ -9472,3 +9472,25 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
    需在 pattern 模式下确认：新配置（LM_FAKE+TREE_ROOT）的 fault 是否变成 0x51AD00xx。
    若是，按索引反解真实字段偏移（可能 LM_FAKE 改变了 leftmost 后，erase 走了另一条入口，
    该入口用的不是 +0x80(pc)/+0x90(left) 而是别的字段）。
+
+## A613（round 1255）新配置下 pattern 标定：落点依旧精确（fault=0x51AD0017）
+```
+配置：p121=42ce65e9，LM_FAKE=1 + TREE_ROOT=1 + STAMP_PATTERN=1，uptime=131s 开跑
+KP2056  fault = 0000000051ad0017
+        pc    = _raw_spin_trylock+0x1c/0xa0
+        trace = _raw_spin_trylock ← rt_mutex_adjust_prio_chain(+0x2d4)
+⇒ 0x51AD0017 = pattern 第 0x17 个字 = buf+0xB8 = **waiter->lock**
+⇒ 印章精确落地（与 A605 的 KP2035 完全一致），几何在 LM_FAKE/TREE_ROOT 下没有改变。
+⇒ 崩点是 trylock 去解引用这个哨兵值 —— pattern 模式的必然结果，不代表故障。
+
+【对照本轮 KP 序列】
+  KP2054  fault=0x214  pc=rb_erase_cached+0x20   ← stamp-loss 类（未落地）
+  KP2055  fault=0x80   pc=rb_erase_cached+0xac   ← 未落地/字段不完整
+  KP2056  fault=0x51AD0017 pc=_raw_spin_trylock+0x1c ← ★落地（pattern）
+⇒ 落地率大约 1/3；未落地的两种签名与落地签名可清楚区分。
+
+【当前结论】
+  · 几何正确、落地可判、LM_FAKE 消掉了 pi-insert 的 0x8；
+  · 剩下的问题就是"落地的那 1/3 里，载荷能不能一路走完"。
+★ 下一轮：把刷样本改成 pattern/credhack 交替（每 4 轮 pattern 统计落地率），
+   并在 crdhack 落地的那次抓 ev/uid。

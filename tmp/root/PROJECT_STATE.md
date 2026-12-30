@@ -75597,3 +75597,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - LM_FAKE + TREE_ROOT + CREDHACK 首轮：KP2055 出现新崩点 rb_erase_cached+0xac（fault=0x80），
   pi-insert 的 0x8 崩点消失；同时仍有一条 KP2054 是 stamp-loss 老签名。
 - 下一步：用 pattern 模式在新配置下反解字段偏移。
+
+## round 1255（A613）
+- 新配置（LM_FAKE+TREE_ROOT）下 pattern 标定：KP2056 fault=0x51AD0017（waiter->lock），落点精确。
+- KP 序列显示落地率约 1/3，且落地/未落地的签名可区分（0x51ADxxxx vs 0x214/rb+0x20 或 0x80）。
+- LM_FAKE 已消掉 pi-insert 的 0x8 崩点。
