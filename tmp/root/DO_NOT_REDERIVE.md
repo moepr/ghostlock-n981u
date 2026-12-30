@@ -7063,3 +7063,33 @@ prio=139 那轮的完整 marks（本轮首次出现的新字段）：
 ⇒ 下一步（A514）：在 prio=139 的稳定配置上，追查"为什么 erase 没发生"——
    可能链在 +0x13c/+0x144（waiter->lock 一致性、pi_waiters 非空）或 +0x14c（leftmost-0x18 比较）就退出了；
    先在 main 侧补 mark（记录 trig-loop 后的 g_stamp_ret 等），再考虑把 leftmost 调到与 x22 一致
+
+## A514（round 1183）★★★ 机制闭合 + 找到 erase 未发生的原因：mirror.owner = 0 导致提前返回
+```
+寄存器映射（设备反汇编入口 +0x28..+0x5c，本轮首次确认）：
+  +28 mov w24, w1   ← chwalk          +2c mov x19, x0 ← task
+  +40 mov x21, x3   ← **next_lock**（不是 orig_lock！）  +44 mov x23, x2 ← orig_lock(NULL)
+  +50 mov x22, x4   ← orig_waiter(NULL)  +58 str x5,[sp,#16] ← top_task
+  +48 mov w28, #1   ← requeue 初值 1
+prio=139 的成功路径（与实测完全一致）：
+  +130 cbz x22, +27c        ← orig_waiter=NULL ⇒ 跳 +0x27c
+  +280 ldr x8,[x25,#56] ; +284 cmp x21,x8 ; +288 b.ne +710   ← waiter->lock == next_lock 才继续
+  +28c/+290/+294: task->prio(0xac) vs waiter->prio(0x40)
+  +298 b.ne +2cc            ← **prio 不等 ⇒ 跳过 +0x2bc，w28 保持 1 ⇒ 后面 tbnz 必跳 +2f8 ⇒ 崩**
+  +2a0..+2bc                ← **prio 相等 ⇒ csel 把 w28 清 0**
+  +2cc..+2d4 bl _raw_spin_trylock ; cbnz w0, **+1d8**
+  +1d8..+1f4: owner==top_task 则退出
+  +1f8 tbnz w28,#0, +2f8    ← w28=0（prio 相等）⇒ 不跳 ✓
+  +1fc..+0x224: 解锁、put_task_struct
+  +22c ldr x8,[x21,#32]     ← owner = *(mirror+0x20)
+  +230 cmp x8, #1
+  +234 **b.ls +828**        ← **owner <= 1 ⇒ 直接 unlock_irq 返回，不做 requeue！**
+  +238..+0x264: owner>1 时取 owner->pi_blocked_on(owner+0x8f8)
+  +268 cbz x8, +4c4         ← owner 未阻塞 ⇒ 跳 +0x4c4（leftmost 检查）
+  +4c8 ldr x22,[x21,#24] ; +4cc cbz ; +4d0 ldr x8,[x22,#56] ; +4d4 cmp x8,x21 ; +4d8 b.ne +848
+⇒ 两次实测能被同一套流程解释：
+   prio≠139 → +0x298 跳出 → w28=1 → +0x1f8 跳 +0x2f8 → +0x310 → BUG ✓（九次 CRASH）
+   prio=139 → w28=0 → 走 +0x22c → **owner=0（A494 的默认值）⇒ +0x234 b.ls +0x828 ⇒ 直接返回** ✓（ALIVE 但无写入）
+⇒ **erase 未发生的原因就是 mirror.owner = 0**（A443 早就指出 owner 必须 >1）
+⇒ 下一步（A515）：prio=139 + **owner = init_task**（>1，且 init_task->pi_blocked_on=0 ⇒ 走 +0x4c4 分支），
+   预期：过 +0x234 → +0x4c4 → leftmost=waiter 且 w->lock=mirror ⇒ 相等 ⇒ 继续 → 进入 requeue → rb_erase → 写 target

@@ -75083,3 +75083,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 结论：W 的 task->prio 实际是 139（nice 19），A510 的机制判断正确、常数猜错。
 - 存活但那轮 comm 仍是 'glfZ' ⇒ erase 未落到 target，需追查链在哪一步退出。
 - 新配置基线：waiter->prio=139 + leftmost=waiter + deadline 低0高非0。
+
+## round 1183（A514）★★★
+- 寄存器映射确认：x21=next_lock、x22=orig_waiter(NULL)、x23=orig_lock(NULL)。
+- 两次实测用同一流程完全解释：prio≠139 → w28=1 → 崩；prio=139 → w28=0 → 但 owner=0 ⇒ +0x234 b.ls +0x828 直接返回。
+- erase 未发生的原因 = mirror.owner=0（A443 早已指出必须 >1）。
+- 下一步：prio=139 + owner=init_task。
