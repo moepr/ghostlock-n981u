@@ -75721,3 +75721,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - p131(66f4c2ca)：LM_FAKE2 独立成块，假 leftmost 补齐 fake.lock/fake.task。
 - 设备实测（干净 boot）：lm-fake2b 生效、链干净返回、唤醒不再崩 0x8c8、uid 仍未变（该枪未落地）。
 - 新增 pushbin.sh：部署必须校验 md5，避免"跑的是旧二进制"（本轮已踩过一次）。
+
+## round 1270 补（A635/A636）
+- A635 否证：用户态回读盖章区不可行（buf 在内核栈 0xffffff80…，读必 SIGSEGV，W 线程直接死）。
+  判落地只能用 LAND_PROBE（未映射魔数）或目标本身副作用。
+- A636：收尾唤醒用的是 waiter->task(buf+0xB0) 而非 leftmost->task；补上后 0x8c8 崩溃消失。
+- p134=b052b088 已删回读；刷样本切到 LAND_PROBE+LM_FAKE2+TREE_ROOT（cred 同几何）量落地率。

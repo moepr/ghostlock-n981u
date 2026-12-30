@@ -10114,3 +10114,32 @@ KP2087 (04:13:45): fault=00000000000008c8  WnR=0  pc=_raw_spin_lock_irqsave+0x3c
 · 已加 tmp/root/pushbin.sh：等设备 → push → 校验 md5 → 不匹配就重试（最多 6 轮），
   实测第一次就输出 `OK md5=66f4c2ca… (尝试 1, uptime=275)`。以后**一律**用它部署。
 ```
+
+## A635（round 1270 补）✗ "回读探测器"不成立 —— buf 在内核栈，用户态读必 SIGSEGV
+```
+【想法】触发返回后回读 buf+8（内核在 rb_erase_cached+0x94 会写 str x8,[_bufa+8]），
+        buf8==写目标 ⇒ 落地；buf8==0 ⇒ 未落地。这样**不用崩溃**就能每次开机判落地。
+
+【实测否证（p132，04:31 干净 boot，md5 已校验）】
+  gl12.log 停在 `trig-ret=0 errno=0 done=0`，**w-verify / fv-done / rbcheck 全都没有**
+  随后进程消失（pid 19138 已不存在）。
+  地址核对：g_stack_base=0xffffff8014a68000、buf=sb+0x3c60=0xffffff8014a6bc60
+  ⇒ **这是内核栈地址**（pselect/copy_from_user 的栈缓冲），用户态访问必然 SIGSEGV
+   ⇒ W 线程一进入回读就死，主线程等不到它的 ack，故日志停在那里。
+【结论】任何"用户态回读盖章区"的做法都不成立（与 ares 笔记"PAN 让用户态直读内核内存不可行"同源）。
+  判落地只能靠：① 未映射魔数靶（LAND_PROBE，必崩但有唯一签名）；② 目标本身的可观测副作用
+  （cred/comm）；③ 从内核侧取证（不可得）。
+
+## A636（round 1270 补）★★ 收尾唤醒用的是 waiter->task(buf+0xB0)，不是假节点的 task
+```
+KP2090 (04:31:15)：fault=0x8c8，栈：wake_up_process+0x1c → try_to_wake_up+0x4c → _raw_spin_lock_irqsave+0x3c
+                  ← rt_mutex_adjust_prio_chain+0x828 ← rt_mutex_adjust_pi+0xa0
+而此时 gl12.log 明确有 `lm-fake2b lmost=... task=ffffffc05b0f8f40`（假节点 task 已设成 g_task）
+⇒ 唤醒目标不是 leftmost->task，而是 waiter(x25)->task；waiter->task 在 buf+0xB0，此前**从未写过** ⇒ NULL。
+【A636 改动(p133=467e5646)】LM_FAKE2 时同时写 *(buf+0xB0) = g_task。
+【实测（p133，干净 boot uptime=139）】
+  lm-fake2b lmost=ffffff8014a6bd00 ftask=ffffffc101f8c688 wtask=ffffffc101f8c688 lock=ffffff8014a6bc88
+  trig-verify uid=2000 → trig-ret=0 errno=0 done=0，设备存活
+  ⇒ 0x8c8 的唤醒崩溃消失（链路已能走完），但 uid 仍未变 ⇒ 该枪未落地。
+  （注意：这次 w-verify 也没打印，因为同一版里还带着 A635 的回读，W 死了 —— p134 已删。）
+```
