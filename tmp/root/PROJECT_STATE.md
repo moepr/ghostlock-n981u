@@ -75562,3 +75562,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 实验证明 LM_WAITER=1 是承重的：关掉后崩溃回到 rb_erase_cached+0x20（垃圾树）。
 - 硬约束冲突：erase 要活必须 LM_WAITER=1，但 leftmost=waiter 会让 requeue 的 insert 崩（rb_insert_color_cached+0x44, fault 0x8）。
 - 结论：requeue 路径要求 node->pc 指向有效 parent，与 leaf-zero(pc=0) 互斥；下一步先试"让 requeue 不发生"（prio/deadline 不等）。
+
+## round 1250（A608）
+- 试了 TREE_ROOT（假锁 waiters 根=页内假节点）与假根自指（p118），fault=0x8 依旧。
+- 反汇编定位：0x8 来自 chain+0x5dc 的 insert，它插的是 waiter->pi_tree 到 **task->pi_waiters** 树，
+  与我们假锁的 waiters 树无关；+0x44 会读 [parent_parent+8]，parent_parent=0 就 fault。
+- 下一步：设法让 task->pi_waiters 自洽（或用一次 leaf-zero 把它清成空树）。

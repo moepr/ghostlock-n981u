@@ -9282,3 +9282,37 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
    ② 给 requeue 一条"合法 parent"：pc 指向我们伪造的 rb_node（在盖章页内），但那样 erase 就走非 leaf 分支，
       需要同时满足 +0x88/+0x94 的读写（A605 已证这些地址在我们页内是安全的）；
    ③ 用 QEMU supervisor（init_sup + /env.txt）先把 ①② 各扫几组，再上设备。
+
+## A608（round 1250）假根/自指都没解决 fault=0x8；定位到"第二处 insert 用的是 task->pi_waiters"
+```
+【1】两处 insert 的调用点（原始反汇编）
+   ① chain +0x3ec（对应 lock->waiters）：
+        +3d0 mov x8,xzr            ; parent = NULL（空树分支）
+        +3d4 mov w2,#1             ; leftmost=1
+        +3e0 stp x8,xzr,[x25]      ; node->pc = 0、node->rb_right = 0
+        +3e4 str xzr,[x25,#16]     ; node->rb_left = 0
+        +3e8 str x25,[x12]         ; *link = node
+        +3ec bl rb_insert_color_cached
+      ⇒ 这条把 node->pc 显式清零，rb_insert_color_cached+0x0 取到 0 会直接跳 +0x138 返回，**不会** fault 0x8。
+   ② chain +0x5dc（对应 task->pi_waiters）：
+        +5cc mov x0,x25
+        +5d0 str x8,[x0,#24]!      ; node = x25+0x18（= waiter->pi_tree），pi_tree.pc = x8（树走下来的 parent）
+        +5d4 stp xzr,xzr,[x0,#8]
+        +5d8 str x0,[x11]
+        +5dc bl rb_insert_color_cached
+      ⇒ 这里的 parent 来自 **task->pi_waiters** 这棵树，不是我们的假锁。
+
+【2】实测（三种配置，全部 fault=0x8 或 +0x20）
+   · TREE_ROOT（fake_root.pc=0，buf+0x50）：     KP2045 fault=0x8
+   · TREE_ROOT + 假根自指（pc=self，p118=a4bf80c4）：KP2048 fault=0x8
+   · 关 LM_WAITER：                              KP2042/2043 直接回到 rb_erase_cached+0x20
+   ⇒ 说明 0x8 来自 ②（task->pi_waiters 那棵树），改 lock->waiters 的根没用。
+
+【3】rb_insert_color_cached+0x44 的机理（已确认）
+   +3c ldr x8,[x9]        ; x8 = parent->__rb_parent_color
+   +40 tbnz w8,#0,...     ; 红/黑
+   +44 ldr x10,[x8,#8]    ; ★ 读 [parent_parent + 8]；parent_parent==0 ⇒ fault 0x8
+★ 下一轮（A609）方向：把 `task->pi_waiters` 弄成自洽（或让它为空/有合法根）。
+   task->pi_waiters 在 task_struct 里是 rb_root_cached（rb_node + rb_leftmost），
+   而 task 是 g_task（我们用 perf 泄漏/ABS 指定）——可以考虑先用一次 leaf-zero 写把
+   task->pi_waiters.rb_node 清 0（+ 保持 leftmost=0），这样 ② 走空树分支、node->pc 被显式清零。
