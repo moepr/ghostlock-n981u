@@ -40,21 +40,23 @@ for A in $(seq 1 $MAX); do
     timeout 20 adb -s $DEV reboot >/dev/null 2>&1
     sleep 20
   fi
+  # ★A630: panic 后设备会短暂不可达 —— 必须先等它回来，否则 KP 拉不到（正是最关键的判据）
+  for _w in $(seq 1 30); do adb connect $DEV >/dev/null 2>&1
+    POK=$(timeout 6 adb -s $DEV shell 'cut -d. -f1 /proc/uptime' 2>/dev/null|tr -d '\r')
+    [ -n "$POK" ] && break; sleep 10; done
   N=$(timeout 12 adb -s $DEV shell 'ls -t /data/log/dumpstate_lastkmsg_*_KP.log.gz 2>/dev/null|head -1'|tr -d '\r')
-  [ -n "$N" ] && { timeout 120 adb -s $DEV pull "$N" tmp/root/kp/ >/dev/null 2>&1
-    f=$(ls -t tmp/root/kp/*_KP.log.gz|head -1)
-    python3 - "$f" >> $LOG <<'PY'
-import sys,zipfile,re
-z=zipfile.ZipFile(sys.argv[1]); t=max((z.read(x) for x in z.namelist()),key=len).decode('utf-8','replace')
-t2=re.sub(r"<[0-9]+>\[\s*[\d.]+\]\s*","",t); t2=re.sub(r"\[\d+:\s*\S+:\d+\]","",t2)
-m=re.search(r"virtual address ([0-9a-f]+)",t); fa=m.group(1) if m else "none"
-i=t2.find("pc :")
-print("KP %s fault=%s %s"%(sys.argv[1].split("/")[-1][:44],fa,t2[i:i+30].replace("\n"," ") if i>0 else ""))
-wr=re.search(r"WnR = (\d)",t)
-if "dead0000" in fa:
-    print("\u2605\u2605\u2605 LANDED-fault-dead0000  \u2190 \u843d\u5730\u786e\u8ba4\uff08erase \u5df2\u6267\u884c\uff09")
-else:
-    print("not-landed (fault=%s WnR=%s)"%(fa, wr.group(1) if wr else "?"))
-PY
-  }
+  if [ -n "$N" ]; then
+    KB=$(basename "$N")
+    LAST=$(cat tmp/root/kp/.last_processed 2>/dev/null)
+    if [ "$KB" != "$LAST" ]; then
+      timeout 120 adb -s $DEV pull "$N" "tmp/root/kp/$KB" >/dev/null 2>&1
+      if [ -s "tmp/root/kp/$KB" ]; then
+        echo "$KB" > tmp/root/kp/.last_processed
+        python3 tmp/root/kp_verdict.py "tmp/root/kp/$KB" "$KB" 2>/dev/null | tee -a $LOG
+
+      fi
+    else
+      echo "kp=unchanged($KB)" >> $LOG
+    fi
+  fi
 done

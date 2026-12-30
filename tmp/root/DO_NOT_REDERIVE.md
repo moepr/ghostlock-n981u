@@ -9928,3 +9928,57 @@ KP2056  fault = 0000000051ad0017
     fault 含 dead0000 ⇒ "★★★ LANDED-fault-dead0000"；否则 "not-landed (fault=... WnR=...)"
 ★ 下一轮（A630）：累计 LANDED 次数，得到本机真实落地率；一旦出现 dead0000，
    立刻把 LAND_PROBE 换回 cred 靶（同一套几何，只改 buf+0x90），落地即提权。
+
+## A630（round 1269 补）★ chain 的 erase 用的是 x25=task->pi_blocked_on，而 BUG_ON 校验的是 leftmost —— 二者可以不是同一个节点
+```c
+【反汇编原文（rt_mutex_adjust_prio_chain，本机）】
++2ec  ldr x25,[x19,#2296]   ; 2296=0x8F8 = task->pi_blocked_on ⇒ x25 = 悬垂 waiter
++2f0  cbnz x25,+0x280       ; 非空 ⇒ 重试环
++2f4  b   +0x710            ; 空 ⇒ 退出
++2f8  ldr x8,[x21,#24]      ; x8 = lock->waiters.rb_leftmost        （x21 = lock）
++2fc  cbz x8,+0x314
++300  str x8,[sp]           ; top_waiter = leftmost
++304  ldr x8,[x8,#56]       ; leftmost->lock (+0x38)
++308  cmp x8,x21
++30c  b.eq +0x318           ; 通过
++310  b    +0x838           ; BUG_ON(leftmost->lock != lock)  ← 只校验 **leftmost**
++318  ldr x8,[x25]          ; 读 **x25** 的 __rb_parent_color
++31c  cmp x8,x25
++320  b.eq +0x338           ; pc==node ⇒ 跳过 erase
++324  add x1,x21,#0x10
++328  mov x0,x25            ; ★ erase 的 node = x25 = pi_blocked_on，不是 leftmost
++32c  bl  rb_erase_cached
+```
+⇒ **推断（高置信，待下一轮静态/实测确认）**：
+  被 erase 的节点是 `task->pi_blocked_on`，而一致性校验只针对 `lock->waiters.rb_leftmost`。
+  若二者不是同一节点（leftmost 通过校验、x25 却不是它），rb_erase 会拿 **未被打章的旧栈帧**
+  当节点 ⇒ 两个子指针都是陈旧值 ⇒ 正好崩在 `rb_erase_cached+0x20`（双子树路径首次解引用）。
+  这与 KP2080（rb_right=垃圾 0x9cff…6d7d）、KP2081（rb_right=0x204）**完全一致**。
+
+【对照：我们 stamp 里 buf+0x88=0 是**确定的**（LAND_PROBE/FAKE_CRED_LOW 分支显式清零，
+   且 stamp 长度 0x108 覆盖 0x88）。⇒ 被 erase 的节点上 rb_right≠0，
+   说明它不是我们盖章的那个 waiter 帧。
+
+★ 下一轮（A631）决定性实验（二选一，都很便宜）：
+  ① 把 buf+0x88（rb_right）改成**指向我们自己页内**的合法值（_bufa+0x100，页内已清零），
+     这样即使进双子树路径也只在我们页内走，不崩 ⇒ 能观察到"到底走没走到 +0x80 写"；
+  ② 或把 leftmost(buf+0x40) 与 pi_blocked_on 的关系钉死：用 G12_LM_FAKE 让 leftmost 指向
+     页内假节点，看崩点是否从 +0x20 变成 +0x80（=写路径）。
+
+## A630b 工程修补（本轮顺手做掉，避免继续丢判据）
+```
+【1】刷样本 panic 后**先等设备回来再拉 KP**（原来 panic 时 ping FAIL ⇒ 跳过重启块 ⇒ 拉 KP 时设备不可达
+    ⇒ N 为空 ⇒ 那条最关键的崩点判据直接丢失）。已实测：补拉回 KP2080/2081/2079 三条并裁决成功。
+【2】新增 tmp/root/kp_verdict.py：输出 KP 名/fault/WnR/pc，并写 LAND_STATS（LANDED / notlanded）。
+【3】同一 KP 只裁决一次（tmp/root/kp/.last_processed），避免一次开机被重复统计。
+【4】★ 自己的 bug：所有"清理实例"循环写成 `P=run_credhack; pgrep -f "run_${P}\.sh"`
+    ⇒ 实际 pattern 是 `run_run_credhack.sh`，**从来没匹配到任何进程**。
+    这就是"重复刷样本实例"反复出现、把 /data/local/tmp/glfZ 换回旧二进制的真因。
+    正确写法：`pkill -9 -f 'run_credhack\.sh'`（且必须先杀旧实例再改脚本 —— 运行中的 bash 按字节偏移读脚本，
+    改文件会让旧实例读到错位内容）。
+【5】本机实测数据（LAND_STATS 前三行）：
+    notlanded 9cff7f69c1760d8d WnR=0 pc=rb_erase_cached+0x20   ← p129 探测器 run（03:51:56）
+    notlanded 0000000000000214 WnR=0 pc=rb_erase_cached+0x20   ← p129 探测器 run（03:55:12）
+    notlanded 0000000000000000 WnR=0 pc=_raw_spin_trylock+0x1c ← 旧配置
+    ⇒ 探测器已工作：两轮都"挂了但 fault≠dead0000" = 落地到了别的节点/别的路径，不是我们的写。
+```

@@ -75689,3 +75689,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 探测器首轮：KP2080 fault=9cff7f69c1760d8d pc=rb_erase_cached+0x20 ⇒ 双子树路径，未落地。
 - 检索到 ares 的崩点判据表（外部参考），我们已有更强的 fault address 证据。
 - 刷样本已切 p129+LAND_PROBE，KP 判定加 LANDED/not-landed 裁决行。
+
+## round 1269 补（A630）
+- 反汇编确认：chain 的 erase node = x25 = task->pi_blocked_on(0x8F8)，BUG_ON 只校验 leftmost ⇒ 二者可不同。
+  这解释了 KP2080/2081 崩在 rb_erase_cached+0x20（双子树）：被 erase 的节点不是我们盖章的帧。
+- 刷样本 panic 后先等设备回来再拉 KP（原来会丢最关键的判据）；新增 kp_verdict.py + LAND_STATS + 去重。
+- 修自己的 bug：清理实例用 `P=run_credhack` 拼成 `run_run_credhack.sh`，从来没杀到进程（重复实例真因）。
