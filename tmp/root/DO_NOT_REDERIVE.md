@@ -6597,3 +6597,28 @@ p35 = 524285b52a4ba2496da320e76ec43830（mirror.owner 固定 init_task，mirror 
 ⇒ 下一步（A493）：从 KP 的寄存器/Call trace 提取 pc 的绝对地址，
    或用设备 /proc/kallsyms 取 rt_mutex_adjust_prio_chain 的运行地址 + 0x2d4，
    再对照 tmp/root/kernel_extract/kernel.bin 反汇编，确认 +0x2d4 的真身
+
+## A493（round 1163）★★★ 用设备自己的反汇编定位 BUG：条件是 *(lock->owner + 0x38) != lock
+```
+关键资产：tmp/root/kernel_extract/ch.s = **设备内核** rt_mutex_adjust_prio_chain 的反汇编（含符号名）
+  基址 ffffff8008146ca8；函数内 121 处符号引用
+反汇编（设备）：
+  +0x2cc: bl  _raw_spin_trylock            ← lr = +0x2d4（回填）
+  +0x2d0: cbnz w0, +0x1d8
+  +0x2f4: ldr x8, [x21, #24]               ← *(lock+0x18) = owner
+  +0x2f8: cbz x8, +0x314
+  +0x2fc: str x8, [sp]
+  +0x300: ldr x8, [x8, #56]                ← *(owner+0x38)
+  +0x304: cmp x8, x21                      ← 与 lock 比较
+  +0x308: b.eq +0x318
+  +0x30c: b   +0x838                       ← 不等 ⇒ 跳 BUG 桩
+  +0x838: brk #0x800                      （全函数唯一 BUG 桩，只有 +0x30c 会跳来）
+  +0x314: ldr x8, [x25]                    ← *(waiter+0x00) = rb_parent_color
+  +0x318: cmp x8, x25                      ← 相当于 RB_EMPTY_NODE(waiter) 检查
+⇒ lr=+0x2d4 只是"最后一次 bl 的返回地址"（b 指令不写 lr），真正的崩点是 +0x30c
+⇒ BUG 条件：`*(lock->owner + 0x38) != lock`（x21 = lock = 我们的 mirror，KP 已证 x21=sb+0x3d30）
+⇒ 结合 KP（x19 = 堆上的 task_struct、x21 = mirror、x25 = waiter）：
+   我们要让 `*(mirror->owner + 0x38) == mirror` —— 也就是 **owner 指向的对象在 +0x38 处必须是 mirror 本身**
+   而 owner 是我们自己写的（A492 = init_task）⇒ 该条件必然不成立 ⇒ 必 BUG
+⇒ 下一步（A494）：确认这条断言的源码语义（4.19 里哪个函数用 owner+0x38 与 lock 比较），
+   据此反推 owner 应该填什么，或这条断言能否被完全绕开（例如让 owner=0 走 +0x2f8 的 cbz 分支）

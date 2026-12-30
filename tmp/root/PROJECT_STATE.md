@@ -74979,3 +74979,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - owner 固定 init_task + 空树 mirror（p35=524285b5）仍触发 rtmutex_common.h:60。
 - 排除三处布局嫌疑：DEBUG_RT_MUTEXES / DEBUG_SPINLOCK / PROVE_LOCKING 均未开，rt_mutex 偏移确认正确。
 - 障碍：本地 vmlinux 与设备不同源，+0x2d4 无法对；下一步用设备 kallsyms/kernel.bin 反汇编。
+
+## round 1163（A493）★★★
+- 找到设备内核反汇编 tmp/root/kernel_extract/ch.s，精确定位 BUG：+0x30c，条件 *(lock->owner+0x38) != lock。
+- lr=+0x2d4 只是 trylock 的回填地址，不是崩点（b 不写 lr）。
+- 下一步：确认该断言语义，或让 owner=0 走 cbz 分支绕开。
