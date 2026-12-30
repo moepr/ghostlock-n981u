@@ -9257,3 +9257,28 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
      · owner 保持 <=1（不设 OWNER_TASK）⇒ 期望 loop-head 从 +0x420 走 +0x7e4 退出
      · pc=0 走 leaf 返回，写 0 到 pi_blocked_on
    目标：设备存活 + marks 出现 fv 行（证明链被引导到正常返回）。
+
+## A607（round 1249）★ LM_WAITER 是承重件，不能关
+```
+【1】实验：NULL_PBO + 关掉 LM_WAITER + owner=0（三次）
+   三次全部崩，KP（原始）：
+     KP2042  fault=45da28fac2da8828  pc=rb_erase_cached+0x20
+     KP2043  fault=00715a050dea6808  pc=rb_erase_cached+0x20
+   ⇒ 关掉 LM_WAITER 后，erase 立刻回到 +0x18/+0x1c/+0x20 那条"垃圾树"路（rb_right 非零→取后继→崩）。
+   ⇒ **LM_WAITER=1 会把 erase 导到 leftmost==node 的分支（+0x64）**，绕开这条崩溃路。
+     它是承重的，不能为了"树字段自洽"就关掉。
+
+【2】由此得到的两条硬约束（互相冲突，需要别的手段调和）
+   · 要活着到 erase：必须 LM_WAITER=1（leftmost 指向 waiter 自身）
+   · 但 leftmost=waiter 又让后面的 requeue(insert) 树不自洽 → KP2040 的 rb_insert_color_cached+0x44
+
+【3】rb_insert_color_cached+0x44 的 fault=0x8
+   ⇒ 它在没有判空的情况下解引用 [parent+8]，parent = node->__rb_parent_color & ~3 = 0（我们 leaf-zero 用 pc=0）
+   ⇒ **requeue 路径天然要求 node->pc 指向一个有效 parent**，与 leaf-zero(pc=0) 互斥。
+
+【4】下一步（A608）要试的方向（按代价排序）
+   ① 让 requeue 不发生：调 waiter.prio / deadline 让它与 task 的不相等（rt_mutex_waiter_equal 判等才 requeue）
+      —— 可在 QEMU 里先试，不用赌重启；
+   ② 给 requeue 一条"合法 parent"：pc 指向我们伪造的 rb_node（在盖章页内），但那样 erase 就走非 leaf 分支，
+      需要同时满足 +0x88/+0x94 的读写（A605 已证这些地址在我们页内是安全的）；
+   ③ 用 QEMU supervisor（init_sup + /env.txt）先把 ①② 各扫几组，再上设备。

@@ -75557,3 +75557,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 实测：崩点从 chain+0x60c 挪到 rb_insert_color_cached+0x44（requeue 分支），说明引导生效但树的字段不一致。
 - chain 全反汇编落盘 tmp/root/chain_disasm.txt（含全部 bl 调用点与 +0x758 返回 0 路径）。
 - 下一步：NULL_PBO 与 LM_WAITER 解耦（关 LM_WAITER、owner<=1），让 requeue/退出路径的树字段自洽。
+
+## round 1249（A607）
+- 实验证明 LM_WAITER=1 是承重的：关掉后崩溃回到 rb_erase_cached+0x20（垃圾树）。
+- 硬约束冲突：erase 要活必须 LM_WAITER=1，但 leftmost=waiter 会让 requeue 的 insert 崩（rb_insert_color_cached+0x44, fault 0x8）。
+- 结论：requeue 路径要求 node->pc 指向有效 parent，与 leaf-zero(pc=0) 互斥；下一步先试"让 requeue 不发生"（prio/deadline 不等）。
