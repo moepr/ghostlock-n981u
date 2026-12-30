@@ -8856,3 +8856,12 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    若能在该路径上让链干净返回，则"leaf-zero 写 cred->uid"立刻可用（只差 cred 地址）。
    cred 地址可由 A590 的启发式（滤掉 task 指针后）给出候选，但需先验证候选真假 ——
    可用 leaf-zero 写 cred 候选的 +4（若候选是假，写就会 fault 在候选地址，一轮即知）。
+
+【4】★ leaf-zero 在 rb_erase_cached 内部是"干净返回"（反汇编实测）
+   +0x7c ands x9,x10,#~3
+   +0x80 str  x10,[x8]      ; pc(=0) 写到目标
+   +0x84 b.eq  +0x128       ; pc==0 ⇒ 跳
+   +0x128 str x8,[x1]       ; root->rb_node = 目标（x1 = lock+0x10 = 我们假锁的树槽，落在自家页）
+   +0x12c ret               ; **直接返回，不做再平衡、不碰 parent**
+   ⇒ 所以"写之后 hang"不可能在 erase 内部，只能在 **链的 requeue/循环段**（+0x330 之后）。
+   ⇒ 这也解释了为什么把目标换成未映射地址会立刻 fault（+0x80），而换成映射地址就 hang。
