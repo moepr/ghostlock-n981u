@@ -5837,3 +5837,16 @@ buf = 栈基+0x3c60
 ⇒ QEMU 端到端注入的性价比已很低；**判据 A 已由 A438 的直接调用验证**（rb_erase_cached 把
   0xdeadbeefcafe1234 写成 0），真机验证仍是唯一有效的下一步
 ```
+
+## A440（round 1122）CLEAN1 逐行复核（结论：布局正确）+ 一体化执行脚本
+```
+复核结果（gl12_c1q.c CLEAN1 分支实测行）：
+  mirror @ buf+0xD8 : wait_lock 0xD8 / rb_node 0xE0 = X / leftmost 0xE8 = X / owner 0xF0 = 0   ✓ 真实偏移
+  X      @ buf+0x30 : pc/.38 right/.40 left 全 0；task 0x60 = g_task；lock 0x68 = mirror；prio 0x70 = 200 ✓
+  waiter @ buf+0x80 : pc 0x80 = (cred+4-8)|RED；right 0x88 = 0（= gf_fmode 0）；left 0x90 = 0；
+                      task 0xB0 = g_task；lock 0xB8 = mirror；prio 0xC0 = 110；deadline 0xC8 = 0     ✓
+  区间：X 0x30..0x80 / waiter 0x80..0xD0 / mirror 0xD8..0xF8 ⇒ 两两不重叠；拷贝 264B=0x108 全覆盖 ✓
+  （唯一瑕疵：上一行注释仍写 "mirror @ buf+0xB0"，属过期注释，不影响代码）
+新增 tmp/root/run_all.sh：设备回来自动等待 → push+校验 md5 → 跑 3 次 → 读 marks 判 rq1/getuid →
+  崩则自动抓 KP 并判型（top_waiter / enqueue 慢路径 / 0x48 / softdog / DEFEX / RKP）
+```
