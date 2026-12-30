@@ -8888,3 +8888,39 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
   waiter.prio）都没能让链返回；跨 CPU 取证也被证明无效。下一步需要真正读懂
   rt_mutex_adjust_prio_chain 在 +0x330 之后那条循环的退出条件（逐条指令对照 4.19 源码），
   而不是继续试参数。
+
+## A592（round 1237）★★★ leftmost=waiter 让链返回；KP2012 证明 **task->cred 已被改成我们的假 cred**
+```
+【1】反汇编读出退出条件（关键）
+   +0x420  ldr x8,[x21,#32]      ; x21 = lock（我们的假锁）；[lock+0x20] = **owner**
+   +0x424  cmp x8,#1
+   +0x428  b.ls +0x7e4           ; owner<=1 ⇒ 走 +0x7e4
+   +0x7e4  ldr x8,[x21,#24]      ; lock->waiters.rb_leftmost（lock+0x18）
+   +0x7e8  cbz x8,+0x800
+   +0x7ec  ldr x10,[x8,#56]      ; leftmost->lock
+   +0x7f4  cmp x10,x21 ; b.eq    ; 必须 == lock，否则 brk(BUG)
+   +0x804  ldr x10,[sp] ; cmp x10,x9（top_task vs leftmost）
+   +0x810  cbz x8,+0x820
+   +0x814  ldr x9,[x8,#56]       ; leftmost->lock 再校验
+   +0x820  ldr x0,[x8,#48]       ; leftmost->task
+   +0x824  bl wake_up_process
+   +0x828  bl _raw_spin_unlock_irq ; +0x830 mov w20,wzr ; 返回
+   ⇒ 结论：把 `lock->waiters.rb_leftmost` 指向 **waiter 自身**，就能让链走 wake_up_process → unlock_irq → 返回。
+
+【2】实现 G12_LM_WAITER=1：buf+0x40（= lk+0x18 = leftmost）= waiter 地址（g_stack_base+0x3ce0）
+【3】★★★ 实测证据（KP2012，原始）
+   Unable to handle kernel NULL pointer dereference at 00000000000000a8
+   pc = put_cred+0xb4/0x118
+   lr = exit_creds+0x20/0x40
+   Process: glfZ (pid 14879)
+   ⇒ **进程正常走到退出路径，而 exit_creds 拿到的 cred 已经是我们的假 cred**
+   ⇒ 这是本项目第一次证明 task->cred 写入成功、且链已返回（不再是 hang）。
+
+【4】marks 为什么没有后续行
+   cred 被换成假 cred（uid 0 但 security/user_ns 是 0）后，mark() 的 open/write 走 SELinux 检查
+   ⇒ 被拒 ⇒ 静默失败。所以**必须改用外部观察**：adb 读 /proc/<pid>/status 的 Uid 行。
+【5】本轮末尾后台起进程时设备已离线（上一次 KP2012 的重启未完成），未能取到 /proc。
+★ 下一轮（A593）：
+   ① 等设备恢复 → 后台起 glf（nohup，不套 timeout）→ 立刻用 adb 轮询 /proc/<pid>/status；
+   ② 判据：出现 `Uid:	0	0	0	0`；
+   ③ 若进程退得太快，把 main/触发线程都改成死循环 park（不退出），争取 1-2 秒的观察窗口。

@@ -75478,3 +75478,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - main pin 到 CPU3 做跨 CPU 取证也失败：连 fv 行都没出现 ⇒ 挂死会连带堵死取证通道（mark 的文件 IO）。
 - 修掉 stage7.sh 里重复的开关键。
 - 结论：必须读懂 +0x330 之后循环的退出条件，而不是继续试参数。
+
+## round 1237（A592）★★★
+- 反汇编读出链的退出条件：owner<=1 时走 +0x7e4，leftmost 必须指向 waiter 自身且 leftmost->lock==lock。
+- 实现 G12_LM_WAITER（leftmost=waiter）。
+- KP2012：pc=put_cred+0xb4 / lr=exit_creds，进程正常退出时用的已是假 cred
+  ⇒ **task->cred 写入成功、链已返回**（本项目首次）。
+- marks 后续缺失原因：假 cred 下 mark 的 open/write 被 SELinux 拒 ⇒ 改用外部 /proc 观察。
