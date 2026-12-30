@@ -75586,3 +75586,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 检索到三星同平台经验（SM-S9380）：写窗口由「开机后等待时长」决定，<60s 必失败，120s 后稳定。
 - 我们此前一直 uptime 20-50s 就开跑 ⇒ 落在必失败区间，这解释了最近的 stamp-loss 崩溃。
 - run_credhack.sh 新增 MINUP=130 门并重启；后台 pid 见下。
+
+## round 1254（A612）
+- 检索 NebuSec 原文："primitive 触发后内核正常返回、不崩溃" ⇒ 我们的"写后必崩"是字段问题。
+- 依据 rtmutex.c 的 requeue 结构：leftmost 指向 waiter 会导致必然做 pi 插入（+0x5dc，fault 0x8）；
+  改成 leftmost → 页内另一个假节点（buf+0x50）可跳过该分支，同时保留 erase 的写入。
+- 实现 G12_LM_FAKE（p121=42ce65e9），刷样本已切到 CREDHACK+LM_FAKE+TREE_ROOT，等设备回来验证。

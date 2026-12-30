@@ -9423,3 +9423,32 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
    run_credhack.sh 加 MINUP 门（默认 130 秒）：wait_dev 要求 uptime > MINUP 才跑
    日志里每轮记录 MINUP，便于对照
 ★ 下一轮：观察 MINUP=130 下的落地率是否显著改善（这是有出处、可量化的一次参数变更）。
+
+## A612（round 1254）★ 原始研究的一句话 + 一个可检验的新假设（避开 pi 插入）
+来源：NebuSec IonStack Part II（https://nebusec.ai/research/ionstack-part-2）
+
+```
+【1】★ 原文关键句
+   "Several pointer dereferences and integrity checks run before the primitive fires;
+    afterwards the kernel returns normally, no crash."
+   ⇒ 按设计**写完内核是正常返回的**，我们"写后必崩"是字段配错，不是必然。
+
+【2】按 rtmutex.c 的 requeue 结构（Gleixner 版，4.19 同构）：
+   if (requeue) { rt_mutex_dequeue(lock, waiter); waiter->prio = task->prio; rt_mutex_enqueue(lock, waiter); }
+   ...
+   if (requeue) {
+       if (waiter == rt_mutex_top_waiter(lock)) {
+           rt_mutex_dequeue_pi(task, prerequeue_top_waiter);
+           rt_mutex_enqueue_pi(task, waiter);          ← chain+0x5dc 的插入（我们崩在这）
+           __rt_mutex_adjust_prio(task);
+       } else if (prerequeue_top_waiter == waiter) { ... }
+   }
+   ⇒ 我们把 leftmost 设成 waiter 自身（LM_WAITER）之后，
+     requeue 完 waiter 就是 top_waiter(lock) ⇒ 必然进第一个分支 ⇒ 必然做 pi 插入。
+   ⇒ 反过来：让 leftmost 指向**另一个**假节点（页内 buf+0x50），则
+     prerequeue_top = top = 假节点，两个分支都不成立 ⇒ **跳过 pi 插入**；
+     而 erase 仍走 +0x78 分支完成写入（right==0）。
+
+【3】实现：p121 = 42ce65e9，新增 G12_LM_FAKE=1（lk+0x18 = buf+0x50，配合 G12_TREE_ROOT=1）
+   刷样本配置切到：CREDHACK=init_cred + LM_FAKE + TREE_ROOT + CRED_REAL + MINUP=130
+★ 设备当前离线（ping FAIL），脚本在等；回来后首轮就是对这条假设的检验。
