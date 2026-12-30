@@ -1749,7 +1749,8 @@ static void stamp_waiter(void)
         { int _rep = getenv("G12_SPRAY_REP") ? atoi(getenv("G12_SPRAY_REP")) : 3; int _k;
           for (_k = 0; _k < _rep; _k++) {
               struct timeval tv0; tv0.tv_sec = 0; tv0.tv_usec = 0;
-              long r = syscall(SYS_pselect6, (int)nfds, fs, fs + szf, fs + 2 * szf, &tv0, (void *)0);
+              long r = syscall(SYS_pselect6, (int)nfds, fs, fs + szf,
+                               getenv("G12_PS_EXP_OUTP") ? fs + szf : fs + 2 * szf, &tv0, (void *)0);   /* ★A506 */
               g_stamp_ret = (r < 0) ? -errno : (int)r; g_stamp_errno = errno;
           } }
         g_fx2_bits = bits; g_fx2_cred = child; g_fx_bits = bits;
