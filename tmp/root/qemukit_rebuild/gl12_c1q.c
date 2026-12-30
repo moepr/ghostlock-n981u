@@ -2783,8 +2783,17 @@ static void *w_thr(void *a)
     int r;
     (void)a;
     g_tid_w = tid_of();
+    /* ★A536: 栈基外部注入（用于 QEMU 台架：guest 里 perf leak 不可用）。
+     * 放在 w_thr 最前面，保证与 leak 成功与否无关；设置后跳过 leak。 */
+    if (getenv("G12_SB_ABS")) {
+        uint64_t _sb0 = (uint64_t)strtoull(getenv("G12_SB_ABS"), NULL, 0);
+        if (_sb0 && !(_sb0 & 0x3fffULL)) {
+            g_stack_base = _sb0; g_e_est = _sb0 + 0x3c38;
+            { char _m[96]; snprintf(_m, sizeof _m, "sb-abs(w_thr)=%llx", (unsigned long long)_sb0); mark(_m); }
+        } else mark("sb-abs rejected(not 16K aligned)");
+    }
     pin_cpu(getenv("G12_W_CPU") ? atoi(getenv("G12_W_CPU")) : 4);
-    if (!getenv("G12_SKIP_LEAK")) {
+    if (!getenv("G12_SKIP_LEAK") && !getenv("G12_SB_ABS")) {
         if (getenv("G12_LEAK_VERIFY")) leak_own_stack_verify();   /* ★A330: 双次一致才采用 */
         else leak_own_stack();
         {   /* ★A344: 把泄漏结果落到 /sdcard（重启不清），便于与 KP 里的 x3(=bits+0x50) 对照 */

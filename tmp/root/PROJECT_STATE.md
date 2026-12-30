@@ -75189,3 +75189,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 逐字段核对当前几何：fs+0x00=0（lk 首字）、fs+0x08=毒、fs+0x18=0（leftmost 落点）、fs+0x40=lk 全部存活
   ⇒ 应能走到 +0x32c 的 rb_erase_cached 并解引用毒 parent。
 - 设备仍 OFFLINE，等物理重启后执行 a535-device。
+
+## round 1199（A536/A537）
+- G12_SB_ABS 注入点前移到 w_thr 开头并跳过 leak（p55=ac776ae2）。
+- QEMU 端到端台架判定不可行：gl12 的 current 泄漏在 guest 里无限重试（n=14563 in_func=0），
+  core_sys_select 断点零命中；设备二进制无法在 QEMU 跑通整链。
+- QEMU 仍可用于单点测量（A534 的 stack_fds=base+0x3cc8）。判据 A 只能等设备恢复。

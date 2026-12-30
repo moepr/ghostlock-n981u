@@ -7588,3 +7588,29 @@ ENVS 变更：G12_W_TIMEOUT_MS=3000 → **30000**；G12_PS_LK_INITPI 移除 → 
    → +0x324 (x1=lk+0x10) → +0x32c bl rb_erase_cached(waiter, &lk->waiters)
    → rb_erase 读 node->__rb_parent_color=毒 ⇒ 解引用 0xdeadc0d6 ⇒ **KP 出现该地址 = 判据 A**
 ★ 这也解释了 A503 为什么 0xdead0000 哨兵能生效（它落在 out 块，未被清）。
+
+## A536（round 1199）G12_SB_ABS 注入点前移到 w_thr 开头（p55），并跳过 leak
+```
+问题：上一版 G12_SB_ABS 的注入写在 leak_own_stack_verify() 内部（bestc>=2 分支），
+      QEMU 里 perf leak 永远失败 ⇒ 注入不生效 ⇒ 喷涂早退，core_sys_select 断点一次没命中。
+修法：在 w_thr 最前面（g_tid_w = tid_of(); 之后）无条件处理 G12_SB_ABS（要求 16K 对齐），
+      并把 leak 条件改成 if (!G12_SKIP_LEAK && !G12_SB_ABS) ⇒ 注入时不再走 leak。
+p55 = ac776ae267474ef4e60ff4095beba03f
+```
+
+## A537（round 1199）★ QEMU 端到端台架不可行：gl12 的 current 泄漏在 guest 里死循环
+```
+台架：/root/glqemu/launcher.c 作为 /init（setenv 一组 G12_* 后 execve("/glf")），
+      /glf = 设备二进制 p55；QEMU 加 -s -S，gdb 断 core_sys_select 等喷涂那一刻。
+实跑原始输出（guest 控制台）：
+  [!] current v4 failed (n=14563 in_func=0 best=0)
+  [!] current leak failed (n=14563 in_func=0 best=0)
+  [!] current v4 failed … current leak failed …（反复重复 4+ 轮）
+  gdb：core_sys_select 断点 **零命中**（等了 240s）
+⇒ gl12 在进入 exploit 主流程前要先泄漏 `current`（__schedule 的 x25 多数票），
+  该泄漏在 QEMU guest 里 100% 失败（in_func=0），代码处在**无限重试**里，永远到不了 pselect。
+⇒ 结论：**设备二进制无法在 QEMU 里端到端跑通**（除非把这一步也移植/旁路）。
+   QEMU 侧目前只能用于"单点测量"（如 A534 的 stack_fds 偏移，用自写最小 guest），
+   不能用来验证整条链。
+⇒ 因此判据 A 的设备侧验证只能等 192.168.31.142 物理重启后跑 a535-device。
+（附带：这也说明 exploit 的 early stage 与设备内核强耦合，QEMU 复现价值有限。）
