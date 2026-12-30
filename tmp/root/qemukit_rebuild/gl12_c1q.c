@@ -2583,7 +2583,13 @@ static void *w_thr(void *a)
         const char *_tm = getenv("G12_W_TIMEOUT_MS");
         if (_tm && _tm[0]) {
             long _ms = strtol(_tm, NULL, 0);
-            _ts.tv_sec = _ms / 1000; _ts.tv_nsec = (_ms % 1000) * 1000000L;
+            if (getenv("G12_W_TIMEOUT_ABS")) {          /* ★A425: 绝对时刻（本路径按绝对解释） */
+                clock_gettime(CLOCK_REALTIME, &_ts);
+                _ts.tv_sec += _ms / 1000; _ts.tv_nsec += (_ms % 1000) * 1000000L;
+                if (_ts.tv_nsec >= 1000000000L) { _ts.tv_sec++; _ts.tv_nsec -= 1000000000L; }
+            } else {
+                _ts.tv_sec = _ms / 1000; _ts.tv_nsec = (_ms % 1000) * 1000000L;
+            }
             r = fut(&fs->L2, FUTEX_WAIT_REQUEUE_PI | FUTEX_PRIVATE_FLAG, 0, &_ts, &fs->L, 0);
         } else {
             if (getenv("G12_SIG_KILL")) {           /* ★A190: 预先装 SIGUSR2 handler，供 main 打断 futex */

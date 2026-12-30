@@ -5613,3 +5613,27 @@ requeue 的 rb_insert_color_cached 还需要一个「假节点 X」(parent/left/
    ⇒ 需改成 clock_gettime(CLOCK_REALTIME) + N ms 的绝对时间
 ⇒ 累计：超时构型已连续 3 轮共 9 次运行、设备 9/9 存活（不再崩），这是本轮最大的稳定性收获
 ```
+
+## A425–A426（round 1109）★ 0x48 = waiter.deadline ⇒ 证明是 less(waiter, NULL)
+
+### A425 timeout 必须是绝对时刻（相对写法会被立即判过期）
+```
+新增 G12_W_TIMEOUT_ABS=1 ⇒ clock_gettime(CLOCK_REALTIME) + N ms
+对照（同 delay=50）：
+  相对写法：rq1=0 w_ret=-110 dtw=50  cal-noack r1-failed（W 一进 futex 就超时，requeue 空转）
+  绝对写法：设备直接崩（说明 W 真的等住了，requeue 真的处理了 waiter）⇒ 行为发生质变
+```
+
+### A426 ★ 崩溃地址 0x48 的精确含义（本轮最重要的一条）
+```
+KP1866: Unable to handle kernel NULL pointer dereference at virtual address 0000000000000048
+        Internal error: Oops: 96000047 [#1]   (Process glfZ:15396)
+已知 arm64 4.19 的 struct rt_mutex_waiter 布局（A-记录）：
+  tree@0x00  pi_tree@0x18  task@0x30  lock@0x38  prio@0x40  **deadline@0x48**
+⇒ 0x48 = waiter->deadline ⇒ 崩在 rt_mutex_waiter_less(waiter, top_waiter) 且 top_waiter == NULL
+   源码：if (left->prio < right->prio) … return left->deadline < right->deadline;  ⇒ 读 NULL+0x48
+⇒ 也就是说：mirror 的 leftmost **必须指向一个可读假节点 X**（至少 X->prio/X->deadline 可读），
+   并且 top_waiter 检查还要 X->lock == mirror
+⇒ 而受控区 120B = waiter(80) + mirror(40) 已经占满，**放不下 X**（X 至少 0x50B）
+⇒ 这是 pselect 载体的终局：requeue 需要 X，X 需要空间，空间不存在
+```

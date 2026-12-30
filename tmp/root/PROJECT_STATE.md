@@ -74775,3 +74775,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 实测 rq1 仍为 0、w_ret=-110 且 dtw=20 ⇒ W 在 20ms 内就 ETIMEDOUT ⇒ timeout 被按绝对时刻解释（推断）。
 - 稳定性收获：超时构型连续 3 轮共 9 次运行，设备 9/9 存活。
 - 下一步：timespec 改用 CLOCK_REALTIME now + N ms（绝对），使 requeue 能撞上等待窗口并触发 -EDEADLK。
+
+## round 1109（A425–A426）
+- timeout 必须是绝对时刻：相对写法 ⇒ W 一进 futex 就超时（dtw=delay、rq1=0、cal-noack）；
+  改绝对（G12_W_TIMEOUT_ABS=1）后 W 真正等待，requeue 真正处理 waiter，随即崩在 0x48。
+- ★ 0x48 = rt_mutex_waiter.deadline ⇒ 证明崩点是 rt_mutex_waiter_less(waiter, top_waiter=NULL)，
+  即 mirror 的 leftmost 必须指向可读假节点 X，且 X->lock 必须等于 mirror。
+- 受控区 120B 已被 waiter+mirror 占满，无法容纳 X ⇒ **pselect 载体终局**，必须换 MCAST 264B。
