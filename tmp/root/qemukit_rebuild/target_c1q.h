@@ -70,6 +70,19 @@ extern int g_soff_base;
  *   ⇒ 设备 WAITER_DEPTH = 0x3ce0 已从"三次抽样"升级为"全量统计"，
  *     对应 pselect 载体：bits(G12_BUF_OFF) = 0x3cd8，waiter = bits + 0x08 = 栈基 + 0x3ce0。
  *   ⇒ 期间一度改用 0x3c60 是错的（那只是某次 X25 被 +0x60c 的 ldr x25,[x8,#56] 覆盖后的值）。
+ *
+ * ── A600（round 1241）R3 复测（wdrun.sh + wdepth.py，QEMU fidelity, nokaslr）──
+ * 原始输出：
+ *   offsets tasks=0x348 stack=0x20 pi_blocked_on=0x6e8
+ *   CHAIN task=0xffff80007a95a7c0 stack=0xffff00000bd68000 pbo=0xffff00000bd6bc38 DELTA=0x3c38
+ *   CHAIN task=0xffff80007a958000 stack=0xffff00000b330000 pbo=0xffff00000b333c38 DELTA=0x3c38
+ *   CHAIN task=0xffff80007b0f6a00 stack=0xffff00000ba50000 pbo=0xffff00000ba53c38 DELTA=0x3c38
+ * ⇒ QEMU 侧 WAITER_DEPTH 再次确认为 0x3c38（4 个任务全部一致）。
+ * ⇒ 设备侧仍为 0x3ce0（A533 的 30/30 KP 统计）；两者差 0xA8，属"设备用户态/内核栈帧差"，
+ *   不要混用：跨环境跑必须显式给 G12_WAITER_OFF。
+ * ★A600 另一条更正：QEMU guest 的 init 本来就是 uid=0，
+ *   所以历史上 initrd_mid2b 日志里的 "[after write] uid=0 ... we are root"
+ *   **不能**作为"cred 写入成功"的证据（前后都是 0）。要验证必须用 gdb 读内存比对。
  * 注意：**设备实测是 0x3ce0**（KP1602/1613/1616 的 x0 三次确认），
  *      说明设备与该 QEMU 构建的帧深不同，设备侧仍需用 0x3ce0。
  */

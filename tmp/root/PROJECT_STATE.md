@@ -75504,3 +75504,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 G12_CRED_REAL=1（p115=62d186ce），可在 0x7f0/0x7f8 之间切换写目标。
 - run_cred.sh 改为 cred / real_cred / STAMP_PATTERN 三轮轮换，并在 real_cred 轮直接轮询 /proc Uid。
 - 设备仍 ping FAIL，脚本常驻等待。
+
+## round 1241（A600）
+- R3 复测完成：QEMU WAITER_DEPTH=0x3c38（4/4 一致），设备 0x3ce0；已写回 target_c1q.h。
+- 更正历史误判：QEMU guest 本身就是 uid=0，initrd_mid2b 的 "we are root" 不能作为 cred 写入证据。
+- 新建 QEMU 参数化试验台：init_env（读 /proc/cmdline）、qrun_env.sh、qrun_land.sh + land.py（断点改到 do_ip_setsockopt）。
+- 设备仍 ping FAIL。

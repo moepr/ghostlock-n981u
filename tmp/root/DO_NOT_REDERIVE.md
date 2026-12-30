@@ -9036,3 +9036,34 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    · 判据 B 的"进程内 getuid()==0" ⟺ 写 0x7f8 成功；
    · "/proc Uid: 0 0 0 0" ⟺ 写 0x7f0 成功（更强的外部证据，但不等于 getuid）。
    两条都要留证，不能混称。
+
+## A600（round 1241）R3 复测 + 一条历史误判更正 + QEMU 试验台脚本
+```
+【1】★ R3 规定动作已重做（wdrun.sh + wdepth.py，QEMU fidelity/nokaslr）
+   原始输出：
+     offsets tasks=0x348 stack=0x20 pi_blocked_on=0x6e8
+     CHAIN task=0xffff80007a95a7c0 stack=0xffff00000bd68000 pbo=0xffff00000bd6bc38 DELTA=0x3c38
+     CHAIN task=0xffff80007a958000 stack=0xffff00000b330000 pbo=0xffff00000b333c38 DELTA=0x3c38
+     CHAIN task=0xffff80007b0f6a00 stack=0xffff00000ba50000 pbo=0xffff00000ba53c38 DELTA=0x3c38
+   ⇒ QEMU WAITER_DEPTH = 0x3c38（4/4）；设备 0x3ce0（A533 的 30/30 KP）。
+     已写回 tmp/root/qemukit_rebuild/target_c1q.h。
+
+【2】★★ 更正：QEMU 里的 "we are root" 不是证据
+   qrun_env.sh 跑我们的 p115，guest 日志第一行就是：
+     [start] uid=0 euid=0 gid=0 egid=0
+   ⇒ initramfs 的 init 以 uid 0 运行，历史上 initrd_mid2b 日志里的
+     "[after write] uid=0 euid=0 gid=0 egid=0 / [+] cred write landed, we are root"
+     **前后都是 0**，不能证明 cred 被改写。
+   ⇒ 在 QEMU 里验证写入必须用 gdb 读 task_struct 内存比对，不能用 uid。
+
+【3】新建的 QEMU 试验台（可复用，都在 186:/root/glqemu/）
+   · init_env.c → init_env：从 /proc/cmdline 解析所有 G12_* 并 setenv，再 exec /glf
+     ⇒ 以后跑实验只改 qemu -append，不必重编 launcher。
+   · qrun_env.sh "<append 参数>" [秒]：打包 init_env+glf.p115 直接跑，打印 guest 关键行。
+   · qrun_land.sh + land.py：-S 起、gdb 下断点、continue；断点打在
+     do_ip_setsockopt（264B copy_from_user 在这里，不在 ip_mc_source）与 rb_erase_cached，
+     目标是量出 "STAMPCOPY dst 与 ERASE node 的相对偏移"（即真实盖章几何）。
+
+【4】现状：QEMU 里 perf 泄漏不可用（无 PMU），我们的配置停在
+   "[!] current leak failed / current unavailable - cred-only path"，
+   盖章段没跑到 ⇒ 需要先用 SB_ABS/TASK_ABS 喂值才能继续；本轮到此为止。
