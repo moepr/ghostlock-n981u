@@ -74845,3 +74845,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - QEMU：真实 rt_mutex_adjust_prio_chain 走到了我们假 waiter 的 rb_erase_cached（ours=True）。
 - 关键修正：x2=orig_waiter / x3=orig_lock（之前传反）；owner 必须 >1（A443）。
 - 与 A438（直调 erase 把 target 写成 0）合并 ⇒ 写原语在"链路径"和"函数路径"上都已证实。
+
+## round 1128（A445）
+- ★ 真机首次跑到「链执行 + 副作用」：marks 显示 rq1=-35(EDEADLK)/w_ret=0/mjoin r=0，随后设备因
+  `__fput() for UDP file is not finished for 180 sec` panic。
+- 推断：A443 把 mirror.owner 设成 g_task ⇒ 链污染 main 的 pi_waiters ⇒ 退出时 __fput 死锁。
+- 修正方向：owner 必须指向 idle（init_task），不能是用户态 task；需要泄漏 init_task 地址。

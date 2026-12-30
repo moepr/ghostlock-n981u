@@ -5918,3 +5918,26 @@ QEMU 反汇编（rt_mutex_adjust_prio_chain）:
    ① pi_blocked_on≠0  ② waiter->lock==orig_lock  ③ orig_lock->owner>1（g_task/init_task）
    ④ task->pi_waiters≠0  ⑤ chwalk=FULL(1)
 ```
+
+## A445（round 1128）★★ 真机首次跑通到「链执行 + 副作用」：__fput UDP 死锁 180s
+```
+配置：glf.p8 = CLEAN1（MCAST 单载体）+ W_TIMEOUT_ABS + RQ_DELAY 50 + FX4_VERIFY
+marks（本次，设备 13:30 前后）：
+  …|rq1=-35 w_ret=0 w_retd=0 dt0=810 dtw=50|
+  stamp-pre off=0x80 lock=0xffffff800c5a8100 sb=0xffffff802926000|
+  mjoin r=0 errno=0 grp=0100ffef|
+  （到此为止：没有 trig-loop / 没有 fx4 getuid）
+KP1880 真实死因：
+  Kernel panic - not syncing: __fput() for UDP file is not finished for 180 sec.
+  work_pending+0x8/0x10
+  (sec_debug_update_restart_reason) reboot cmd : sec_debug_hw_reset
+⇒ 解读：
+  · rq1=-35（EDEADLK）+ w_ret=0 ⇒ PI 环成立、W 正常返回 ⇒ pi_blocked_on 悬垂（参考实现的构型）✓
+  · mjoin r=0 ⇒ MCAST 入组成功（A435 修正确实生效）✓
+  · 但没有任何 Oops / rtmutex_common / softdog ⇒ 不是链崩，而是**进程退出时 __fput(udp) 卡死 180s**
+⇒ 推断（与 A443 直接相关）：把 mirror.owner 设成 g_task（main）后，链对 main 做了
+  rt_mutex_dequeue_pi / enqueue_pi ⇒ **main 的 pi_waiters 树被污染** ⇒ main 退出时
+  __fput 抢 UDP socket 相关锁死锁 180s ⇒ panic
+⇒ 参考实现安全的原因：owner 指向 idle（init_task，恒在运行）⇒ pi 操作落在空树/无害对象上
+⇒ 修正方向：owner 必须指向 idle task（不是任何用户态 task）
+```
