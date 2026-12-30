@@ -1797,7 +1797,7 @@ static void stamp_waiter(void)
         /* ---- waiter 其余字段 ---- */
         *(uint64_t *)(fs + 0x38) = g_task;             /* ->task  */
         *(uint64_t *)(fs + 0x40) = lk;                 /* ->lock  */
-        *(uint32_t *)(fs + 0x48) = 110;                /* ->prio  （≠ task->prio 才能继续走链） */
+        *(uint32_t *)(fs + 0x48) = (uint32_t)(getenv("G12_FX1_PRIO") ? (int)strtol(getenv("G12_FX1_PRIO"), NULL, 0) : 110);   /* A416: prio 可配 */
         *(uint64_t *)(fs + 0x50) = 0;                  /* ->deadline */
         /* ---- 假 rt_mutex：若 lk 在 0xc0 则由 zero_fd_set 保证全零；这里只把 exp 区清 0 ---- */
         *(uint64_t *)(fs + 0x50) = 0;                  /* waiter->deadline / 也覆盖 exp[0] */

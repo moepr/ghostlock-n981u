@@ -74755,3 +74755,11 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 批量 CREDREL 10 次：3 ALIVE 但全部没有 getuid mark ⇒ 澄清：ALIVE = 喷涂未完成+未触发（假象）。
 - 至今仅 A403 见过一次「喷涂完成+触发+ALIVE」；CREDREL 版尚无。
 - 下轮：抓 CREDREL 崩的 KP，区分 top_waiter(时序) vs paging fault(parent 不可读)。
+
+## round 1105（A413–A417）
+- ★ CREDREL 崩型分离：leftmost=waiter ⇒ rb_insert_color_cached 慢路径野指针（但 erase/写已完成）；
+  leftmost=0 ⇒ top_waiter BUG。两者都通过不了 requeue。
+- ALIVE 的真正机制：waitms(g_w_stamped,3000) 超时 ⇒ return 2，根本不触发（代码 3179 行）。
+- 正解构型（既有注释 2373 行）：假节点 X@bits+0x30、X->prio=50 < waiter 110、root=X、X 为叶 ⇒
+  插入用我们控制的 X 作 parent，top_waiter 检查也通过。下轮实现。
+- 已加 G12_FX1_PRIO（m/n5 = c3832d9e…→最新 md5 见上）。

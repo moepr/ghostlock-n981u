@@ -5466,3 +5466,61 @@ rb_erase 的 __rb_change_child 会读 parent->rb_left 再决定写哪一侧
 下轮：抓 CREDREL 崩的 KP 区分是 rtmutex_common.h:60（时序）还是 paging fault（parent 不可读）
      若是后者 ⇒ 改用 parent 必然可读的落点（例如写 task_struct 内字段，或先写 cred+? 的邻域）
 ```
+
+## A413（round 1105）★ CREDREL 崩型变化：链已推进到 requeue 的树插入
+```
+PANIC: Oops PC:rb_insert_color_cached+0x44/0x148  LR:rt_mutex_adjust_prio_chain+0x3f0/0x858
+Unable to handle kernel NULL pointer dereference at virtual address 0000000000000048
+Internal error: Oops: 96000006 [#1] PREEMPT SMP   (Process glfZ, 另有 pid 9488 的页表信息)
+⇒ 与之前 `rtmutex_common.h:60 (top_waiter)` 不同的崩型：
+  链**已经越过 erase/top_waiter 检查**，走到 [7] 的 requeue（rt_mutex_enqueue → rb_insert_color_cached）
+⇒ 说明 FX1 喷涂确实生效、路径更深入；当前失败点是「假锁的树状态不自洽」
+   （假锁 lk=bits+0x50：rb_root.rb_node=bits+0x60=0、leftmost=bits+0x68=waiter，
+     但 rb_insert_color_cached 的插入需要 root/parent 一致，NULL+0x48 说明某处指针为 NULL）
+```
+
+## A414–A416（round 1105 末）★ 两个失败分支的机理已被完全分离
+
+### A414 「ALIVE 但无触发」的机制（代码级）
+```
+gl12_c1q.c:3179  if (!waitms(&g_w_stamped, 3000)) { stage_cleanup(g_fs); return 2; }
+⇒ W 在 3 秒内没完成喷涂 ⇒ main 直接 return 2，**根本不触发**
+⇒ 所以 try_* 脚本里的 ALIVE 大多属于这一类（marks 停在 fx1-verify mmap0，trig=0）
+⇒ 只有 CRASH 的那批才是"喷涂完成 + 触发 + 崩"，才是真正需要分析的实验
+```
+
+### A415 CREDREL 崩型对照（用 KP 实测）
+```
+leftmost = waiter（默认）：
+  KP1859  PANIC: Oops PC:rb_insert_color_cached+0x44/0x148 LR:rt_mutex_adjust_prio_chain+0x3f0/0x858
+          Unable to handle kernel NULL pointer dereference at virtual address 0x48
+  ⇒ 链已过 erase（= 我们的 rb_erase 写点已完成），卡在 requeue 的插入：leftmost 参数为 false ⇒ 走 __rb_insert 慢路径
+leftmost = 0（G12_FX1_L0=1）：
+  KP1862  PANIC: Oops - BUG PC:rt_mutex_adjust_prio_chain+0x838/0x858
+          kernel BUG at kernel/locking/rtmutex_common.h:60!
+  ⇒ 空树 ⇒ 插入走快速路径没问题，但 top_waiter 检查（w->lock != lock）不过
+```
+
+### A416 第三条路（下轮实现）
+```
+让 leftmost 指向"假节点 X"（已有 G12_FX1_X：X = bits+0x80，且 X->lock = *(X+0x38)=*(bits+0xb8)=fs[0x40]=假锁 ✓）
+再让 rt_mutex_waiter_less(waiter, X) 为真 ⇒ insert 的 leftmost 参数=true ⇒ 快速路径
+  less = (waiter->prio < top->prio)（4.19 用 prio/deadline）
+  X->prio = *(X+0x40) = *(bits+0xc0) = res_ex = 0
+  ⇒ 把 waiter->prio 设成 -1（0xffffffff）即可 ⇒ 需新增 G12_FX1_PRIO（现在写死 110）
+⇒ 同时满足：top_waiter 检查通过（X->lock == 假锁）+ insert 走快速路径
+```
+
+### A417 既有注释已给出正解构型（gl12_c1q.c:2373，之前分析过但没接线）
+```
+原注释：「X(fake waiter)@buf+0x30 : prio=50 < waiter 110 ⇒ 插到 X 右侧, leftmost 保持 X」
+⇒ 即：把假节点 X 放在 bits+0x30（out 组，用户数据可控），X->prio = 50 < waiter->prio = 110
+   让 lock->waiters.rb_node = X，X->rb_left/rb_right = NULL（叶节点），leftmost = X
+⇒ 这样 requeue 的插入从 X 开始比较：waiter(110) > X(50) ⇒ 插到 X 的右子树
+   慢路径也用**我们控制的 X** 作为 parent ⇒ 不会出现 A413 那种 NULL+0x48
+   同时 top_waiter 检查看的是 X->lock（= *(X+0x38) = fs+0x68 = 假锁 ✓）⇒ 通过
+⇒ 下轮实现：FX1 增加 G12_FX1_TREE=1 构型
+   bits+0x30: parent_color = 0（X 为根，红黑无关紧要，但要能通过 rb_is_black 判断）
+   bits+0x38: X->rb_right = 0
+   bits+0x40: X->rb_left  = 0   （注意 0x40 同时是 waiter->lock！冲突 ⇒ X 需挪位，见下）
+```
