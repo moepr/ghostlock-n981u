@@ -75099,3 +75099,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - erase 两条入口：(A) +0x45c leftmost==0 → +0x4f4；(B) +0x47c leftmost!=0 且 w->lock==mirror 且 x25==leftmost → +0x508。
 - 我们的配置正好满足 (B)，应到 +0x520 bl rb_erase_cached；若没到说明进不了 +0x420 前导块。
 - 下一步：求 +0x420 的前驱。
+
+## round 1186（A517）★
+- 修正：+0x420 是 enqueue(rb_insert_color_cached @+0x3ec) 之后的下一轮迭代入口，不是 erase 前导。
+- +0x4f4/+0x508/+0x520 的 erase 属于下一轮；第一轮 dequeue 位置待查。
+- 下一步：读 +0x22c..+0x3d0，找第一次 rb_erase 调用点。

@@ -7147,3 +7147,25 @@ erase 本体：
 ⇒ 若实测没到，说明根本进不了 +0x420 这个前导块 ⇒ 下一步（A517）求 +0x420 的前驱
    （注意 +0x420 与 +0x22c 段语义相似但不同：+0x22c 是 owner<=1 直接返回，
      +0x420 是 owner<=1 跳 +0x7e4 —— 两者是不同分支的同一检查）
+
+## A517（round 1186）★ 修正：+0x420 是"下一轮迭代"入口（enqueue 之后），不是 erase 前导
+```
+设备反汇编 +0x3d0..+0x420：
+  +3d4..+0x3ec: stp x8,xzr,[x25] / str xzr,[x25,#16] / str x25,[x12]
+                **bl rb_insert_color_cached**      ← **enqueue（重新插入）**
+  +3f0..+0x414: 引用计数递减（ldxr/stlxr/dmb）
+  +414 cbnz w9, **+0x420**                          ← 引用未归零 ⇒ 直接进 +0x420
+  +418..+0x41c: __put_task_struct
+  +420 ldr x8, [x21, #32]                           ← owner 检查
+  +424 cmp x8, #1 ; +428 b.ls +0x7e4
+  ...
+  +458 ldr x8,[x21,#24] ; +45c cbz x8,+0x4f4        ← leftmost==0 ⇒ erase 路径(A)
+  +47c b.eq +0x508                                  ← leftmost==waiter ⇒ erase 路径(B)
+  +520 bl rb_erase_cached                           ← erase
+⇒ 也就是说：**+0x420 属于"requeue 完成后的下一轮循环"**，
+   而 +0x4f4/+0x508/+0x520 这段 erase 是**下一轮**才可能执行的
+⇒ 那"第一轮"的 erase 在哪？两种可能：
+   (a) 第一轮里 requeue 分支不经过 +0x420，而是直接从 +0x22c 段走到另一处 dequeue
+   (b) 链的第一轮只做 follow（不 requeue），requeue 从第二轮才开始
+⇒ 下一步（A518）：把 +0x22c..+0x3d0 这段完整读一遍，找出第一次 rt_mutex_dequeue/rb_erase 的调用点
+   （在 +0x3d0 附近我们看到的是 enqueue，所以 dequeue 应在其之前）
