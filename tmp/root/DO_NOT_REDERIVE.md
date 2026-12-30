@@ -6435,3 +6435,22 @@ KP 文件：/data/log/dumpstate_lastkmsg_1893_20261230_153232_KP.log.gz（已拉
 ⇒ 下一步（A482）：在 D=500 窗口下跑**喷涂版**并开 G12_PS_MARK，
    拿到实测 bits/waiter/lk 三个值，与 sb（marks 里已有）对齐，
    确认 leftmost 指向的地址是否正好是 waiter 的 tree 起点（偏移错就必 BUG_ON）
+
+## A482–A486（round 1157）pselect 载体参数**首次实测确认**，并修掉两个记录 bug
+```
+p32 = 9e96aa8c9d6ea44763caa7ac257ef415（stage7：CLEAN_PS + PS_NFDS=320 + T2_DELAY=500 + PS_MARK）
+实测 marks（真机）：
+  stamp-pre off=0x80 lock=0xffffff8014730100 sb=0xffffff801473000
+  ps bits=ffffff8014733cd8 waiter=ffffff8014733ce0 lk=ffffff8014733d30 tgt=ffffff800ac30180 ret=117 L0=0
+⇒ 逐项核对（以 sb=…14730000 为基准）：
+   bits   = sb + 0x3cd8   ✓ 与 A131/A132/A133 的假设完全一致
+   waiter = sb + 0x3ce0   ✓（= bits + 0x08）
+   lk     = sb + 0x3d30   ✓（= bits + 0x58，mirror 起点）
+   tgt    = 0xffffff800ac30180（g_task + 0x800 = comm）
+   ret=117 ⇒ pselect 真的返回了就绪 fd 数（open 了 320 个 /dev/null）⇒ 三块位图确实被拷进内核栈
+⇒ **载体布局的地基被证实**：bits/waiter/lk 三个地址全部落在预测位置
+修掉的两个记录 bug（否则会一直误判）：
+  A483  g_task 由 main 在 3698 行才赋值，而 W 的 stamp 更早 ⇒ CLEAN_PS 分支必须 fallback: g_text+OFF_INIT_TASK
+  A486  G12_PS_MARK 原本排在 main 的 waitms(&g_w_stamped) **之前** ⇒ 读到的永远是 W 还没写的初值 0
+        （这就是前面几轮 "ps bits=0 waiter=0" 的真正原因，不是分支没执行）
+仍待查：p32 仍然 CRASH，但**不再是参数问题** —— 需要拉这一轮 KP 看崩点落在 +0x2d4(trylock) 还是 +0x838(BUG_ON)

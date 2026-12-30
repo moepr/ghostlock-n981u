@@ -74943,3 +74943,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - D=500 的 KP：NULL 解引用，lr=rt_mutex_adjust_prio_chain+0x2d4，调用链来自 main 的 sched_setattr。
 - 结论：main 触发确实进了链；lock=NULL 是因为本轮 SKIP_SPRAY（未喷涂）。
 - 下一步：D=500 窗口 + 喷涂版 + PS_MARK，验证 leftmost 与 waiter 起点是否对齐。
+
+## round 1157（A482-A486）★★ 载体参数实测确认
+- 实测：bits=sb+0x3cd8 / waiter=sb+0x3ce0 / lk=sb+0x3d30 / ret=117，与全部历史假设一致。
+- 修 bug：g_task 需 fallback（A483）；PS_MARK 必须在 waitms 之后（A486，之前一直读到 0）。
+- p32 仍 CRASH，但参数已确认无误，下一步拉 KP 定位崩点。
