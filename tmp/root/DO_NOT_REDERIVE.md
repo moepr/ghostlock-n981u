@@ -8245,3 +8245,59 @@ marks：ps-cred=ffffffc1ceb22dc0（g_task） mycred=0
 ★ 下一步（A569）：在 G12_CRED 分支里先起一条**死循环调 getuid 的线程**，
    再用 collect_tid(该 tid, …) 采样它（代码里已有 collect_tid 实现），
    命中窗口后即可拿到 cred；拿到后立刻走"写 0 到 cred+4"（parent=0 安全路径，指针不变不触 RKP）。
+
+## A570/A571（round 1216）★★★ 首次走完 erase 进入 requeue 的 rb_insert_color_cached；cred 泄漏改走启发式
+```
+【1】SELinux 路线封死：selinux_enforcing 在 RKP 只读页
+  设备 ch.s：sel_write_enforce @0xffffff8008514614 里
+      adrp x9, 0xffffff800a4e5000 <rkp_init_data>
+      ldr  w9, [x9, #512]        ⇒ 0xffffff800a4e5200 = selinux_enforcing（判定字段真身）
+  KP1959（WADDR=0xffffff800a4e5200）：
+      pc=rb_erase_cached+0xb8，fault=ffffff800a4e5200
+      +0xac `ldr x12,[x11]` 读该地址**成功**、+0xb8 `str x12,[x11]` 写时 fault
+      ⇒ **该页只读**（与 init_cred 0xffffff800a4e50d0 同属 rkp_init_data 保护区）
+  ⇒ "写 0 让 getenforce=Permissive" 这条路不可用（判据 B 只能靠 cred->uid=0）
+
+【2】槽位漂移是**每次运行随机**的（不是二进制决定）
+  同一个 p69 = 82c4ca77 三次运行：
+      KP1952 WADDR=0xdead0000 → pc=+0x80、fault=0xdead0000  （写 0 到目标，中票）
+      KP1958 lk=task+0x8e0    → pc=+0x304、fault=0x100000037（leftmost 垃圾）
+      KP1959 lk=waiter        → pc=+0xb8、 fault=a4e5200   （走进 +0x9c 分支）
+  ⇒ 精确几何不可依赖；只能"赌票 + 多试"
+
+【3】cred 泄漏：perf 窗口法彻底失败的原因搞清了
+  设备 __arm64_sys_getuid = 0xffffff80080d4bfc（syms.txt:1974）反汇编：
+      +0x00 mrs x8, sp_el0
+      +0x08 ldr x8,[x8,#2040]    ← x8 = task->cred
+      +0x10 ldr w8,[x8,#4]
+  ⇒ 正确窗口 0x54c08/0x54c0c；p73 已用此窗口，但 perf 用
+    PERF_COUNT_SW_CPU_CLOCK period=60，采样与 syscall 环路**相位锁定**：
+    p75 实测 [cred-dbg] 只有 5 个固定 ip（0x2430c/0x33900/0x4cd4dc/0x24770c/0x191a580），
+    从不落在 0x54c08 ⇒ hits=0。
+  对策（A570/A571，p76=996de413 / p77=31f4a54a）：
+    · leak_cred 加 G12_CRED_HEUR：窗口法失败时取"physmap、64 对齐、非页对齐"x8 的最频繁值（票数≥20）
+    · gu_thread 里每次 getuid 前做 0..63 次伪随机空转（G12_GU_SAMPLE=1 启用），打散采样相位；采样窗 3000ms
+  实测 marks：
+    p76: heur n=14563 nv=3 best=ffffffc1167b6ac0 votes=1410；ps-cred 与 mycred **相同**
+         ⇒ 那次采到的是 task 指针（mrs x8,sp_el0），不是 cred
+    p77: heur n=14563 nv=4 best=ffffffc1e7073d00 votes=1458 c0=ffffffc0319f1f00 x394
+         ps-cred=ffffffc0ebc62dc0 mycred=ffffffc1e7073d00 ⇒ **两者不同**，候选独立于 g_cur
+
+【4】★★★ p77 这轮第一次走完 erase 进入 requeue（KP1961）
+    pc  = rb_insert_color_cached+0x44/0x148
+    lr  = rt_mutex_adjust_prio_chain+0x3f0/0x858   ← +0x3ec 的 bl rb_insert_color_cached
+    fault = 0x8（NULL+8，rb_insert 里父节点为 NULL）
+    KP 里候选地址 e7073d04 出现 8 次、e7073d00 9 次
+    rt_mutex_adjust_prio_chain +0x3dc..+0x3f0：
+      +3dc mov x0,x25          ; x0 = waiter
+      +3e0 stp x8,xzr,[x25]    ; waiter[0]=x8(parent), waiter[8]=0
+      +3e4 str xzr,[x25,#16]
+      +3e8 str x25,[x12]       ; *rb_link = waiter
+      +3ec bl rb_insert_color_cached
+    ⇒ 说明：**erase 已经先跑过**（否则不会到 requeue），随后 requeue 插入崩了
+    ⇒ 若那次 erase 的 +0x80 写目标就是 mycred+4，则 cred->uid 已被写 0，只是随即 panic 丢失
+★ 下一轮（A572）两条腿，都只改一个值：
+   (a) 让 requeue 不发生：rtmutex.c 里 requeue 只在 `waiter->prio != task->prio` 时置位
+       ⇒ 设 G12_PS_PRIO=139（task->prio=139）并去掉 G12_PS_NO_PRIO，期望"进 erase 但不 requeue"；
+   (b) 或让 insert 有活父节点：预先把假锁 lk 的 waiters 树根写成 lk 自身（自环），使 rb_insert 有父节点。
+   判据：marks 出现 fx4 getuid=0，或 /proc/<pid>/status 的 Uid: 0 0 0 0。

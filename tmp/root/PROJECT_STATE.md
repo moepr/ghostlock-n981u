@@ -75344,3 +75344,12 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   leak_cred 里写死的是别的构建的 0x5cb94 系列 ⇒ 设备上必然采不到。
 - 已修窗口（p73=895fcdb6），但仍失败 ⇒ 剩余原因应是"采样期间没人调 getuid"。
 - 下一步：起一条死循环 getuid 线程 + collect_tid 采样它。
+
+## round 1216（A570/A571）★★★
+- selinux_enforcing（0xffffff800a4e5200）在 RKP 只读页：读成功、写 fault（KP1959）⇒ Permissive 路线封死。
+- 槽位漂移确认是"每次运行随机"（同 p69 三跑三样）⇒ 只能赌票重试。
+- perf 采样相位锁定是 leak_cred 失败主因；加 G12_CRED_HEUR + getuid 线程抖动（p77=31f4a54a），
+  heur 给出独立候选 mycred=ffffffc1e7073d00（votes=1458）。
+- p77 本轮第一次走完 erase 进入 requeue：KP1961 pc=rb_insert_color_cached+0x44、fault=0x8，
+  lr=rt_mutex_adjust_prio_chain+0x3f0 ⇒ erase 已执行，随后 requeue 插入崩。
+- 下一步：prio=139 抑制 requeue，或把假锁树根写成自环让 insert 有父节点。
