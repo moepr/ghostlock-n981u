@@ -10204,3 +10204,31 @@ KP2090 (04:31:15)：fault=0x8c8，栈：wake_up_process+0x1c → try_to_wake_up+
   落地后某个进程的 /proc/<pid>/comm 会变成指针字节乱码（GARBAGE-COMM，grinder 自动扫全盘）
   · 出现 ⇒ g_task 是真 task，pid 直接告诉我们它是谁（从而知道该改哪个来源）
   · 多次落地仍 0 次 ⇒ g_task 不是任何 task（伪值），要去修泄漏来源
+
+## A640（round 1271）comm 身份测试：样本量还不够，且出现一种新崩法
+```
+【comm 身份测试配置】p135=50dc9bb6 + FAKE_CRED_LOW + G12_TGT_REL=0x8b8 + LM_FAKE2 + TREE_ROOT
+  （写入值 = _bufa 指针字节 ⇒ 落地后某 task 的 comm 会变成非可打印 ⇒ grinder 全盘扫 /proc/*/comm）
+
+【已跑样本（原始裁决行）】
+  credhack1 04:53:46 → fv-first=2000 / Uid 2000 / fv-done nohit / reboot（无 KP，干净返回）
+  credhack2 04:56:39 → KP2095  fault=ffffff800a73c560 WnR=1 pc=queued_spin_lock_slowpath+0x104
+                        lr=_raw_spin_lock+0x78（Call trace 只有这一层，看不到调用者）
+                        ⇒ **新崩法**：写内核数据段地址 0xffffff800a73c560（.data/.bss 区）时触发
+  credhack3 04:59:49 → kp=unchanged（无新 KP）
+  credhack4 05:02:48 → KP2096  fault=0000000000000214 WnR=0 pc=rb_erase_cached+0x20（stamp-loss）
+  GARBAGE-COMM 命中数：**0**
+⇒ 目前 comm 靶只有 1 次干净返回 + 1 次新崩型，**不足以判定 g_task 身份**。
+
+【修正上一轮的措辞（避免过度声称）】
+  "LM_FAKE2 几何落地率 ≈ 2/3" 的依据只有 3 次样本（KP2091 LANDED、KP2092 LANDED、KP2093 notlanded）。
+  n=3 只能说"这套几何确实会落地，且可能比公开的 7%-17% 高"，**不能**当作稳定统计。
+  后续必须继续累计 LAND_STATS 才能给真实落地率。
+
+【KP2095 的两种可能（都待验证，不要当结论）】
+  ① g_task 指向的"task"其实不是 task_struct，而是一块别的内核对象 ⇒ 写 g_task+0x8b8 落到别的结构上，
+     造成某把锁被写坏 ⇒ 之后别的路径取锁时在 queued_spin_lock_slowpath 崩。
+  ② 写确实落在某个真 task 的 comm 上，但被写坏的是内核线程（comm 变化后 grinder 的扫描窗口没覆盖到）。
+  区分手段：把写入值改成**可打印魔数**（如 "AAAAAAA\0"），这样无论谁的 comm 被改，
+  都能用 ps/扫描直接看出来（比"非可打印"更不容易被误判/漏判）。← 下一轮先做这个。
+★ 下一轮（A641）：写入值改为可打印魔数（G12_COMM_MAGIC），comm 靶，仍用 LM_FAKE2 几何，累计样本。

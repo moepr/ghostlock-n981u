@@ -75732,3 +75732,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - KP2091 fault=dead0000 WnR=1 pc=rb_erase_cached+0x80 ⇒ cred 几何（LM_FAKE2+TREE_ROOT）在真机上确实落地。
 - 致命选择错误：getuid() 读 task->cred(0x7f8)，而我多轮用 CRED_REAL 写的是 real_cred(0x7f0) ⇒ 落地也不会变 uid。
 - 循环配置已改为靶=task->cred(0x7f8) + FAKE_CRED_LOW + LM_FAKE2 + TREE_ROOT（不带 CRED_REAL）。
+
+## round 1271（A639/A640）
+- 检索确认 getuid() 走 task->cred（kernel.org credentials 文档），A637 判断成立。
+- 落地率口径修正：LM_FAKE2 几何 n=3 里 2 次 LANDED，只能说"确实会落地"，不能当稳定统计。
+- comm 身份测试开跑（TGT_REL=0x8b8）：1 次干净返回、1 次新崩型（KP2095 queued_spin_lock_slowpath 写内核数据段）、
+  1 次 stamp-loss（KP2096），GARBAGE-COMM 仍 0 ⇒ 身份未定。
+- 下一轮把写入值改成可打印魔数，避免"非可打印"判据漏判/误判。

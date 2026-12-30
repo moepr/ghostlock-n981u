@@ -2903,9 +2903,13 @@ static void stamp_waiter(void)
                     ? ((uint64_t)g_task + (uint64_t)strtoull(getenv("G12_TGT_REL"), NULL, 0))
                     : ((uint64_t)g_task
                         + (getenv("G12_CRED_REAL") ? 0x7f0ULL : 0x7f8ULL));
-                { char _cb9[144]; snprintf(_cb9, sizeof _cb9, "fakecredlow cred=%llx tss=%llx tgt=%llx",
-                    (unsigned long long)_fakec, (unsigned long long)(_bufa + 0xF0UL),
-                    (unsigned long long)((uint64_t)g_task + (getenv("G12_CRED_REAL") ? 0x7f0ULL : 0x7f8ULL)));
+                { char _cb9[144];
+                  uint64_t _pt = getenv("G12_TGT_REL")
+                      ? ((uint64_t)g_task + (uint64_t)strtoull(getenv("G12_TGT_REL"), NULL, 0))
+                      : ((uint64_t)g_task + (getenv("G12_CRED_REAL") ? 0x7f0ULL : 0x7f8ULL));
+                  snprintf(_cb9, sizeof _cb9, "fakecredlow cred=%llx val=%llx tgt=%llx gtask=%llx",
+                    (unsigned long long)_fakec, (unsigned long long)_fakec,
+                    (unsigned long long)_pt, (unsigned long long)g_task);
                   mark(_cb9); }
             }
             /* ★A634: 假 leftmost 独立成块（对任意分支都生效）。KP2087 证明：链能整条走完，
