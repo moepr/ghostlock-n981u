@@ -2489,6 +2489,8 @@ static void stamp_waiter(void)
       g_stamp_errno = errno;
     }
     g_stamp_ret = (r < 0) ? -errno : r;
+    g_w_stamped = 1; __sync_synchronize();   /* ★A458: CLEAN1 也必须置位！否则 main 等 3 秒超时 → return 2
+                                              *          → 进程退出 → __fput(udp) 卡 180s → 内核 panic */
     /* ★2189b：这里原本还有两条 printf + fflush，全部删除。
      * 从此函数返回后 W 只做用户态自旋，绝不进内核。 */
 }

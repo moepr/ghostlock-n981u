@@ -6087,3 +6087,21 @@ stage1 判读：
   mirror.owner=g_task (>1) ⇒ 关卡③通过
 ⇒ 单 MCAST 载体在结构层面已无已知缺陷；剩余风险全在「时序命中」与「owner 语义副作用」
 ```
+
+## A458（round 1141）★★★ 真正的 __fput panic 根因：CLEAN1 分支忘了置 g_w_stamped
+```
+代码事实：stamp_waiter() 里除 CLEAN1 外的所有分支都以 `g_w_stamped = 1;` 结束；
+          CLEAN1 分支的结尾却是：
+            g_stamp_ret = (r < 0) ? -errno : r;
+            /* 注释说"从这里返回后 W 只做用户态自旋" */
+            }
+          ⇒ **没有置 g_w_stamped**
+main 侧（无条件）：if (!waitms(&g_w_stamped, 3000)) { …; stage_cleanup(g_fs); return 2; }
+⇒ CLEAN1 喷完后 main 干等 3 秒 → 超时 → return 2 → **进程退出**
+⇒ 退出路径 __fput(g_sock)（UDP）卡 180s → "Kernel panic: __fput() for UDP file is not finished for 180 sec"
+⇒ A445 把这条 panic 归因于 owner=g_task 污染 pi_waiters，**归因错了**；真凶是这个 false 退出
+修正：CLEAN1 分支末尾补 `g_w_stamped = 1; __sync_synchronize();`
+⇒ 预期效果：main 立即得到"喷涂完成"信号 → 马上触发 → 既修掉时序（不再在喷涂前触发），
+   又彻底消除 __fput panic 路径
+二进制 /tmp/root/bin/glf.p15  md5 见输出；三个脚本已切到 p15
+```
