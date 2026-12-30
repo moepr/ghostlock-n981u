@@ -75492,3 +75492,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 发现顺序 bug：uid 门必须在所有 mark 之前（p113=ea955793 已修）；命中 0 即冻结，外部读文件。
 - 认知修正：写原语位于 rt_mutex_adjust_pi 的 rb_erase_cached（不是 adjust_prio_chain），与 KP2015/2016 的 +0x20 崩溃同函数不同分支。
 - 当前瓶颈=落地率（未落地时会在 +0x20 走垃圾树崩机）。设备本轮末次崩溃后未自行恢复，需等待/断电。
+
+## round 1239（A596-A598）
+- 证明 rt_mutex_adjust_pi+0xa0 只是 chain 的返回地址；rb_erase_cached 逐条读通（+0x1c/+0x20 分叉、+0x80 写、+0x128 干净返回）。
+- G12_HIJACK2 不需要（copy_from_user 先于校验）。
+- 启用 G12_STAMP_PATTERN 落点标定；run_cred.sh 支持 T2_DELAY 轮换 + 每 4 轮标定 + 自动抓 KP 记 fault。
+- 设备仍未恢复（ping FAIL），脚本常驻等待。

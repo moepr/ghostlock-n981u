@@ -8967,3 +8967,46 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
       命中 0 ⇒ 立刻冻结（不再做任何系统调用，也不放行 W），交给外部读文件/读 /proc；
       只有 uid 未变时才 mark、才放行 W、才去读 /proc/status。
 ```
+
+## A596–A598（round 1239）rb_erase_cached 全解 + 落点标定工具上线
+```
+【1】★ rt_mutex_adjust_pi+0xa0 不是"另一个调用点"
+   反汇编 rt_mutex_adjust_pi：
+     +9c  bl rt_mutex_adjust_prio_chain
+     +a0  ldp x20,x19,[sp,#32]      ← 这正是**调用返回地址**
+   ⇒ 所有 "rt_mutex_adjust_pi+0xa0" 的栈帧都表示"崩在被调用的 chain 内部"，
+     和 adjust_prio_chain 是同一段代码，不存在第二条路径。
+
+【2】★ rb_erase_cached 逐条（设备 vmlinux.elf 原始反汇编）
+   +00  ldp x9,x8,[node,#8]     ; x9=node->rb_right, x8=node->rb_left
+   +04  adds x10,root,#8        ; &root->rb_leftmost（rb_root_cached）
+   +0c  ldr x11,[root+8]        ; leftmost
+   +10  cmp x11,node ; b.eq +0x64   ; leftmost==node ⇒ 走 cached-leftmost 分支
+   +18  cbz x8,+0x168           ; 无左子
+   +1c  cbz x9,+0x78            ; 无右子 ⇒ 我们那条路
+   +20  ldr x10,[x9,#16]        ; ★两子俱全时取后继 —— 未落地/字段错时崩在这里(KP2015/2016)
+   +78  ldr x10,[node]          ; pc
+   +7c  ands x9,x10,#~3         ; parent
+   +80  str x10,[x8]            ; ★原子写：pc → *(node->rb_left)
+   +84  b.eq +0x128             ; parent==0 ⇒ 干净返回（leaf-zero）
+   +88  ldr x10,[x9,#16]        ; pc≠0 ⇒ 读 fake_cred+0x10（在我们盖章页内，映射有效，不 fault）
+   +94  str x8,[x9,#8]          ; 再写 fake_cred+8（无害）
+   +98  ret
+   ⇒ 解释了 KP2012 为什么能"写成功且干净返回"：pc=假 cred 是映射地址。
+
+【3】G12_HIJACK2 其实不需要：MCAST 的 copy_from_user 在校验之前就完成，
+   buf+0x88=0（rb_right）照样落地；校验失败只影响返回值。
+
+【4】新工具：G12_STAMP_PATTERN=1 的落点标定（代码早已存在，本轮启用）
+   264B 全填 0x51AD0000+i（再修正 0x00/0x08/0x88 为合法 family/ifindex），
+   崩机后 fault ≈ 0x51AD00xx ⇒ 直接反解"哪个槽被当成指针"，
+   并可据此算出真实 buf↔waiter 偏移与所走分支。
+
+【5】刷样本脚本升级（tmp/root/run_cred.sh）
+   · 每轮轮换 T2_DELAY ∈ {500,300,700,500,400,900,500,250}
+   · 每 4 轮插一次 STAMP_PATTERN 标定轮
+   · 每轮开场自动抓上一轮留下的 KP 并记录 fault/pc
+   · 判据：gl_ev.bin 出现 0x47530000（uid=0）即停并留存 /proc 证据
+★ 现状：设备 ping 不通（连续崩溃后未自恢复），脚本在无人值守等待；
+   设备一旦回来就自动按上面的顺序跑，标定轮的 fault 会写进 cred_attempts.log。
+```
