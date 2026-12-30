@@ -9168,3 +9168,22 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    ⇒ 说明这套开关在 QEMU 里让链"安全地早退"，落地还需要别的东西（timing 或载体）。
 ★ 下一轮：用 /env.txt 版 supervisor 扫 T2_DELAY / SPRAY_LOOP / TRIG_N，
    判据 fv-HIT 或 /proc Uid=0（已降权，有效）。
+
+## A604（round 1246）设备侧 20 次尝试的全量统计（刷样本脚本原始日志）
+```
+attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
+
+崩溃签名分布（按 KP fault/pc）：
+  fault=0x214 / 0x21c     pc=rb_erase_cached+0x20   ← 多次（未落地，垃圾树）
+  fault=<随机堆地址>       pc=get_fs_type+0x1a8       ← 开机阶段 oops（与利用无关）
+  fault=000000744c510650  pc=try_to_take_rt_mutex+0x130 ← KP2024：把别人的 rt_mutex 搞坏
+  fault=none  pc=0x4057f0（用户态地址当 pc）           ← 一次异常样本，待分析
+
+★ 最关键的观察：两次 STAMP_PATTERN 标定轮（attempt 9 T2_DELAY=250、attempt 12 T2_DELAY=500）
+  的 KP fault 分别是 0x214 和 0x21c，**都不是 0x51AD00xx**
+  ⇒ 这两次跑里，waiter 节点字段**根本不是我们填的哨兵** ⇒ 印章没有落到 waiter 上。
+  ⇒ 与"落地率 1/3~1/2"的旧印象不一致；至少在 pattern 模式下，落到位的比例是 0/2。
+★ 下一步优先级调整：先解决"印章落点"，再谈命中率。
+   建议：把 pattern 模式做成**每一轮都跑**（而不是 1/4），连续 10 轮统计 fault 分布：
+     · 若全是 0x214/0x21c 这类小值 ⇒ 说明 buf 根本没到 waiter，需要重测几何（G12_BUF_OFF / WAITER_OFF / 载体）；
+     · 若出现 0x51AD00xx ⇒ 用索引反解偏移，直接修正 STAMP_OFF。

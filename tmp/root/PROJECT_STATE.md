@@ -75541,3 +75541,7 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 重要陷阱：qemu -append 超过约 500 字节会让 guest 静默不启动；已改为把环境写进 initramfs 的 /env.txt。
 - 全量设备开关在 QEMU 里不崩也不落地（4 次被 supervisor 杀掉）。
 - 设备期间短暂掉线后自行恢复；看门狗未误报（<10 分钟）。
+
+## round 1246 补充：设备侧统计
+- 20 次尝试，0 次 ev 命中；两次 STAMP_PATTERN 标定轮的 fault 是 0x214/0x21c（不是 0x51AD00xx）
+  ⇒ 这两次印章没落到 waiter；下一步改为每轮都跑 pattern，先锁定落点，再谈命中率。
