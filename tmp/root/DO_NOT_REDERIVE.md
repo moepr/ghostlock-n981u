@@ -6756,3 +6756,24 @@ KP1906：kernel BUG at rtmutex_common.h:60!
 ⇒ 下一步（A500）：**leftmost 哨兵**——把 fs+0x68 写成 0x42424242，
    若崩点变成 *(0x42424242+0x38)=0x4242427a 则说明落点正确、逻辑另有隐情；
    若现场仍逐字节不变，则证明 fs+0x68 根本没落到 bits+0x68（拷贝几何需要重测）
+
+## A500（round 1170）★★ leftmost 哨兵把崩点整个换掉了 ⇒ fs+0x68 会落盘，但它在 **exp 位图** 里
+```
+p40 = f7f924d6ab79f410952bcb0550e24ee1（G12_PS_LM_SENTINEL=0x42424242 写进 fs+0x68）
+真机 marks 正常（bits=ffffff8031113cd8 waiter=…bce0 lk=…bd28 ret=118）
+KP1907 崩点**完全不同**：
+  Unable to handle kernel NULL pointer dereference at virtual address **0000000000000048**
+  pc : queued_spin_lock_slowpath+0x104/0x298   lr : _raw_spin_lock+0x78/0x88
+  Code: 9240058c 8b0d0dcd 8b0c110c f85f81ad (f82c69a9)
+  且 "42424242" 在 KP 全文里**一次都没出现**
+⇒ 两个结论：
+  1) 哨兵**确实改变了行为** ⇒ fs+0x68 的内容确实进了内核栈（落点没问题，排除 A495~A499 的"落点可疑"）
+  2) 但新崩点发生在 **do_select 内部（queued_spin_lock_slowpath）**，不是我们的链
+⇒ 原因（重要约束，之前没意识到）：
+   pselect 的三块位图分别是 inp / outp / **exp**，第三块（fs[80..120]，含 fs+0x68）
+   是 **exp（异常 fd 集合）位图**，do_select 会把其中每个置位的 bit 当成一个 fd 去 poll。
+   我们往里面写指针之类的大数 = 点亮大量 bit ⇒ 内核去 poll 一堆 fd ⇒ 在 select 内部就出事
+⇒ 这解释了为什么 A495/A497/A499 三次改 third-block 字段"没有效果"：
+   那些值还没等到链读到，就已经在 do_select 阶段改变了 select 的行为或让现场崩在别处
+⇒ 修正方向（A501）：**第三块（exp）必须保持全 0**，所有指针类字段只能放在前两块（inp/outp，共 80 字节）
+   或者把 exp 参数改成 NULL 并不再用第三块

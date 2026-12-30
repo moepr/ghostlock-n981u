@@ -75014,3 +75014,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 自洽布局（rb_root=leftmost=waiter，p39=10da3792）完全无效：三次不同布局的 KP 现场逐字节相同。
 - 推断：+0x2f8 段读到的不是我们写的字段（落点可疑）。
 - 下一步：leftmost 哨兵 0x42424242 判定落点。
+
+## round 1170（A500）★★
+- leftmost 哨兵 0x42424242（p40=f7f924d6）→ 崩点变为 do_select 内部的 queued_spin_lock_slowpath(NULL+0x48)。
+- 证明 fs+0x68 确实落盘（排除"落点可疑"），但第三块是 exp 位图，do_select 会消费其中的位。
+- 结论：指针类字段不能放第三块；A501 方向 = 第三块全 0 / exp 传 NULL，只用前两块 80B。

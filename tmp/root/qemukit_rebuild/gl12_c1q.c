@@ -2489,7 +2489,9 @@ static void stamp_waiter(void)
         *(uint64_t *)(fs + 0x50) = 0;                  /* waiter.deadline */
         *(uint64_t *)(fs + 0x58) = 0;                  /* mirror.wait_lock */
         *(uint64_t *)(fs + 0x60) = waiter;            /* ★A499: rb_root = waiter（自洽：top_waiter 应返回 waiter） */
-        *(uint64_t *)(fs + 0x68) = waiter;            /* ★A499: leftmost = waiter ⇒ *(waiter+0x38)=mirror==lock ⇒ 断言应通过 */
+        *(uint64_t *)(fs + 0x68) = getenv("G12_PS_LM_SENTINEL")
+            ? (uint64_t)strtoull(getenv("G12_PS_LM_SENTINEL"), NULL, 0)
+            : waiter;   /* ★A500: 哨兵实验 —— 判断 fs+0x68 是否真的落到 bits+0x68 */
         *(uint64_t *)(fs + 0x70) = getenv("G12_PS_OWNER_ABS")     /* ★A497: 哨兵实验 */
             ? (uint64_t)strtoull(getenv("G12_PS_OWNER_ABS"), NULL, 0)
             : (getenv("G12_PS_OWNER_REL")
