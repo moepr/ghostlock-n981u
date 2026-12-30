@@ -75413,3 +75413,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 但 KP1977/1978 均为"章未落地"（rb_right 读到 0x214，而我们写的是常量 0）⇒ 与地址计算无关，
   是 waiter 栈深度漂移；marks 每次停在 trig-thread-start，200ms 内设备已崩。
 - 结论：必须先用 QEMU（AGENTS R3）测出真实 WAITER_DEPTH，再谈稳定落地。
+
+## round 1226（A581）
+- QEMU wdrun.sh 跑通但断点从未命中（guest glf 在 current leak 阶段失败），未取得 WAITER_DEPTH。
+- 用 KP1975 的栈范围直接算出设备 waiter 偏移 = 0x3ce0（固定）⇒ 几何不漂移。
+- p95 两次失败运行 fault 恒为 0x214（rb_right 槽读到 0x214，而我们写常量 0）⇒ 章未落地，且该值是确定性的。
+- 下一轮：用唯一哨兵 0x5ea00088 让"落地"自证，再跑 cred 变体。

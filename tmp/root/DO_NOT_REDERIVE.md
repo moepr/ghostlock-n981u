@@ -8579,3 +8579,35 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
 ★ 下一轮（A581）：执行 AGENTS R3 —— 在 QEMU 的 rt_mutex_adjust_prio_chain 断点处遍历
    init_task.tasks，打印每个 pi_blocked_on != 0 的 (pi_blocked_on - stack)，得到真实 WAITER_DEPTH，
    写回 target_c1q.h，再用它反推 buf 与 waiter 的确定关系（而不是靠每次 KP 反推）。
+
+## A581（round 1226）QEMU 断点未命中；但设备几何被 KP 栈范围确认是**固定**的
+```
+【1】QEMU（AGENTS R3）
+  ssh 186 跑 /root/glqemu/wdrun.sh（-S + gdb-multiarch + wdepth.py，断 rt_mutex_adjust_prio_chain）
+  原始输出：
+     offsets tasks=0x348 stack=0x20 pi_blocked_on=0x6e8
+     （150s 内断点从未命中，wd.out 无任何 CHAIN/BLK 行）
+     wd_t81.log 尾部： [slab] distinct=0 cur_guess=0x0 hits=0
+                      [!] current v4 failed (n=14563 in_func=0 best=0)
+  ⇒ guest 里的 glf 在 "current leak" 阶段就失败退出，根本没走到 PI 链 ⇒ 断点无机会命中。
+  注：offset 已确认（fidelity: pi_blocked_on=0x6e8，与设备的 0x8f8 差 0x210 一致）。
+
+【2】设备几何其实是固定的（用 KP 的栈范围直接算）
+  KP1975 原始：Stack: (0xffffff802ef43cb0 to 0xffffff802ef44000)
+  marks 里 waiter = 0xffffff802ef43ce0
+  ⇒ 栈页首 = 0xffffff802ef40000，waiter 偏移 = **0x3ce0**（与 A533 一致，固定）。
+  ⇒ 所以"时好时坏"不是几何漂移。
+
+【3】失败运行的共同特征：waiter+0x08 恒为 0x214
+  KP1978 / KP1979（p95 两次运行）：fault=0000000000000214、pc=rb_erase_cached+0x20
+  ⇒ rb_right 槽读到 **0x214**（我们写的是常量 0）⇒ 该格不是我们的数据
+  ⇒ 0x214 是**确定性值**（两次相同），说明不是随机垃圾，而是"章没盖、栈上是别的固定内容"。
+
+【4】本轮排除项
+  · 不是 geometry（[2] 已证偏移固定）
+  · 不是盖章后 W 发 syscall（A579 已关 HIJACK2/3；本轮又加 G12_PARK_SPIN=1 仍失败）
+  · 不是 setsockopt 未拷贝（p86 pattern 探针在 family=0 时也照样拷贝到栈）
+★ 下一轮（A582）：把"落地"做成**自证**：
+  把 rb_right 哨兵设成一个唯一值（如 0x5ea00088，不用 0），
+  若 KP 的 fault 等于该值 ⇒ 本章落地；否则判为未落地。
+  只有落地运行的结果才计入结论；随后在同一 binary 上跑 cred 变体。
