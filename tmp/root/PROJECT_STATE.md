@@ -75029,3 +75029,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 ## round 1172（A502）
 - 六轮实测同一崩溃现场（owner=0 / leftmost=0 / 第三块全 0 都无效），说明崩点归属判断仍有错。
 - 决定：改为给 waiter->lock 本身放哨兵（0xdead0000），一次分清"路径"与"取值"。
+
+## round 1173（A503）★★★
+- waiter->lock 哨兵 0xdead0000（p42=119f0b8f）→ 崩在 0xdead0000、pc=_raw_spin_trylock ⇒ 路径与取值双双确认。
+- 于是 pc=+0x838/lr=+0x2d4 的含义明确：trylock 成功后走到 +0x310 的 BUG 桩 ⇒ +0x2f8 段确实执行。
+- 剩余问题：leftmost=*(lock+0x18) 为何不是我们写的 0。
+- 下一步 A504：把 leftmost 挪到第二块（outp）再用哨兵观察。

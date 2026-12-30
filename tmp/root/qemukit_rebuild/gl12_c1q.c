@@ -2484,7 +2484,9 @@ static void stamp_waiter(void)
         *(uint64_t *)(fs + 0x28) = 0;
         *(uint64_t *)(fs + 0x30) = 0;
         *(uint64_t *)(fs + 0x38) = (uint64_t)g_task;   /* waiter.task   */
-        *(uint64_t *)(fs + 0x40) = lk;                 /* waiter.lock = mirror */
+        *(uint64_t *)(fs + 0x40) = getenv("G12_PS_LK_SENTINEL")   /* ★A503: 路径哨兵 */
+            ? (uint64_t)strtoull(getenv("G12_PS_LK_SENTINEL"), NULL, 0)
+            : lk;   /* waiter.lock = mirror */
         *(uint32_t *)(fs + 0x48) = 110;                /* waiter.prio   */
         *(uint64_t *)(fs + 0x50) = 0;                  /* waiter.deadline */
         *(uint64_t *)(fs + 0x58) = 0;                  /* mirror.wait_lock */

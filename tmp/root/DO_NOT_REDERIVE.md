@@ -6810,3 +6810,24 @@ KP1908：kernel BUG at rtmutex_common.h:60!
      若崩点仍是 +0x838 且 Code 不变 ⇒ **说明 +0x2f8 段根本没执行**，+0x838 另有来源
      （那就要重新怀疑 objdump 的分支分析或 ch.s 的完整性）
 ⇒ 这个实验一次就能把"路径判断"和"取值判断"彻底分开，值的试错到此为止
+
+## A503（round 1173）★★★ waiter->lock 哨兵命中 0xdead0000 ⇒ 路径与取值双双确认
+```
+p42 = 119f0b8f7cfc8f009f60a1a550454205（G12_PS_LK_SENTINEL=0xdead0000 写进 fs+0x40）
+真机 marks：bits=ffffff803842bcd8 waiter=…bce0 lk=…bd28 tgt=ffffffc017149740 ret=94
+KP1909：
+  Unable to handle kernel paging request at virtual address **00000000dead0000**
+  pc : _raw_spin_trylock+0x1c/0xa0
+  lr : rt_mutex_adjust_prio_chain+0x2d4/0x858        ← trylock 的返回地址（+0x2d0 bl）
+  Code: d5384109 b9404928 11000508 b9004928 (b9400008)   ← trylock 内部，读 lock->wait_lock(val@0)
+⇒ 三个确认：
+  1) `waiter->lock` 读的**确实是我们写的位置**（fs+0x40 → bits+0x40 → waiter+0x38）
+  2) +0x2d0 处就是 `bl _raw_spin_trylock`，lr=+0x2d4 是它的返回地址（与 A498 的结论一致）
+  3) 崩在 0xdead0000+0 = lock->wait_lock 的地址 ⇒ lock 变量就是我们的值
+⇒ 于是原先"pc=+0x838 / lr=+0x2d4"的含义彻底明确：
+   那是 trylock **成功返回**后继续执行、最终走到 +0x310 的 BUG 桩；
+   而 +0x310 只能从 +0x2f8 段落下 ⇒ **+0x2f8 那段确实执行了**
+⇒ 剩下的唯一问题是：leftmost=*(lock+0x18) 为何不是我们写的 0
+⇒ 下一步（A504）：把 leftmost 写成**另一个可分辨的哨兵**且不破坏 exp 位图 ——
+   做法：不用第三块，把 mirror 整体前移，使 leftmost 落到**第二块（outp，fs[40..80)）**，
+   那样它的值不会影响 do_select 的 exp 扫描，同时能用 0xdead1111 之类值观察是否被读到
