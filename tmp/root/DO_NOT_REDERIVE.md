@@ -8713,3 +8713,32 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
       "W 的 task"或"触发线程的 task"，再看对应线程读到的 uid；
       或在 main 里同时记录 /proc/self/status 的 Uid 行（外部视角，不依赖 g_task 身份）。
    ② 若确认是 (b)，则把 g_task 固定为 main 的 task（在 main 里做一次 perf current 泄漏）。
+
+## A586（round 1231）★ W 侧取证跑通：链干净返回(ret=0)、设备存活，但写没发生
+```
+【1】p100=995b24bb 实测 marks（原始，设备 ALIVE）
+   trig-thread-start
+   w-verify getuid=2000 (0=SUCCESS)     ← W 自己读 uid（链围绕 W 的 task 走）
+   trig-ret=0 errno=0 done=1            ← 触发的 sched_setattr **正常返回 0**（链跑完，没挂）
+   Uid:	2000	2000	2000	2000          ← W 的 /proc/self/status 也是 2000
+   fv-first=2000 ... fv-done ... nohit  ← main 连读 4000 次仍 2000
+  ⇒ **W 与 main 的 uid 都没变** ⇒ 这次写没有落到 task->cred 上（且不是"改错 task"）
+
+【2】task->cred 偏移有权威依据（此前是结构差推算，现在是实测指令）
+   __arm64_sys_getuid 反汇编：ldr x8,[x8,#2040]   （x8 = sp_el0 = task）
+   2040 = 0x7F8 ⇒ **task->cred = task+0x7f8 确认无疑**
+
+【3】"ret=0 且不崩" 的含义
+   链的第一次动作是对 waiter->lock（我们的假锁 buf+0x28）做 trylock。
+   · 章落地 ⇒ trylock 成功（该槽为 0）⇒ 继续走到 erase ⇒ 写任务 cred；
+   · 章未落地 ⇒ 该槽是栈上垃圾 ⇒ trylock 失败 ⇒ 链**干净返回 0**（不崩、不写）。
+   p100 正是后一种 ⇒ 本轮是"未落地"的运行。
+
+【4】随后连续 3 次尝试全部 CRASH（marks 停在 trig-thread-start，没有 w-verify 行）
+   ⇒ 三次都是"落地但链在写之后崩/挂"，main 还没放行 W 就整机没了。
+★ 下一轮（A587）：
+   ① 落地率仍是关键 —— 已证绑核+紧自旋能到 2/2（哨兵配置），但 cred 配置下看到 1/4；
+      需要把"落地"从概率变成必然：例如在盖章后**立即**在同一个 setsockopt 返回路径上触发
+      （把触发放进一个极短的 helper，中间不做任何用户态动作）；
+   ② 或者接受"落地但链崩"的样本，改成写后立刻由**触发线程自己**读 uid（它就在链里，
+      链返回时它第一件事就是 getuid）—— 目前触发线程是 park，改成 ret 后立刻 getuid+mark。

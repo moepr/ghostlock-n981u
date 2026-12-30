@@ -75441,3 +75441,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 但 4000 次 getuid 全为 2000 ⇒ 写未落在 task->cred；怀疑 g_task 与读 uid 的 task 不是同一个。
 - p99 观测到 trig-ret=-777 done=0 ⇒ 触发线程的 sched_setattr 在链里挂住（随后设备崩）。
 - 下一步：判 g_task 身份；把 cred 目标固定到 main 的 task，或改用外部 /proc 视角取证。
+
+## round 1231（A586）
+- p100 跑通 W 侧取证：trig-ret=0（链干净返回）、设备 ALIVE，但 W 与 main 的 uid 都还是 2000 ⇒ 写未发生。
+- task->cred=0x7f8 由 __arm64_sys_getuid 的 ldr x8,[x8,#2040] 实测确认。
+- 判定：ret=0 且不崩 = 假锁 trylock 失败 = 章未落地；随后 3 次均 CRASH（落地但链在写后崩）。
+- 下一步：让触发线程在 sched_setattr 返回后立刻自己 getuid 取证（不 park）。
