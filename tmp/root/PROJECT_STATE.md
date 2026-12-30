@@ -75390,3 +75390,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 但 abort info 显示 pte=0（未映射）：syms.txt 的 .kernel2 段地址在运行期无效；
   只有 .kernel 段（…0x8080000..0xa715260）有效。
 - 下一步：只在 .kernel 内找可写目标槽；或改走"pc=喷涂页里的假对象、rb_left=task->cred 字段"。
+
+## round 1222 续（A577）
+- 简化：pselect 修正冗馀；MCAST 单次盖章即可控制 waiter 全部字段（内核不回写 family）。
+- 受控写已可重复：KP1972/KP1973 两次都精确 fault 在我们指定的 &inet6_protos[17]；
+  但该地址 pte=0（.kernel2 段运行期未映射）。
+- cred 变体已实现（p93），当轮盖章未落地（KP1974 fault 为垃圾），需先做盖章落地自检。

@@ -8492,3 +8492,26 @@ marks：ps-cred=ffffffc1ceb22dc0（g_task） mycred=0
    2) 换目标：把 pc 设成"我们喷涂页里的假 cred/假对象地址"、rb_left 设为 task->cred 字段，
       走"改 cred 指针"路线（副作用写落在我们自己的页里，无害）。
   判据 B 仍是进程内 getuid()==0。
+
+## A577（round 1222 续）MCAST 单载体可直接控制全部字段；cred 变体已实现但该轮盖章未落地
+```
+【1】重要简化：**pselect 修正其实不需要**
+  内核对 setsockopt 只做 user→kernel 拷贝，**不回写**用户的 family 字段。
+  我们在 buf+0x88 写 0 就是 0（family 校验失败只让 setsockopt 返回 -EADDRNOTAVAIL，拷贝照样完成）。
+  ⇒ KP1972/1973 的 fault=ffffff800ac2dfd0 全部由 MCAST 章本身产生，pselect 修正是冗馀的。
+【2】受控写已可重复（两次独立运行，原始输出）
+  KP1972: fault=ffffff800ac2dfd0  pc=rb_erase_cached+0x80  trace=rb_erase→rt_mutex_adjust_pi→__sched_setscheduler
+  KP1973: fault=ffffff800ac2dfd0  pc=rb_erase_cached+0x80  同上
+  两次都精确命中我们指定的 &inet6_protos[17]，且 abort 显示 pte=0 ⇒ 该地址运行期未映射
+  （syms.txt 的 .kernel2 段地址不可用；只有 .kernel 段 0x8080000..0xa715260 有效）。
+【3】cred 变体（G12_CREDHIJACK，p93）
+  布局：buf+0x80(waiter.pc) = 假 cred 地址 _bufa+0xE0；buf+0x90(rb_left) = g_task+0x7f8(task->cred)；
+        buf+0xE0.. 布置假 cred（usage=1、uid/euid/gid=0）
+  marks: credhijack val=ffffff801cc0bd40 tgt=ffffff800ac30178
+  KP1974: fault=e4ac10bfa379aa64，pc=rb_erase_cached+0x20（走 rb_right 分支）、
+          目标/假cred 在 KP 中 0 次 ⇒ **这一轮章没落地**（读到的是栈上垃圾），不是方案错。
+★ 下一轮（A578）：
+   1) 盖章落地要先验证：在同一次运行里用 pattern 自检（或把 MK 的 setsockopt 放进重试循环，
+      直到 stamp 返回 0 且随后的自检读回一致）；稳定后再跑 cred 变体；
+   2) 若 cred 变体仍被 RKP 拦，则回到函数表劫持，但目标必须在 .kernel 段内 —— 需要用
+      运行期 KP 里的真实地址（例如从 KP 栈里读出的 .data 指针）反推 .data 的真实基址。
