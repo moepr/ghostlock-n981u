@@ -7954,3 +7954,25 @@ KP1944 原始：
    必须指向内核里必然映射、首字为 0、且 leftmost 可控的地址。首选 init_task+0x8c8（pi_lock）。
    A529 曾用它在设备上跑到 ALIVE（不崩），说明 trylock 成功；当时没写入是因为 leftmost≠0
    走了 +0x310/提前返回。现在需要同时保证 w28=1（prio 不等）与 leftmost=0。
+
+## A554（round 1208 续）★ 静态符号地址在设备上不可用（KASLR）：init_task 地址对得上却未映射
+```
+p63 配置 + G12_PS_LK_INITPI=1（lk = g_text + OFF_INIT_TASK + 0x8c8），实机 marks：
+  ps bits=ffffff8025b5bcd8 waiter=ffffff8025b5bce0 **lk=ffffff800ac30248** tgt=deadc0de ret=147
+KP1945 原始：
+  Unable to handle kernel paging request at virtual address ffffff800ac30248
+  ESR = 0x96000007（三级页表项无效）
+  pc = _raw_spin_trylock+0x1c，lr = rt_mutex_adjust_prio_chain+0x2d4
+  x21 = ffffff800ac30248（我们的 lk），x25 = ffffff8025b5bce0（真正的 waiter）
+核对符号表 tmp/root/kernel_extract/syms.txt：
+  112352:ffffff800ac2f980 T init_task
+  77202:ffffff800a4ea000 T swapper_pg_dir
+  我们算的 init_task = 0xffffff800ac2f980（OFF_INIT_TASK=0x2baf980，g_text=0xffffff8008080000）**完全一致**
+⇒ 地址算对了，但设备上那块 .data **没有映射** ⇒ 说明设备的静态内核 VA 基址与
+   vmlinux.elf 的链接地址不同（KASLR 或不同的 KIMAGE_VADDR）
+⇒ **结论：不能使用任何"链接期静态地址"当假锁**（init_task/全局变量都不行）。
+   必须用**运行期活的内核堆指针**（例如我们泄漏到的 task_struct 指针）作为假锁基址。
+★ 下一步（A555）：
+   用 g_task（活的堆指针）+ 一个已知为 0 的字段当假锁：lk = g_task + X，要求
+   *(lk)=0 且其 owner 槽（lk+8）=0、并让 leftmost=*(lk+0x18)=0。
+   若 g_task 本身也不可信，则先用现有 marks 里的 task 值校验（KP 的 x19 = 真实 task 指针）。

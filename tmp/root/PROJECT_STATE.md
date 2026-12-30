@@ -75268,3 +75268,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - SB_ABS 平移实验：x25(waiter) 由内核决定（0x…2569bce0），x21 仍是我们写的 lk ⇒
   链读到了 waitter->lock（由某条自喷线程写入），但 lk 指向的栈地址未映射 ⇒ trylock fault。
 - 修复方向：lk 必须指向内核必然映射的地址（init_task+0x8c8），不能再指向线程栈。
+
+## round 1208（A554）★
+- init_task 地址与 syms.txt 完全一致（0xffffff800ac2f980），但设备上报未映射（ESR 0x96000007）
+  ⇒ 设备静态内核 VA 与链接地址不同（KASLR/不同 KIMAGE_VADDR），不能再用静态符号当地址。
+- 下一步：改用运行期活的堆指针（task_struct）作为假锁基址。
