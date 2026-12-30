@@ -5246,3 +5246,33 @@ calloc 全 0 ⇒ res_out = 0 ⇒ waiter->lock = 0 ≠ 假锁(0x50 or 0xc0) ⇒ t
 实现：GL12 里用固定大小 volatile padding 的函数包装 pselect，实测校准 padding 直到 boff2=0x3d10
 校验：崩溃时 KP 的 x25(waiter)/x21(lock) 与 x21 的值应为我们的假锁，且不再出现 rtmutex_common.h:60
 ```
+
+## A398（round 1143 末）★★★ 判决：pselect 内核栈喷射路线在几何上不可行（不是命中率问题）
+
+```
+KP1828 寄存器现场（崩溃时刻）：
+  pc : rt_mutex_adjust_prio_chain+0x838      lr : +0x2d4
+  sp : ffffff8035423cb0                      （调用者 main 的栈）
+  x3 : ffffff803543bd28  → W 栈基+0x3d28 = bits+0x50 ⇒ 假锁（LK_OFF=0x50 生效 ✓）
+  x8 : 0000000000000000  → **leftmost = 0**
+  x9 : ffffffc1157e5b80  → kmalloc 对象
+字段归属（nfds=320, szf=40）：
+  in  = bits+0x00..0x28  ← 用户数据，受控
+  out = bits+0x28..0x50  ← res_out（位图派生）
+  exp = bits+0x50..0x78  ← res_ex（位图派生，我们传 0⇒恒 0）
+waiter = bits+0x08：
+  tree.parent_color bits+0x08 ✓in   tree.rb_right bits+0x10 ✓in   tree.rb_left bits+0x18 ✓in
+  task  bits+0x38 ✗out   lock bits+0x40 ✗out   prio bits+0x48 ✗out
+假锁 leftmost = bits+0x68 ✗exp ⇒ 恒 0（与 x8=0 完全吻合）
+⇒ 链的第一关 `[2] next_lock != waiter->lock`（waiter->lock 恒 0，next_lock 是真实锁）
+  **必然不等 ⇒ 早退**；即便绕过，top_waiter 的 BUG_ON 也会因 leftmost=0 触发
+⇒ 结论：靠 pselect 覆盖内核栈 waiter 的路线**结构性不可行**，改 payload/改 boff/换 nfds 都无解
+   （in/out/exp 三组的顺序与派生性质由 core_sys_select 固定）
+
+### 下一步（路线切换）
+1) 只有"能完整控制 waiter 全字段"的载体可行：
+   - MCAST 264B 连续任意区（gsr=栈基+0x3c60, waiter=gsr+0x80；family@gsr+0x88=waiter+0x08 冲突）
+     ⇒ 需让 waiter 与 gsr 的相对偏移改变（换 futex 调用路径/深度）或换 family 无害的字段位置
+   - 或移植参考实现 /tmp/gz3q 的喷射几何（pipe_buffer/堆对象，同 4.19.113 内核，已被作者验证）
+2) 已实测可用的资产（可直接复用）：task_struct 偏移、cred 偏移、DEFEX 只比 euid/fsuid/egid、
+   .bss 页可写、kernel.bin=设备镜像(vaddr=base+fileoff+0x20000)、DSMS 单点真实地址 0xffffff800b4c9bc0

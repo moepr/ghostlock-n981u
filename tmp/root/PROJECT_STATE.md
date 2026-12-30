@@ -74730,3 +74730,11 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ KP1828 崩点 = rtmutex_common.h:60 的 BUG_ON(top_waiter->lock != lock)。
 - ★★★ 根因：pselect(320) 的 out 组（res_out 派生）覆盖 waiter->lock/task/prio ⇒ 不受控、恒为 0。
 - 修法：双 pselect，第二次帧加深 0x38 让 in 组接管 waiter+0x30..0x58。下一步实现。
+
+## round 1143 最终结论（A398）
+- ★★★ 判定：pselect 内核栈喷射路线**几何上不可行**。in/out/exp 三组中只有 in 受控，
+  而 waiter->lock/prio/task 落在 out 组、假锁 leftmost 落在 exp 组 ⇒ 恒 0 ⇒ 链第一关必然早退。
+  证据：KP1828 的 x8(leftmost)=0、x3=假锁地址。
+- 同时纠正：A323/A354 的"判据 A 达成"是误判（每次运行其实都崩溃重启，marks 跨重启误导）。
+- 路线切换：改用能完整控制 waiter 的载体（MCAST 连续区并调整相对偏移），或移植参考实现 gz3q 的喷射几何。
+- 可复用资产：内核/cred 偏移、DEFEX 只比 euid、.bss 可写、kernel.bin 即设备镜像、DSMS 单点 0xffffff800b4c9bc0。
