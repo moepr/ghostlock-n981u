@@ -75677,3 +75677,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 G12_PC_WAITER（p128=16c29ca2）：pc=waiter ⇒ chain 跳过 erase，作为"不写对照组"。
 - 设备本轮 ping FAIL，未跑；刷样本累计 2 次 reboot、GARBAGE-COMM 0。
 - 检索无新信息（仍只有 umi 的 r1/r2/r3 三写线索）。
+
+## round 1268 补（A628）
+- 不写对照组（pc=waiter）跑 3 次：1 次干净返回、2 次设备挂。
+- 对照组不可能写却同样 2/3 崩 ⇒ 平时的崩溃主要来自 stamp-loss，而非写的副作用（与 A610/A614 一致）。
+- 判读框架：干净返回=链走完；挂/无日志=stamp-loss；实验组至今未见落地样本。
