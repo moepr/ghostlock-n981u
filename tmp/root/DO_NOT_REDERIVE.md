@@ -7898,3 +7898,20 @@ KP1942（20:22:52）原始：
    (1) 检查 w_thr 的 ps 分支是否真的 park（读代码确认 park 是否在 if 分支内）；
    (2) 若 W 已 park，则需要找另一个会退出的线程（H_B/T1/T2），并给它们加 park；
    (3) 取证手段：让 main 在触发后 2 秒读 /proc/<tid>/stat（若线程已消失即证实）。
+
+## A551（round 1207 续）ESR 定案：不是权限问题，是**三级页表项无效**（页被解除映射）
+```
+KP1943 原始：
+  Unable to handle kernel paging request at virtual address ffffff8014803d18
+  ESR = 0x96000007
+  Exception class = DABT (current EL), IL = 32 bits, ISS = 0x00000007
+  CM = 0, WnR = 0
+  swapper pgtab…
+⇒ ISS=0x07 = FSC "translation fault, level 3"（最后一级页表项无效），**不是权限错**
+⇒ 确实是"这一页被解除映射"，与 A550 的判断一致
+代码核对：ps 分支喷涂循环之后是 `for (;;) __asm__ volatile("yield")` —— **W 确实 park 了**
+⇒ 若 W 一直活着，它的内核栈不该被解除映射 ⇒ 说明
+   **waiter(sb+0x3ce0) 不是 W 的栈**，或者 sb 与 W 的真实栈基不一致（泄漏值等于别的线程/已释放栈）
+★ 下一步（A552）：不要再假设 sb 是 W 的栈 —— 用 KP 里的 sp（触发线程的栈指针）反推：
+   触发发生在 main/trig 线程上，KP 的 sp 已知；而 x25(sb+0x3ce0) 若属于另一线程，
+   两者必然落在不同 16K 区间。先用两份 KP 的 (sp, x25) 做这个判定。
