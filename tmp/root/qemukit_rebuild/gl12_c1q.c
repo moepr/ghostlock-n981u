@@ -2765,7 +2765,8 @@ static void stamp_waiter(void)
             *(uint64_t *)(buf + 0x98) = 0;      /* pi_tree.pc */
             *(uint64_t *)(buf + 0xA0) = 0;
             *(uint64_t *)(buf + 0xA8) = 0;
-            *(uint64_t *)(buf + 0x80 + 0x30) = (uint64_t)g_task;  /* waiter.task */
+            *(uint64_t *)(buf + 0x80 + 0x30) = getenv("G12_WTASK_ZERO")
+                ? 0 : (uint64_t)g_task;                       /* ★A588: waiter.task（0 = 不锁外部 task 的 pi_lock） */
             *(uint64_t *)(buf + 0x80 + 0x38) = _lk2;              /* waiter.lock = 假锁 */
             *(uint32_t *)(buf + 0x80 + 0x40) = 110;               /* waiter.prio */
             *(uint64_t *)(buf + 0x80 + 0x48) = 0;

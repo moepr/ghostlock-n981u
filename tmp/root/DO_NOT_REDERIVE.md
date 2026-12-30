@@ -8767,3 +8767,37 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
       waiter->task 指成一个"不存在但无害"的对象，或让 owner 为 NULL 且不进入 setprio；
    ② 另一个更省事的方向：既然写会成功、只是随后崩，用 `G12_PARK_AFTER_TRIG` 让写后立刻
       在**同一个 syscall 内**不再走 requeue —— 需改 rtmutex 侧参数（waiter.prio/deadline）触发早期返回。
+
+## A588（round 1233）★ 关键区分：这些运行是**挂死**，不是 panic（无 KP 落盘）
+```
+【1】KP 文件时间戳（原始）
+   ls -t tmp/root/kp/*_KP.log.gz | head -4
+     dumpstate_lastkmsg_1997_20261230_231834_KP.log.gz   ← 开机阶段那次（init get_fs_type）
+     …1989_230217 / 1988_230038 / 1987_225845
+   ⇒ 23:10 之后的 exploit 运行**再没有新 KP** ⇒ 它们是 hang（watchdog 重启），不是 oops。
+   ⇒ 所以"写之后崩"的说法要修正为"写之后**死锁**"。
+
+【2】两个针对性改动都无效（原始 marks 均停在 trig-thread-start）
+   · p102（假锁 owner = g_task）：仍 hang
+   · p103（waiter.task = 0，避免锁外部 task 的 pi_lock）：仍 hang
+   ⇒ 死锁点不在 owner / waiter.task 这两处。
+
+【3】★ 一个重要再认识：leaf-zero 变体可"干净写 0"
+   rb_erase_cached 反汇编：
+      +0x78 ldr  x10,[x0]        ; x10 = node->__rb_parent_color (pc)
+      +0x7c ands x9,x10,#~3
+      +0x80 str  x10,[x8]        ; **写 pc 到 rb_left**
+      +0x84 b.eq  +0x128         ; pc == 0 ⇒ 直接跳安全返回，**没有任何副作用**
+   ⇒ 令 pc = 0、rb_left = 目标 ⇒ 一次**无副作用、可安全返回**的"写 0"。
+   ⇒ 若拿到 cred 地址，就能用这个变体写 cred->uid=0 并干净返回（不会进入 requeue/wake）。
+   ⇒ 反过来说：我们现在用的"写指针"（pc = 假 cred 地址）必然走副作用路径 → 随后 requeue → 死锁。
+★ 结论：**判据 B 的唯一剩余瓶颈回到了"cred 地址"**。
+   有了它，leaf-zero 一次写就结束，且不会触发死锁。
+★ 下一轮（A589）：三条取 cred 地址的路（按可行性）
+   ① 用 write 原语把 task->cred 的值"搬"到用户可见处（例如写到我们的 fd_set 结果区/临近的
+      userspace 映射）—— 需要一次"读"能力，可尝试：把 rb_left 设成 userspace 地址（内核写用户地址
+      在 PAN 下会 fault，不可行）；改：把 rb_left 设成任务结构里某个会被用户读到的字段。
+   ② 用 leaf-zero 先把 `task->pi_blocked_on` 清 0（避免后续再进链），再从 /proc/<pid>/status 等
+      间接观察是否出现 0（不可行，uid 仍 2000）。
+   ③ 回 QEMU：在 fidelity 内核里用 gdb 直接读 `current->cred`，把 (cred - task) 的**关系**确认后，
+      再用一次"写 task->cred = 已知合法 cred"之外的方案 —— 需要 init_cred 可写（不可，RO）。

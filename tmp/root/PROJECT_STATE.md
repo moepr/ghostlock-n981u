@@ -75452,3 +75452,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - p101（触发线程自证）/ p102（假锁 owner=g_task）均未改善：4 次运行都在链内崩、sched_setattr 不返回。
 - 期间一次开机阶段 KP（init:1 get_fs_type）属连续 panic 后的启动抖动；设备已恢复正常。
 - 推断：写很可能已发生，但链在写后 requeue/wake 段 panic ⇒ 重启丢改动。下一步定位该 panic。
+
+## round 1233（A588）★
+- 确认 23:10 之后的运行都没有 KP 落盘 ⇒ 是 hang（死锁），不是 panic。
+- owner=g_task（p102）、waiter.task=0（p103）两个改动都无效，死锁点不在这些字段。
+- 重新认识：leaf-zero 变体（pc=0）写 0 后走 +0x84 b.eq 直接安全返回、无副作用 ⇒
+  若能拿到 cred 地址，可一次写完并干净返回，不触发 requeue 死锁。
+- 因此判据 B 的唯一瓶颈仍是 cred 地址。
