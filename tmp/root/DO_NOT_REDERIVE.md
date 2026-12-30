@@ -7719,3 +7719,26 @@ p58 = eef4ebbb8d0b8004b2235ebee1f5e226（w-pre-stamp 诊断）
    （即 node->__rb_parent_color == node 自身），而不是我们写的毒值。
    —— 这与 A539 的结论一致：in 块（fs+0x00..0x27）里我们写的字节在链读取时已不是我们的值。
 ⇒ 所以"喷涂落地率"不是唯一问题，更关键的是 **in 块的字段不受控**。
+
+## A541（round 1202）把"in 块字段不受控"收窄到两种可能，并给出可判定的实验
+```
+事实汇总（全部来自真机 KP/marks）：
+ (1) A538（p56，RIGHT/LEFT 未设）：pc=rb_erase_cached+0x20、fault=0000000300000011、
+     x9=0000000300000001；marks 的 waiter=bits+0x08=sb+0x3ce0 与 KP 的 x25 完全一致
+ (2) A539（p56，target 换成 0xdeadf00d）：fault **仍是 0000000300000011**，deadf00d 一次都没出现
+ (3) A540b（p58，RIGHT=0xdead0001）：喷涂落地（w-pre-stamp/stamp-pre/ps 全在）但**设备存活**
+按 rb_erase_cached 前段（QEMU 同版本符号反汇编）：
+   +0x00 ldp x5,x3,[x0,#8]   → x5 = node->rb_right, x3 = node->rb_left
+   +0x18 cbz x3 → +0x240 ; +0x1c cbz x5 → +0x318 ; +0x20 ldr x2,[x5,#16]  ← 解引用 right
+⇒ case (1) 崩在 +0x20 ⇒ 说明 **node->rb_right 非 0**（=0x300000001），
+   而 case (3) 设 right=0xdead0001 却不崩 ⇒ 说明那一次 node->rb_right 被清零/没落地。
+⇒ 两个 case 对"node->rb_right 到底是我们的值还是 0x300000001"给出相反答案，
+   只能由一个变量解释：**两次的喷涂落点相对内核 stack_fds 的偏移不同**（即 marks 的 sb 与真实 sb 不一致）。
+   若泄漏 sb 比真实高 0x80：我们写 sb+0x3ce0..，真实 stack_fds 在 sb_true+0x3cd8，我们整体偏 0x88，
+   waiter 的 tree 字段从未被覆盖（保留旧值/0x300000001），而 lock 字段却"生效"是因为
+   另一个线程在另一深度喷过包含 lock 的那份 —— 这与 (3) 的不崩也吻合（那次 right 未落地）。
+★ 可判定实验（A542，单件）：
+   用 G12_SB_ABS 手动扫 sb 候选：{泄漏值, 泄漏值−0x80, 泄漏值+0x80, 泄漏值−0x40}
+   每个值只跑一次，判据 = KP 里 rb_erase_cached 的 fault 地址是否变成 0xdeadc0d6/0xdeadc0e6 系
+   （=我们的值到达树字段）或设备 ALIVE（=该基址下 tree 字段被清零）。
+   四个值里应有一个让 fault 落在 0xdead 区 —— 那就是真实 sb。

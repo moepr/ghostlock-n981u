@@ -75219,3 +75219,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - RIGHT 哨兵两轮均空跑（KP1937 trylock 垃圾 0x1bd3cd3d05c28500；第2轮无 KP）。
 - 统计：喷涂落地率约 1/3~1/4，是时序竞争而非配置问题。
 - 新增 w-pre-stamp 诊断标记（p58），用于区分"W 没到喷涂点"与"stamp 内部早退"。
+
+## round 1202（A541）
+- p58 诊断轮证明喷涂落地（w-pre-stamp/stamp-pre/ps 齐全）但设备 ALIVE ⇒ 链走 RB_EMPTY_NODE 跳过 erase。
+- 结合 rb_erase_cached 前段：A538 崩在 +0x20 说明 node->rb_right 非 0(=0x300000001)，
+  而 p58 设 right=0xdead0001 却不崩 ⇒ 两次喷涂落点相对真实 stack_fds 偏移不一致，
+  怀疑泄漏 sb 与真实 sb 差 0x80。
+- 下一步 A542：用 G12_SB_ABS 扫 sb 候选（泄漏值 / ±0x80 / −0x40），用 fault 是否落 0xdead 区判定真实 sb。
