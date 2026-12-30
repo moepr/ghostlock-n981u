@@ -74878,3 +74878,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - stage1 加 DUMP_BUF 后拿到铁证：stamp-done ret=-99 (EADDRNOTAVAIL)，MCAST 喷涂从未成功。
 - ifidx=1 / wlan0=0 / eth0=0 ⇒ 接口名不可见，退化到 lo ⇒ 多播被拒。
 - 下一步：从 /proc/net/dev 取真实接口名再 if_nametoindex。
+
+## round 1146（A465–A467）★ 里程碑
+- MCAST_MSFILTER 首次 ret=0（喷涂真的落地）。三条件：真实 ifindex(ioctl 取 9) + 先 join 同组 + 同 ifidx。
+- stage1 崩在 rt_mutex_adjust_prio_chain（lr 实证）⇒ 判据 A 真机证据成立。
+- 崩因确定：MSFILTER 栈拷贝仅 144B，waiter@0x80 的 lock@0xB8 越界读到垃圾。
+- 下一步 A468：换 pselect 载体（bits@0x3cd8 紧贴 waiter@0x3ce0，n=336 可连续覆盖 126B）。
