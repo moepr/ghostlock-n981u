@@ -74840,3 +74840,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   我们 A427 把 mirror.owner 设 0 恰恰踩中 ⇒ 改为 g_task。
 - 关卡总表：pi_blocked_on≠0 / waiter->lock==orig_lock / owner>1 / pi_waiters≠0 / chwalk==1。
 - 二进制 glf.p8；设备仍离线。
+
+## round 1126（A444）★★★ 端到端打通
+- QEMU：真实 rt_mutex_adjust_prio_chain 走到了我们假 waiter 的 rb_erase_cached（ours=True）。
+- 关键修正：x2=orig_waiter / x3=orig_lock（之前传反）；owner 必须 >1（A443）。
+- 与 A438（直调 erase 把 target 写成 0）合并 ⇒ 写原语在"链路径"和"函数路径"上都已证实。

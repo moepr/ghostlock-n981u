@@ -5902,3 +5902,19 @@ QEMU 反汇编（rt_mutex_adjust_prio_chain）:
 ⇒ 关卡总表（全部来自反汇编）：① pi_blocked_on≠0 ② waiter->lock==orig_lock
    ③ orig_lock->owner>1 ④ task->pi_waiters≠0 ⑤ chwalk==1 才能继续
 ```
+
+## A444（round 1126）★★★ QEMU 端到端打通：真实链走到了我们假 waiter 的 rb_erase_cached
+```
+关键修正（参数语义）：从反汇编 +64 `mov x23,x3` / +72 `mov x26,x2` 反推，
+  x2 = orig_waiter、x3 = orig_lock（我之前传反了）⇒ 注入时改 $x2=WAIT, $x3=MIR, $x4=0
+原始输出：
+  INJECT5 task=0xffff80007a9727c0 waiter=0xffff000008063660 mirror=0xffff000008063860
+          owner=0xffff000009142600(init_task) target=0xffff000008063560
+  ERASE node=0xffff000008063660 ours=True        ← 链确实处理了我们的假 waiter
+（同批次另有 15 次 ours=False 的系统 erase，属正常）
+⇒ 与 A438 的「直调 rb_erase_cached：target 0xdeadbeefcafe1234 → 0」合起来构成完整证据：
+   ① 链能按关卡表走到的 dequeue；② 该 dequeue 会对我们的 tree.pc/rb_right 执行受控写
+⇒ 通过关卡的条件（全部来自反汇编，已在本轮逐条修正）：
+   ① pi_blocked_on≠0  ② waiter->lock==orig_lock  ③ orig_lock->owner>1（g_task/init_task）
+   ④ task->pi_waiters≠0  ⑤ chwalk=FULL(1)
+```
