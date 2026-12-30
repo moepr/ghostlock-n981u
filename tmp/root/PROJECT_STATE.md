@@ -74834,3 +74834,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   task->pi_waiters 非空 / prio 比较。QEMU 注入失败的真正原因是 init_task->pi_waiters 为空（+180 退出）。
 - 真机不受此限（W 真阻塞过），CLEAN1 的 waiter->lock==mirror 设计保证关卡2 一致。
 - 设备仍离线（11:54 短暂恢复后再次掉网）。
+
+## round 1125（A443）
+- ★ QEMU 反汇编发现新关卡：orig_lock->owner <= 1 ⇒ rt_mutex_adjust_prio_chain 立即返回（+156）。
+  我们 A427 把 mirror.owner 设 0 恰恰踩中 ⇒ 改为 g_task。
+- 关卡总表：pi_blocked_on≠0 / waiter->lock==orig_lock / owner>1 / pi_waiters≠0 / chwalk==1。
+- 二进制 glf.p8；设备仍离线。

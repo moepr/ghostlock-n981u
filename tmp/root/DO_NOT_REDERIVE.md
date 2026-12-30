@@ -5887,3 +5887,18 @@ QEMU vmlinux.fidelity（带符号）反汇编关键指令：
 ⇒ 结论3：CLEAN1 里 waiter->lock == mirror，而 orig_lock 由调用者读同一个 waiter->lock
    ⇒ 关卡2 天然一致（前提是喷涂发生在链读取之前，这正是时序命中率要解决的问题）
 ```
+
+## A443（round 1125）★★ 新关卡：orig_lock->owner 必须 > 1，否则链直接返回
+```
+QEMU 反汇编（rt_mutex_adjust_prio_chain）:
+  +148  ldr x0,[x26,#24]   ; x26 = orig_lock, +24 = owner
+  +152  cmp x0,#1
+  +156  b.ls +564          ; owner <= 1（NULL 或 1）⇒ 立即返回
+⇒ 我们 A427 把 mirror.owner 设成 0（"躲 [11]"）反而把链挡在这道关卡上，
+   这才是多次"注入成功但没有任何 erase/动作"的根本原因之一
+修正：CLEAN1 的 mirror.owner = g_task（main 正在自旋、pi_blocked_on=0，
+      参考实现也说 wake 目标应是 idle；用 g_task 让 [9]/[11] 的 pi 操作落在空树上）
+二进制 /tmp/glf.p8 md5 见输出
+⇒ 关卡总表（全部来自反汇编）：① pi_blocked_on≠0 ② waiter->lock==orig_lock
+   ③ orig_lock->owner>1 ④ task->pi_waiters≠0 ⑤ chwalk==1 才能继续
+```
