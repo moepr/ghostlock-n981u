@@ -202,6 +202,10 @@ static void mark(const char *s)
     write(fd, "\n", 1);
     fsync(fd);
     close(fd);
+    if (getenv("G12_MARK_SD")) {   /* ★A386: 崩溃后仍可读（/data/local/tmp 重启即清） */
+        int f2 = open("/sdcard/gl_marks.txt", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (f2 >= 0) { write(f2, s, strlen(s)); write(f2, "\n", 1); fsync(f2); close(f2); }
+    }
 }
 
 /* ---- modes 51/52: load a module in this process ---------------------- */

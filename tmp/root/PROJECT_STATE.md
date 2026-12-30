@@ -74710,3 +74710,17 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 G12_SKIP_SLIDE 让 glf 能在无 PMU 的 guest 里起跑；但 guest 里环未建立（rc=3 r1-failed）。
 - 判断：设备侧 A323/A354 已证明"payload 先就位再触发 ⇒ 写落地且不崩"，QEMU 注入实验降级为补充。
 - 设备 192.168.31.142 仍不可达。
+
+## round 1138–1139（A380–A384）
+- ★ cred 路线判死：KP1791 证明第二发 sched_setattr 由 main 自己发 ⇒ DEFEX 必爆；且 euid/egid/fsuid
+  落在 pselect 派生区无法编码为 2000 ⇒ 即便换线程也违规。**放弃 cred 换装**。
+- ★ 换路：直接写 selinux_enforcing=0。我方符号表偏移 0x2465200（参考构建 0x2456200，差 0xF000）。
+- 公开印证：ghost-hoock（只保留关 SELinux 原语，no cred patch）、Mobile Hacking Lab A17 移植文、SVE-2020-18610 分析。
+- 新脚本 tmp/root/try_enforce.sh；实验进行中。
+
+## round 1143（A385–A388）
+- ★ 判明：写原语在 .data 上结构不稳（rb_erase_cached+0x180 野指针），在堆（task_struct）上可稳定存活；
+  TR/TK 的 marks 一字不差 ⇒ 差异只在写完之后。
+- mark() 增加 /sdcard 落盘（G12_MARK_SD=1），崩溃后可判定死亡阶段。
+- ★ kernel.bin 确认为设备镜像（vaddr = base + fileoff + 0x20000）；syms.txt 不可信；KP 实为 zip。
+- 正在跑：.bss 单点 is_dsms_initialized_flag (0x3429BC0) 写 0（切断 defex→RKP）。
