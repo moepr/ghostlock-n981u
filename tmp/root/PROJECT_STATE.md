@@ -75682,3 +75682,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 不写对照组（pc=waiter）跑 3 次：1 次干净返回、2 次设备挂。
 - 对照组不可能写却同样 2/3 崩 ⇒ 平时的崩溃主要来自 stamp-loss，而非写的副作用（与 A610/A614 一致）。
 - 判读框架：干净返回=链走完；挂/无日志=stamp-loss；实验组至今未见落地样本。
+
+## round 1269（A629）
+- 反汇编确认 rb_erase_cached 全语义：写路径 +0x80 要求 rb_right==0；+0x20 是双子树解引用。
+- 新增 G12_LAND_PROBE（p129=bea0446d）：写目标=未映射 0xdead0000 ⇒ 落地必 panic 且签名唯一。
+- 探测器首轮：KP2080 fault=9cff7f69c1760d8d pc=rb_erase_cached+0x20 ⇒ 双子树路径，未落地。
+- 检索到 ares 的崩点判据表（外部参考），我们已有更强的 fault address 证据。
+- 刷样本已切 p129+LAND_PROBE，KP 判定加 LANDED/not-landed 裁决行。

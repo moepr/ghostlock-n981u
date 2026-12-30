@@ -2861,6 +2861,14 @@ static void stamp_waiter(void)
                 *(uint64_t *)(buf + 0x80) = (uint64_t)(g_stack_base + g_waiter_off);
                 { char _cbA[128]; snprintf(_cbA, sizeof _cbA, "pc-waiter waiter=%llx (no erase)",
                     (unsigned long long)(g_stack_base + g_waiter_off)); mark(_cbA); }
+            } else if (getenv("G12_LAND_PROBE")) {
+                /* ★A629 落地探测器：把 erase 的写目标设成**未映射魔数** 0xdead0000。
+                 * 依 KP2008 实测签名：erase 一旦执行 ⇒ fault=00000000dead0000、pc=rb_erase_cached+0x80。
+                 * 不执行 ⇒ 干净返回、无 KP。⇒ 每一次开机都能**确定性地**判定"是否落地"。*/
+                *(uint64_t *)(buf + 0x80) = 0x1a2b3c4d5e6f7788ULL;   /* 写入值（≠waiter ⇒ 不跳过 erase） */
+                *(uint64_t *)(buf + 0x88) = 0;                        /* rb_right=0 ⇒ 走 +0x80 那条写路径 */
+                *(uint64_t *)(buf + 0x90) = 0xdead0000ULL;            /* ★未映射目标 */
+                mark("land-probe tgt=dead0000 val=1a2b3c4d5e6f7788");
             } else if (getenv("G12_FAKE_CRED_LOW")) {
                 uint64_t _fakec = _bufa;
                 int _q;

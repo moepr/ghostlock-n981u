@@ -9879,3 +9879,52 @@ KP2056  fault = 0000000051ad0017
 ★ 下一轮（A629）：实验组继续刷（一开机一次），并留意"实验组干净返回"的样本是否也能出现——
    若实验组干净返回 = 落地了却没写，那才说明 pc/rb_left 字段没被用上；
    若实验组干净返回恒等于未落地，则是纯概率问题，只能靠样本量。
+
+## A629（round 1269）★ 落地探测器上线（p129=bea0446d）+ rb_erase_cached 全语义
+```
+【1】rb_erase_cached 本机反汇编（真语义，勿再猜）
+  x0=node  x1=&lock->waiters
+  +0   ldp x9,x8,[x0,#8]     ; x9=node->rb_right(+8)  x8=node->rb_left(+0x10)
+  +18  cbz x8,+0x168         ; rb_left==0 ⇒ 另一路径
+  +1c  cbz x9,+0x78          ; rb_right==0 ⇒ 走写路径
+  +20  ldr x10,[x9,#16]      ; ★ x10=rb_right->rb_left  ← 双子树路径的首次解引用
+  +2c..+3c 循环找右子树最左
+  +78  ldr x10,[x0]          ; node->pc（我们的写入值）
+  +7c  ands x9,x10,#~3       ; x9 = pc 的 parent 指针（低位剥掉）
+  +80  str x10,[x8]          ; ★ 写：*(rb_left) = pc
+  +84  b.eq +0x128           ; parent==0 ⇒ 干净返回（不再写）
+  +88  ldr x10,[x9,#16]
+  +94  str x8,[x9,#8]        ; 否则再写 *(parent+8) —— 这就是 init_cred+8 那条 fault
+⇒ 我们的写路径要求 rb_right(node+8)=0；一旦 rb_right≠0 且 rb_left≠0，
+  就进 +0x20 双子树路径，用 garbage 指针解引用 ⇒ 崩点 +0x20。
+
+【2】落地探测器 G12_LAND_PROBE=1（p129）
+  *(buf+0x80)=0x1a2b3c4d5e6f7788（写入值，≠waiter ⇒ 不跳过 erase）
+  *(buf+0x88)=0（rb_right=0 ⇒ 必走写路径）
+  *(buf+0x90)=0xdead0000（★未映射目标）
+  ⇒ erase 一旦执行必 panic，KP 签名 = fault=00000000dead0000 + pc=rb_erase_cached+0x80
+  （该签名已由 KP2008 实测确认：virtual address=00000000dead0000, WnR=1, pc=rb_erase_cached+0x80）
+  ⇒ 干净返回=未落地；挂了但 fault≠dead0000=落地到别的节点/别的路径。
+
+【3】探测器首轮实测（uptime 135s）
+  KP2080（03:51:56）：virtual address=9cff7f69c1760d8d  WnR=0
+                     pc : rb_erase_cached+0x20  lr : rt_mutex_adjust_prio_chain+0x330
+  ⇒ 崩在 +0x20 = **被 erase 的节点是双子树**，不是我们的写路径
+  ⇒ 本轮未落地（stamp 没把目标节点的 rb_right 清 0 / 或 erase 的不是我们那个 waiter）
+
+【4】检索：ares（Redmi K40 增强版 / MT6893 / 4.14）适配笔记的「崩点判据表」
+  https://github.com/snowbakaqwq/ghostlock-ares/blob/main/docs/FINDINGS.zh.md
+  其判据（原文）：
+    KE at _raw_spin_trylock+0x1c          ⇒ x0 指向未映射页 ⇒ payload 未落页
+    KE at rt_mutex_adjust_prio_chain+0x14c ⇒ 页已映射但 *(fake_lock+0x10) 无效（内容不是 payload）
+    KE at rt_mutex_adjust_prio_chain+0x65c ⇒ BUG_ON(w->lock != lock) ⇒ 用 prio=200 缓解
+    KE at rb_erase_cached+0x30             ⇒ 被 erase 节点是双子树（left!=0 且 right!=0）
+  另：他们的 stamp 生效铁证用的是**optlen 变量对照**（optlen=0x88 不碰 lock ⇒ BUG_ON；
+      optlen=0x108 覆盖 lock ⇒ trylock 到假锁）。
+  ★ 我们比他们强的地方：本机 KP 能拿到 fault address（KP2035/2056 = 0x51AD0017 = buf+0xB8），
+    所以 stamp 落点已经证明了；现在缺的是"erase 是否落在我那个节点上"。
+
+【5】刷样本已切 p129 + LAND_PROBE，并把 KP 判定加了一行裁决：
+    fault 含 dead0000 ⇒ "★★★ LANDED-fault-dead0000"；否则 "not-landed (fault=... WnR=...)"
+★ 下一轮（A630）：累计 LANDED 次数，得到本机真实落地率；一旦出现 dead0000，
+   立刻把 LAND_PROBE 换回 cred 靶（同一套几何，只改 buf+0x90），落地即提权。
