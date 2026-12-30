@@ -2470,6 +2470,8 @@ static void stamp_waiter(void)
         uint64_t target;
         if (getenv("G12_MC_TASKREL"))
             target = (uint64_t)g_task + (uint64_t)strtoull(getenv("G12_MC_TASKREL"), NULL, 0);
+        else if (getenv("G12_MC_TARGET_ABS"))    /* ★A521: 毒靶 —— 让 erase 自身成为探测器 */
+            target = (uint64_t)strtoull(getenv("G12_MC_TARGET_ABS"), NULL, 0);
         else
             target = (uint64_t)g_my_cred + 4ULL;
         g_ps_bits = bits; g_ps_waiter = waiter; g_ps_lk = lk; g_ps_tgt = target;   /* ★A484: 提前记录，early return 也能看到 */

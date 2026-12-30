@@ -75119,3 +75119,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - leftmost=0xdead0008 哨兵未出现在 KP（第十一次同现场）⇒ 三个已证事实互相矛盾。
 - 结论：要么"lk 就是 x21"错，要么"+0x2f8 读 lk+0x18"错。
 - 下一步 A521：target=0xdeadbeef，用 erase 是否解引用它做不依赖 leftmost 的直接验证。
+
+## round 1190（A521）★★★
+- 毒靶 0xdeadbeef（p47=8dc0c3c6）未出现在 KP ⇒ **rb_erase_cached 从未执行**。
+- 判据 A 在设备侧仍未达成；连改三次 leftmost 无任何反映 ⇒ 偏移模型有系统性错误。
+- 下一步 A522：用 KP 的 x19/x25 交叉验证 pi_blocked_on(0x8f8) 这个尚未验证过的基础量。

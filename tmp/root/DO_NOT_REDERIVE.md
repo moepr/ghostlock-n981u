@@ -7233,3 +7233,23 @@ p46 + prio=110 + LM_SENTINEL=0xdead0008（md5=6901ed51）
    若 erase 真的执行，+0x32c 的 rb_erase_cached 会解引用 (0xdeadbeef-8) 并崩在 0xdeadbee7 附近；
    若崩点仍是 +0x838 ⇒ erase 根本没执行，那就彻底确定我们的镜像/偏移模型有系统性错误，
    需要回到"用 KP 的 x 寄存器逐帧核对"的方式重建模型，而不是继续调参数
+
+## A521（round 1190）★★★ 毒靶验证：**erase 从未执行**
+```
+p47 = 8dc0c3c6527ec21b8cee0b3baaeb4e4f（新增 G12_MC_TARGET_ABS）
+真机 marks：…|ps bits=ffffff80370b3cd8 waiter=…bce0 lk=…bd28 **tgt=deadbeef** ret=108|…
+KP1919：
+  BUG at rtmutex_common.h:60 ; pc=+0x838 ; lr=+0x2d4 ; Code 行**第十二次逐字节相同**
+  **全文没有 deadbeef**
+⇒ 结论（本轮唯一确定的东西）：**rb_erase_cached(+0x32c) 从未执行**，
+   否则 parent=(0xdeadbeef-8)=0xdeadbee7 的树操作必然崩在 0xdeadbee7 附近并出现在 KP 里
+⇒ 因此判据 A 在**设备侧仍未达成**（只有 QEMU 侧的 A438 直调 与 A444 链内命中）
+⇒ 并且：+0x310 可达 ⇒ +0x304 执行过 ⇒ leftmost 非 0 且 w->lock != lock
+   而我们连续三次改 leftmost（waiter / 0 / 0xdead0008）都没有任何反映
+⇒ **模型出现系统性错误**：要么 x21 不是 lk，要么 +0x2f8 的 #24 不是 waiters.rb_leftmost，
+   要么 ch.s 的偏移基准仍差一档。继续在这个模型上调参数已经没有意义。
+★ 下一步（A522）—— 用 KP 的寄存器逐帧重建模型，不再依赖 ch.s 的静态推断：
+   在 Oops 现场里，x25=waiter、x21=lock、x19=task 都已由 KP 直接给出（多轮一致）。
+   改用"把 **x19(task)+0x8f8(pi_blocked_on)** 与 x25 对照"的方式反推真实偏移：
+   若 x25 与 *(x19+0x8f8) 不等，说明 pi_blocked_on 的偏移也不是 0x8f8。
+   这是唯一还没被交叉验证过的基础量。
