@@ -8084,3 +8084,20 @@ p64 + G12_PS_RIGHT_ABS=0xdead0001，实机 marks（完整到 park-forever）：
    (a) 让喷涂路径也执行 leak_cred()（看 3817 行附近的环境开关）；
    (b) 或改用"两次写"：第一次把 task->cred 改成指向我们喷涂区里的假 cred（uid=0），
        需要保证 parent_color 用假 cred 地址时后续 rb_erase 不崩（用 0 填充假 cred 的相邻字）。
+
+## A561（round 1211）leak_cred() 在本路径不可用；改用"两次写 + 假 cred"路线
+```
+G12_CRED=1（触发 g12_c1q.c:3817 的 leak_cred()）实机 marks 只有两行：
+  leak-start|g_cur=retry-ok|
+⇒ leak_cred() 失败并 return 1（代码里 "cred leak failed" 分支），设备存活
+⇒ 不能用它拿 cred 指针。
+★ 改路线（利用已到手的**受控任意写**）：
+   1) 喷涂时在可控栈区（bits + 0x80 一带，我们已能写任意字节）放一个**假 cred**：
+      cred 结构里 uid 在 +4、euid 在 +0x14 —— 全 0 即可（我们喷涂的缓冲区默认就是 0）；
+   2) 用写原语把 **task->cred（g_task+0x7f8）** 改成 fake_cred 地址：
+       · WADDR 槽 = g_task + 0x7f8
+       · parent_color 槽 = fake_cred 地址（= bits + 0x80，运行期可算）
+   3) 之后进程内 getuid() 读取的就是假 cred 的 uid=0 ⇒ **判据 B**
+   风险：写完后 rb_erase 会拿 fake_cred 当 parent 继续走，可能崩；但写已经在 +0x80 那条
+        str 里完成，只要 getuid 在崩前执行即可（G12_FX4_VERIFY 的 fx4 就在触发后立刻执行）。
+★ 需要新增：G12_PS_VAL_BITSREL=<off> —— 让 parent_color 槽写入 bits+off（而不是绝对常量）。

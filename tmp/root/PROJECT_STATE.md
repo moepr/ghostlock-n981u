@@ -75300,3 +75300,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   WADDR_ABS=0xdead0000 实测 fault=0xdead0000（KP1952）⇒ 目标地址完全可控。
 - g_my_cred=0（marks: mycred=0）⇒ WADDR_MYCRED 没进；且它只在 leak_cred() 路径赋值。
 - 下一步：拿到 cred 指针（让喷涂路径跑 leak_cred 或用两次写）。
+
+## round 1211（A561）
+- leak_cred() 失败（G12_CRED=1 时程序提前退出，marks 只有 leak-start|g_cur=retry-ok）。
+- 改路线：用受控任意写把 task->cred(g_task+0x7f8) 指向喷涂区里的假 cred（uid=0），再 getuid 取证。
+- 需新增 G12_PS_VAL_BITSREL 让写入值可用 bits+off 计算。
