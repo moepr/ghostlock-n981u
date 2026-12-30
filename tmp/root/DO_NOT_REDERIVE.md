@@ -8343,3 +8343,49 @@ marks：ps-cred=ffffffc1ceb22dc0（g_task） mycred=0
        每次都从 KP 转储核对"我们写的值是否出现在 bits+X"，建立**受控槽白名单**；
    (b) 用受控槽重排假锁：把 lk 放在 0x08（[lk]=0、[lk+8]=0=0x10、[lk+0x10]=0x18? 若 0x18 不可控则失败）
        —— 若 0x18 永远不可控，就必须换载体（把假锁放到别的栈缓冲/别的 syscall 参数里）。
+
+## A573（round 1219）★★★ 查公开资料后重定策略：写原语是"受限指针写"，官方链走函数表劫持而非改 cred
+来源（本轮实抓）：
+  · https://www.freebuf.com/articles/vuls/489419.html  （GhostLock 官方分析，含原语与 DirtyMode）
+  · https://github.com/xiaobright/ghostlock-hlk-al00/blob/main/docs/EXPLOIT.md （4.14 ARM64 全链）
+  · https://kitploit.com/tools/github/k-o-n-t-o-r/ghostlock-sabrina 、GhostLock-for-OnePlus README
+
+【1】★ 写原语的真实语义（我方此前的模型是错的）
+  lock 指向 target-8，使 rt_mutex_base 与目标对齐：
+     target-0x08 -> raw_spinlock_t wait_lock（必须读作未锁定：低 4 字节为 0）
+     target      -> waiters.rb_root.rb_node   ← **被写入的槽（写入值是一个指针）**
+     target+0x08 -> waiters.rb_leftmost（必须为 0）
+     target+0x10 -> owner（必须 &~1 == 0）
+  约束：*(u32*)(target-8)==0 且 *(u64*)(target+8)==0 且 (*(u64*)(target+0x10)&~1)==0
+  ⇒ 「写 0 到 cred->uid」**本来就不是这个原语的用法**（写入值是指针，不是 0）
+【2】三个变体（HLK 文档）
+  right 变体： [pc+8]=right     副作用 [right]=pc
+  leaf-zero ： [pc+8]=0         无副作用
+  left 变体 ： node->left=pc    副作用 [left]=pc
+  规则：right≠0 只能用于"从未插入过 waiter 的新锁"；复用锁必须 right=0
+【3】官方链的提权路径（不是改 cred）
+  ① 红黑树写覆盖 inet6_protos[IPPROTO_UDP] = <指向受控内核内存的指针>
+  ② 受控内存里伪造 struct inet6_protocol {handler, err_handler, flags}
+  ③ 发一个回环 IPv6 UDP 包 ⇒ 内核解引用 handler ⇒ PC 控制
+  ④ 栈转换到伪造 ROP 栈 ⇒ DirtyMode 翻转 core_pattern 的 ctl_table.mode 位 ⇒ 用户态提权
+  HLK(4.14/HarmonyOS) 的替代链：先 task->pid=0（厂商 HKIP 在 prepare_creds 里对 pid==0 放行），
+  再 real_cred/cred = init_cred，再用 leaf-zero 修 init_cred+8（gidfix），
+  然后 patch policydb.permissive_map 指向伪造 ebitmap（这才是"SELinux permissive"的正路，
+  因为 enforcing 变量本身在 RKP 只读页 —— 与本项目 A572 的实测完全一致）。
+  偏移（HLK，仅格式参考）：task: pid +0x830 / real_cred +0x9F0 / cred +0x9F8 / pi_lock +0xAE0；
+  cred: security +0x78 / fsuid +0x1C；init_cred、init_user_ns、policydb 均在 .data（+slide）。
+【4】三星侧的关键差异（SVE-2020-18610 分析，sechub.in）
+  · "不能覆盖 cred 结构体、不能伪造 cred 相关结构体"（RKP）—— 解释了我们改 cred 指针必 panic（A565）
+  · security_hook_heads 现在是 __lsm_ro_after_init（只读）
+  · 可行路径：把 fake ebitmap 指给 policydb.permissive_map，或用 security_load_policy 重载策略
+【5】本设备（c1q / 4.19.113）离线扫描结果（原始输出）
+  全镜像扫 .kernel + .kernel2，找"满足三约束且槽内是内核指针"的槽：
+    候选数: 1
+      target=0xffffff8009a76a50  crypto_buildtime_address+0x0 → 自身（假阳性）
+  inet6_protos = 0xffffff800ac2df48，邻域 [16][17][18][19] 在镜像里**全为 0**（运行时才填）
+  ⇒ 静态扫描看不到运行时表；而 inet6_protos[17] 的邻居天然满足三约束（与官方选它的理由一致）
+  ⇒ 下一步需要在运行时确定 inet6_protos[17] 的值与可用性，并找可无特权触发的路径（回环 IPv6 UDP）
+★ 结论：本项目的"A575 计划"需改写 —— 目标从"把 0 写进 cred->uid"改为
+  "（a）用受限指针写把 inet6_protos[17] 指向我们受控的内核页并做控制流劫持；
+   （b）劫持后在内核态原地把 cred->uid/euid/gid 写 0（指针不变 ⇒ 不触 RKP）"。
+  载体依旧是 pselect/MCAST 喷涂，但需要一块**在触发后仍存活、地址已知**的受控内存（W 的内核栈页即可）。

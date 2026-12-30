@@ -75359,3 +75359,11 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 G12_PS_MAPCAL / G12_PS_WADDR_SLOT（多槽 WADDR，值可为 cred+4）；p80=e1ac7c3f。
 - KP1964 实测喷涂区映射：0x08/0x10/0x40 受控；0x18/0x20/0x38/0x48/0x50 被内核数据覆盖。
 - ⇒ 之前"rb_left=bits+0x18"的几何假设失效；下一步先建立"受控槽白名单"，再重排假锁。
+
+## round 1219（A573）★★★ 策略重定
+- 查到 GhostLock 官方分析与 HLK/OnePlus/Sabrina 三条公开链，确认写原语是"受限指针写"，不是"写 0"。
+- 官方链：覆盖 inet6_protos[17] → 伪造 inet6_protocol → 回环 IPv6 UDP → PC 控制 → ROP → 翻 core_pattern mode。
+- HLK 链：pid=0 → cred=init_cred → gidfix → policydb.permissive_map（正是"SELinux permissive"正路）。
+- 三星限制（SVE-2020-18610）：cred 结构不可覆盖/伪造 ⇒ 我们 A565 的 panic 得到解释。
+- 本设备 inet6_protos=0xffffff800ac2df48，[16..19] 镜像里为 0（运行时填），三约束天然满足。
+- 下一步：控制流劫持路线；劫持后在内核态原地写 cred->uid（指针不变，避 RKP）。
