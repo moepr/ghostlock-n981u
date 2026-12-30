@@ -1445,7 +1445,7 @@ static void *t2_thr(void *a)
     lock_pi(&g_fs->M1);
     g_t2_owns_m1 = 1;
     __sync_synchronize();
-    ms(20);
+    ms(getenv("G12_T2_DELAY") ? atoi(getenv("G12_T2_DELAY")) : 20);   /* ★A479: 可配 —— 给"喷涂+触发"腾出窗口 */
     /* timed on purpose: this waiter has to leave W's pi_waiters before the
      * trigger, otherwise rt_mutex_adjust_prio_chain() sets requeue = false
      * and never calls rt_mutex_dequeue(). */

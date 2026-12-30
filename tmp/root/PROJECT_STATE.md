@@ -74928,3 +74928,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 不喷涂（G12_SKIP_SPRAY）也崩 ⇒ 崩溃与喷涂无关，是漏洞触发后的内核不一致状态本身。
 - CVE 触发后任何任务阻塞到那把锁都会命中 rt_mutex_top_waiter 的 BUG_ON。
 - 利用窗口必须极短：链成立到别的任务阻塞之间就要完成 erase 写；main 侧 3 秒等待必须去掉。
+
+## round 1154（A479）★★
+- 定位必崩点：T2 在 ms(20) 后的 lock_pi_to(M2) 会走 task_blocks_on_rt_mutex；而 main 等 3 秒 ⇒ 必崩。
+- 新增 G12_T2_DELAY（p28=4232aeb5）；T2_DELAY=8000 时设备首次 ALIVE（U0=119→159）。
+- 取舍：T2 推迟后环不成立（rq1=1，原 -35）。下一轮扫 200/500/1000 找中间值。

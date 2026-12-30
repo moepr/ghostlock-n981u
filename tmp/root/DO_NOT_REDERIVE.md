@@ -6375,3 +6375,22 @@ stage5 = CLEAN1 + SKIP_SPRAY + TRIG_N + PARK_FOREVER + NO_EXIT
    1) 去掉 main 侧一切等待（W 完成喷涂后由 W 自己立即触发，不经 main）
    2) 或让 T1/T2 在关键期不阻塞（park 在用户态而非内核锁上）
    3) 目标写入必须靠"这一次 erase"，不能期待第二次机会（第二次之前设备已经 BUG）
+
+## A479（round 1154）★★ 窗口量化：T2 的第二次阻塞就是"必崩点"，推迟它就 ALIVE
+```
+代码事实（t2_thr，1455 行附近）：
+  lock_pi(&g_fs->M1)  →  g_t2_owns_m1 = 1  →  ms(20)  →  lock_pi_to(&g_fs->M2, 1500)
+  最后那次 lock_pi_to 会走 task_blocks_on_rt_mutex（就是 A476 的崩溃入口）
+  ⇒ 从"环成立(rq1)"到"T2 第二次阻塞"只有 **20ms**；而 main 侧 waitms(&g_w_stamped,3000) 是 3 秒
+  ⇒ 3 秒 ≫ 20ms ⇒ 必然在喷涂/触发之前就被 T2 撞崩 —— 这就是 A478"不喷涂也崩"的直接原因
+改动：G12_T2_DELAY（默认 20，单位 ms，替换写死的 ms(20)）→ p28 = 4232aeb5c1235cc1a91f4777da5171bb
+实测（stage6 = CLEAN1 + SKIP_SPRAY + T2_DELAY=8000）：
+  md5=4232aeb5c1235cc1a91f4777da5171bb
+  [+] stack leak confirmed 0xffffff8026ac8000 x2
+  [stage5] ALIVE  U0=119 U1=159
+  marks: …|w:t1_blocked_m1|rq1=1 w_ret=0 w_retd=0 dt0=792 dtw=50|park:no-exit-rq1|
+⇒ **设备第一次在完整竞争流程后存活**（此前同类配置必崩）
+⇒ 但代价：T2 推到 8 秒后，环没成立（rq1 从 -35 变成 1）
+⇒ 取舍明确：T2 越早，环越容易成立，但 20ms 后必崩；T2 越晚，设备活着但环不成立
+⇒ 正确参数区间：T2_DELAY 取"足够让「喷涂+main触发」完成、又仍能让环成立"的中间值
+   下一轮扫 T2_DELAY ∈ {200, 500, 1000}（SKIP_SPRAY 先验 ALIVE 且 rq1=-35），锁定后再加喷涂
