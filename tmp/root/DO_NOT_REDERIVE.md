@@ -5165,3 +5165,84 @@ KP1779 的真实指令字节 f9400ea8 b40000c8 f9401d0a aa0803e9（top_waiter �
 反例：syms.txt 的 rt_mutex_adjust_prio_chain+0x838=0xffffff80081474dc ≠ 实测 0xffffff800816745c
 ⇒ syms.txt 来自别的构建，**偏移表不可信；镜像可用**（kallsyms/交叉引用定位的正确材料）
 ```
+
+## A389（round 1143 续）★ A102 的 DSMS 标志地址漏了镜像常数 0x20000（已修正）
+```
+在 kernel.bin 按编码搜 ldrb w0,[x8,#0xbc0]（指令字 0x396f0100）：
+  唯一命中 fileoff=0x4b96c0 ⇒ vaddr=0xffffff80085596c0
+  其前一条 adrp(@0xffffff80085596bc) 解出目标页 0xffffff800b4c9000
+  ⇒ is_dsms_initialized_flag = 0xffffff800b4c9bc0   （相对偏移 0x3449BC0）
+A102 记的是 0xffffff800b4a9bc0（0x3429BC0）—— 正好少 0x20000，
+即当时把 fileoff 当 vaddr 用，漏了 A388 求出的映射常数。
+⇒ 之前 4 次 .bss 实验打的是错误地址（无判定价值）
+⇒ 正确目标：G12_FX1_TARGET_REL=0x3449BC0（脚本 tmp/root/dsrun.sh）
+另：设备单次重启约需 ≤10 分钟（用户确认）⇒ 所有等待窗口放宽到 13 分钟
+```
+
+## A391（round 1143 续）★ .bss 写（DSMS flag, 0x3449BC0）4/4 走完整条链
+```
+[1] marks: ...|rq1=-35 w_ret=0 w_retd=0 dt0=978 dtw=251|
+[2] marks: ...|rq1...|fx1-stamped ok|comm='glfZ|'|panic_on_oops unreadable|fx1-verify mmap0=0xffffffffffffffff errno=1|
+[3] 同 [2]
+[4] marks: ...|rq1...|
+alive_up=54/56/56/43
+⇒ 与 .data（selinux, 未修正地址）13/13 只到 rq1 形成对比：.bss 目标能走完全程
+⚠ 判定纠正：marks 在 /sdcard 跨重启保留，而 alive_up=43..56 说明**设备每次确实重启过**
+  ⇒ 我用"能读到 marks"当"存活"是不严谨的；必须用运行前/后 uptime 连续上升来判定
+⇒ 待办：严格 alive 对照（TASKREL 无害写 vs DSMS 写，各 2 次，记录 U0→U1）
+
+## A392 `enforce` 字符串在镜像里没有 adrp/add 引用（扫描无命中）
+```
+对两个候选 vaddr(0xffffff8009a2b1fa / 0xffffff800a1dec30) 扫描全 .text 的 adrp(+add 3 条内)：
+  0 命中 ⇒ 该名字可能由 movz/movk、或作为结构成员由 .rodata 指针引用（file_operations/数组）
+⇒ 定位 selinux_enforcing 需要更完整的反汇编，不能只靠字符串引用
+⇒ 优先级下调：先用严格对照判定 .bss 写是否真的生效（见 A391 待办）
+```
+
+## A394–A397（round 1143 末）★★★ 写原语从未真正成功：pselect 载体无法控制 waiter->task/lock/prio
+
+### A394 严格存活对照：com"成功"配置也全部崩溃
+```
+[TASKREL off=0x800] U0=61 U1=  => CRASH(reboot)
+[DSMS  off=0x3449BC0] U0=41 U1=  => CRASH(reboot)
+（各 2 次，4/4 全部崩溃重启；marks 在 /sdcard 跨重启保留 ⇒ 之前用"能读到 marks"判存活是错的）
+⇒ **A323/A354 的"判据 A 达成"是误判**：那些 run 也是崩的，只是崩得较晚
+```
+
+### A395 KP1828 崩点：rtmutex_common.h:60 的 BUG_ON
+```
+kernel BUG at kernel/locking/rtmutex_common.h:60!
+Internal error: Oops - BUG: 0 [#1] PREEMPT SMP
+PANIC:Oops - BUG PC:rt_mutex_adjust_prio_chain+0x838/0x858 LR:rt_mutex_adjust_prio_chain+0x2d4/0x858
+Process glfZ (pid: 8613)
+⇒ 即 BUG_ON(top_waiter->lock != lock)（`ldr x8,[x21,#0x18]; ldr x10,[x8,#0x38]; cmp x10,x21; brk`）
+```
+
+### A396 ★★★ 根因：pselect(320) 的 out 组覆盖了 waiter->lock（位图派生，不可控）
+```
+core_sys_select 把 3 个 fd_set 连续拷到栈上（szf=40）：
+  in  = bits+0x00 .. bits+0x28   ← 用户数据（受控）
+  out = bits+0x28 .. bits+0x50   ← **res_out = out_bitmap & writable（派生，不受控）**
+  exp = bits+0x50 .. bits+0x78   ← res_ex（派生）
+waiter = bits+0x08（futex 帧固定）⇒ 字段映射：
+  tree.parent_color waiter+0x00 = bits+0x08  ✓ in 组，受控
+  tree.rb_right     waiter+0x08 = bits+0x10  ✓ in 组
+  tree.rb_left      waiter+0x10 = bits+0x18  ✓ in 组
+  pi_tree.*         waiter+0x18 = bits+0x20  ✗ 跨 0x28 边界
+  task              waiter+0x30 = bits+0x38  ✗ out 组 ⇒ res_out
+  lock              waiter+0x38 = bits+0x40  ✗ out 组 ⇒ res_out
+  prio              waiter+0x40 = bits+0x48  ✗ out 组 ⇒ res_out
+calloc 全 0 ⇒ res_out = 0 ⇒ waiter->lock = 0 ≠ 假锁(0x50 or 0xc0) ⇒ top_waiter BUG 必触发 ✓ 与 A395 完全吻合
+⇒ **结论：pselect 载体只能控制 waiter 的 tree 区，task/lock/prio 永远被内核改写**
+```
+
+### A397 修法（下一步实现）
+```
+思路：拆成两次 pselect，第二次让调用帧**加深 0x38**
+  第 1 次：boff=0x3cd8（现状）⇒ in 组覆盖 waiter+0x00..0x28（tree）✓
+  第 2 次：帧深 +0x38 ⇒ fd_set 落到 waiter+0x30
+           in 组 = waiter+0x30..0x58 ⇒ task/lock/prio/deadline **全部受控** ✓
+           out/exp 组 = waiter+0x58..0xa8 ⇒ 结构外，无害
+实现：GL12 里用固定大小 volatile padding 的函数包装 pselect，实测校准 padding 直到 boff2=0x3d10
+校验：崩溃时 KP 的 x25(waiter)/x21(lock) 与 x21 的值应为我们的假锁，且不再出现 rtmutex_common.h:60
+```

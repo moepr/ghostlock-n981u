@@ -74724,3 +74724,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - mark() 增加 /sdcard 落盘（G12_MARK_SD=1），崩溃后可判定死亡阶段。
 - ★ kernel.bin 确认为设备镜像（vaddr = base + fileoff + 0x20000）；syms.txt 不可信；KP 实为 zip。
 - 正在跑：.bss 单点 is_dsms_initialized_flag (0x3429BC0) 写 0（切断 defex→RKP）。
+
+## round 1143 收尾（A394–A397）
+- ★★★ 纠正误判：写原语从未真正成功（4/4 "成功配置"其实都崩溃重启；marks 跨重启保留误导了判定）。
+- ★ KP1828 崩点 = rtmutex_common.h:60 的 BUG_ON(top_waiter->lock != lock)。
+- ★★★ 根因：pselect(320) 的 out 组（res_out 派生）覆盖 waiter->lock/task/prio ⇒ 不受控、恒为 0。
+- 修法：双 pselect，第二次帧加深 0x38 让 in 组接管 waiter+0x30..0x58。下一步实现。
