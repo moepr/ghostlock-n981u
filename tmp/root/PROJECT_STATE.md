@@ -75498,3 +75498,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - G12_HIJACK2 不需要（copy_from_user 先于校验）。
 - 启用 G12_STAMP_PATTERN 落点标定；run_cred.sh 支持 T2_DELAY 轮换 + 每 4 轮标定 + 自动抓 KP 记 fault。
 - 设备仍未恢复（ping FAIL），脚本常驻等待。
+
+## round 1240（A599）
+- 静态确认：getuid 读 task->cred(0x7f8)，/proc/<pid>/status 的 Uid 走 get_task_cred → task->real_cred(0x7f0)。
+- 新增 G12_CRED_REAL=1（p115=62d186ce），可在 0x7f0/0x7f8 之间切换写目标。
+- run_cred.sh 改为 cred / real_cred / STAMP_PATTERN 三轮轮换，并在 real_cred 轮直接轮询 /proc Uid。
+- 设备仍 ping FAIL，脚本常驻等待。

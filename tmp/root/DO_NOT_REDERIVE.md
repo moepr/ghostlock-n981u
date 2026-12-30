@@ -9010,3 +9010,29 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
 ★ 现状：设备 ping 不通（连续崩溃后未自恢复），脚本在无人值守等待；
    设备一旦回来就自动按上面的顺序跑，标定轮的 fault 会写进 cred_attempts.log。
 ```
+
+## A599（round 1240）★★★ 决定性：cred(0x7f8) 与 real_cred(0x7f0) 是两个不同的读取口
+```
+【1】静态证据（设备 vmlinux.elf 原始反汇编）
+   __arm64_sys_getuid:
+     +0  mrs  x8, sp_el0
+     +8  ldr  x8, [x8, #2040]     ; 2040 = 0x7F8 = task->cred      ← 进程内 getuid 用它
+     +10 ldr  w8, [x8, #4]        ; cred->uid
+   get_task_cred（/proc/<pid>/status 的 Uid 行经它取 cred）:
+     +18 ldr  x20, [x19, #2032]   ; 2032 = 0x7F0 = task->real_cred ← /proc 用它
+   ⇒ **写 0x7f8 永远不会让 /proc 显示 0；写 0x7f0 才能从 adb 直接看到 Uid: 0 0 0 0。**
+   ⇒ 这解释了此前"落地了但 /proc 一直 2000"的一部分困惑（虽然那些样本确实是没落地）。
+
+【2】新增 G12_CRED_REAL=1（p115 = 62d186ce）
+   写入目标在 0x7f0(real_cred) / 0x7f8(cred) 之间切换，marks 里打 slot=real_cred|cred 便于区分。
+
+【3】刷样本脚本 run_cred.sh（pid 53234）现在的轮换
+   A%4==0 → STAMP_PATTERN 标定轮
+   A%2==0 → real_cred（外部 /proc 可见，轮询里直接 grep '^Uid' 等 0 0 0 0）
+   其它   → cred（进程内 getuid，经 mmap 证据页判定）
+   T2_DELAY 每轮轮换 500/300/700/500/400/900/500/250；每轮开抓上一轮 KP 记 fault。
+
+★ 判据口径提醒：
+   · 判据 B 的"进程内 getuid()==0" ⟺ 写 0x7f8 成功；
+   · "/proc Uid: 0 0 0 0" ⟺ 写 0x7f0 成功（更强的外部证据，但不等于 getuid）。
+   两条都要留证，不能混称。
