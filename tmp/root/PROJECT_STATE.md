@@ -74793,3 +74793,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 根因：buf 落点(waiter-0x80)由 setsockopt 帧决定、waiter 由 futex 帧决定，两者都是定值；
   在 buffer 内改偏移只会让所有字段错位。要避开 family 冲突必须改 futex 帧深度（让 waiter 下移 0x10）。
 - 下一步：W 调 futex 前用内联汇编压 sp 0x10（固定不可优化），使 waiter = buf+0x90。
+
+## round 1113（A432）
+- ★ 组合载体实现：MCAST 喷假节点 X（waiter-0x50，X.prio=200）+ pselect 喷 waiter/mirror（LK_OFF=0x50，
+  leftmost=X），pselect 会把 family 覆盖掉的 rb_right 重写为 0 ⇒ 理论上首次同时满足 less=true 与 enqueue 有 parent。
+- 代码：新增 xmc_spray()、FX1 的 G12_FX1_XMC 开关；二进制 /tmp/glf.p2（f2be808f…）。
+- 设备在本轮实验中离线（adb not found / 重启中），实验待复跑。

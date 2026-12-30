@@ -5689,3 +5689,24 @@ A431 ★ 根因：不能被"移动"的是 waiter，而不是 buffer 内的偏移
 ⇒ 下一轮实现：W 在调用 FUTEX_WAIT_REQUEUE_PI 之前用内联汇编把 sp 压下 0x10（固定、不可优化），
    使 waiter = buf + 0x90，family 自然落在 waiter-0x08
 ```
+
+## A432（round 1113）★ 组合载体：MCAST 喷假节点 X + pselect 喷 waiter/mirror（family 被覆盖）
+```
+关键纠正：上轮"压用户栈改内核帧深"是错的（用户 sp ≠ 内核 sp），futex 帧深不可改
+真正的解法是**组合两个载体**，把冲突字段交给后喷的那个覆盖：
+  ① MCAST(setsockopt 264B) 落点 buf = 栈基+0x3c60 = waiter-0x80
+     把假节点 X 放在 buf+0x30 ⇒ X = waiter-0x50
+     X 的字段：pc/rb_right/rb_left/task/lock/prio(200)/deadline 全部在 buf+0x30..0x78（family@0x88 之后）
+     唯一被 family 破坏的是 buf+0x88 = waiter+0x08 = waiter.rb_right
+  ② pselect(320) 落点 bits = waiter-0x08，覆盖 waiter 的 0x00..0x50（in/out 组）+ mirror（exp 组 bits+0x50..0x78）
+     ⇒ **rb_right 在这里被重新写成 0**，family 的破坏被覆盖掉 ✓
+  ③ mirror = bits+0x50（exp 组，用户可控）、leftmost = X = waiter-0x50、owner = 0
+     less(waiter(110), X(200)) = true ⇒ requeue=1 ⇒ dequeue(rb_erase_cached) = 写发生
+     随后 enqueue 插到 X 的子树（parent = X，是我们控制的内存）⇒ 不再有 NULL+0x48
+实现（gl12_c1q.c）：
+  - 新增 xmc_spray()：socket + IP_ADD_MEMBERSHIP 入组 + MCAST_MSFILTER(46) 264B
+  - FX1 分支新增 G12_FX1_XMC=1 ⇒ bits 计算后立即 xmc_spray(waiter-0x50, lk)
+  - leftmost 支持 XMC：fs+0x68 = waiter-0x50
+二进制 /tmp/glf.p2 md5=f2be808f5c74d762b6789a0d6d5fe80d
+配置：FX1 + XMC + LK_OFF=0x50 + 绝对 timeout(2000) + RQ_DELAY=50（不造环）
+```
