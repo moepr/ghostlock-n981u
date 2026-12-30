@@ -18,7 +18,7 @@ for A in $(seq 1 $MAX); do
   [ "$M" != "$EXP" ] && { timeout 90 adb -s $DEV push $BIN /data/local/tmp/glfZ >/dev/null 2>&1
     M=$(timeout 20 adb -s $DEV shell "md5sum /data/local/tmp/glfZ 2>/dev/null"|cut -d' ' -f1|tr -d '\r'); }
   echo "md5=$M" >> $LOG
-  timeout 20 adb -s $DEV shell 'killall -9 glfZ 2>/dev/null; rm -f /data/local/tmp/gl_ev.bin /sdcard/gl_marks.txt' >/dev/null 2>&1
+  timeout 20 adb -s $DEV shell 'killall -9 glfZ 2>/dev/null; rm -f /data/local/tmp/gl_ev.bin; : > /data/local/tmp/gl12.log' >/dev/null 2>&1
   timeout 25 adb -s $DEV shell "cd /data/local/tmp && $E nohup ./glfZ root >/dev/null 2>&1 &" >/dev/null 2>&1
   HIT=0
   for k in $(seq 1 12); do

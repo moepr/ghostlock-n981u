@@ -10433,3 +10433,32 @@ KP2138  07:09:09  fault=003dc030bdac4cfa  pc=rb_erase_cached+0x20            ←
 【注意】源码第 6 行注释仍写着"开机 <120s 时写窗口关闭(ret=0)"，那是旧的三星经验；
   本轮实测否证了它，注释已失效，后续以 rq1=-35 是否出现为准。
 ★ 下一轮（A649）：用 MINUP=70 + cred 靶跑，盯 HIT（/proc Uid=0）与 fv-HIT。
+
+## A649（round 1275）★★★ 新证据：cred 指针写入**确实落到真 task_struct 上**
+```
+【原始数据（grinder 自动裁决，07:24 那一轮之后）】
+  KP:  fault=ffffff802b13bc64   pc : bpf_get_current_uid_gid+0x…
+  同一轮 mark:  fakecredlow cred=ffffff802b13bc60 val=ffffff802b13bc60 tgt=… gtask=…
+  ⇒ fault 地址 = cred + 4 = **struct cred 的 uid 字段**（本机已证 cred->uid@+4）
+  ⇒ 调用链是 bpf_get_current_uid_gid → current_uid() → current->cred->uid
+  ⇒ **有内核代码在用"我们写进去的假 cred"解引用 uid** —— 这只有在
+     `task->cred = 我们的假 cred` 真的生效时才会发生。
+
+【结论】
+  · "写 cred 这个动作"已经成功落到一个**真的 task_struct** 上（判据 A 的直接延伸）。
+  · 但它不是本进程：本进程的 fv 循环始终读到 uid=2000。
+  · 该 fault 之所以是 fault：假 cred 位于某线程内核栈（vmalloc），当那个线程退出/栈被回收后，
+    仍持有该 cred 指针的 task 再访问 cred->uid 就会崩。
+  ⇒ 这同时给出一个**新约束**：假 cred 必须放在"在我们观察窗口内不会失效"的内存里，
+     也就是必须指向**本进程自己的、仍然阻塞着的 W 线程内核栈**（而不是别人的栈）。
+
+【另外两条本轮 KP（同样指向"落地了但落错人"）】
+  · fault=0000000000000000  pc=_raw_spin_trylock+0x1c        ← 未落地（lock 指针为 0）
+  · fault=none              pc=kfree+0x8a4 (Blocking任务)     ← 堆损坏，离我们写的东西不远
+  ⇒ 这两条都要单独归类，不要和 stamp-loss 混算。
+
+【工程修正】marks 日志改用 `: > gl12.log` 截断（此前 `rm -f` 偶发失效，导致 mark 行跨轮累积、
+  读日志时会把几轮前的 fakecredlow 当成本轮数据）。
+★ 下一轮（A650）：重点不再是"能不能写"，而是"让写入落在本进程 W 线程的 task 上"：
+   - 检查 g_task 的来源链（main 的 leak vs W 的 leak）到底取到了哪个 task；
+   - 若无法保证，就改用"先写 comm 自证身份，再写 cred"的两步法（同一套几何，只需命中两次）。

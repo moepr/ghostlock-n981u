@@ -75770,3 +75770,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 定了判决规则：comm 靶 6 次开机无变化 ⇒ 判 g_task 非本进程，改泄漏来源。
 - 近 5 条 KP 全为 stamp-loss ⇒ 当前瓶颈是落地率/样本量，配置微调无法验证。
 - 常驻回到 KP2085 形态（leftmost=0，无 LM_FAKE2）+ cred 靶（0x7f8），p140。
+
+## round 1275（A648/A649）
+- MINUP 130→70：实测仍能落地（KP2141），单轮周期 ~2min，样本率约 1.7 倍。
+- ★ 新证据：KP fault=cred+4 且 pc=bpf_get_current_uid_gid ⇒ 有内核代码解引用我们写进去的假 cred
+  ⇒ cred 指针写入确实落到真 task_struct，只是不是本进程。
+- 由此得新约束：假 cred 必须位于观察窗口内仍有效的内存（本进程 W 线程的内核栈）。
+- 修：marks 日志改用 `: >` 截断（rm 偶发失效导致跨轮累积）。
