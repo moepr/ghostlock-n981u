@@ -8121,3 +8121,19 @@ KP1953 原始：
    (1) 用 futex wait（FUTEX_WAIT，非 PI）做 park —— 这是 syscall，但发生在 cred 交换**之前**的线程；
    (2) 主线程在触发后不再 syscall，改由 adb shell 读 /proc/<pid>/status 的 Uid（外部观察，不需要进程内 syscall）；
    (3) 判据 B：/proc/<pid>/status 的 Uid 行出现 0。
+
+## A563（round 1213）park 改 futex 阻塞（p71）；外部验证未完成（设备又失联）
+```
+改动：stamp_waiter 里 W 线程的 `for(;;) yield` 忙等 park 改成
+      syscall(SYS_futex, &_pw, FUTEX_WAIT, 0, NULL, NULL, 0)
+      —— 这个 syscall 发生在 cred 交换**之前**，安全；可消除多线程烧 CPU 的 watchdog 风险。
+p71 = 4130a60d4d9349a58ff278eb173cd8af
+实机：push 成功（md5 核验一致），后台启动后 6 秒查 pidof → none，紧接着 adb 报 device offline
+⇒ 本轮未能完成"/proc/<pid>/status 读 Uid"的外部验证。
+★ 下一轮（A564）按这个固定流程做（顺序很重要，避免自己把进程杀掉）：
+   1) adb push p71 → md5 核验
+   2) adb shell "cd /data/local/tmp && <ENVS> G12_PARK_FUTEX=1 nohup ./glfZ root >/dev/null 2>&1 &"
+      （**不要**套 timeout，否则 25s 后会被杀）
+   3) sleep 5 → pidof glfZ → grep '^Uid' /proc/<pid>/status
+   4) 判据 B：该行出现 `Uid: 0 0 0 0`
+   5) 若 pid 不存在但设备存活 → 看 /sdcard/gl_marks.txt 与最新 KP 判断是崩了还是被 DEFEX 杀了

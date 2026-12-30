@@ -2587,6 +2587,11 @@ static void stamp_waiter(void)
           } }
         g_ps_ret = g_stamp_ret;
         g_w_stamped = 1; __sync_synchronize();
+        /* ★A563: 忙等 park 会多线程烧 CPU 触发 watchdog；改成 futex 阻塞睡眠（此 syscall 在 cred 交换之前） */
+        if (getenv("G12_PARK_FUTEX")) {
+            static volatile int _pw;
+            for (;;) syscall(SYS_futex, (int *)&_pw, 0 /*FUTEX_WAIT*/, 0, NULL, NULL, 0);
+        }
         /* 喷涂后绝不能有 syscall（mark/printf 都会覆盖）：由 main 侧读 g_stamp_ret 输出 */
         for (;;) __asm__ __volatile__("yield" ::: "memory");
     }

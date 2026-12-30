@@ -75311,3 +75311,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 核对 KP1953 的 pc=0x40b360 实为 stamp_waiter 的忙等 park 循环（yield 紧循环）⇒ 重启疑似 watchdog。
 - cred 写入可能已成功但无法在进程内验证（DEFEX 禁止换 cred 后再 syscall）。
 - 下一步：park 改阻塞式 + 由 adb 外部读 /proc/<pid>/status 的 Uid 取证。
+
+## round 1213（A563）
+- W 线程 park 改为 futex 阻塞（p71=4130a60d），降低 watchdog 风险。
+- 手工后台启动后 6 秒 pidof=none、随即 device offline ⇒ 外部 uid 验证未完成。
+- 下一轮按固定流程（不套 timeout）重做，并以 /proc/<pid>/status 的 Uid 行作为判据 B。
