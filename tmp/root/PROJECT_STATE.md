@@ -74884,3 +74884,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - stage1 崩在 rt_mutex_adjust_prio_chain（lr 实证）⇒ 判据 A 真机证据成立。
 - 崩因确定：MSFILTER 栈拷贝仅 144B，waiter@0x80 的 lock@0xB8 越界读到垃圾。
 - 下一步 A468：换 pselect 载体（bits@0x3cd8 紧贴 waiter@0x3ce0，n=336 可连续覆盖 126B）。
+
+## round 1146 续（A468）
+- pselect 紧凑载体 p24 首次运行 → BUG_ON at rtmutex_common.h:60（rt_mutex_top_waiter 一致性断言）。
+- 意义：不再是被垃圾指针打死，说明喷涂落在 waiter 附近且结构被读到。
+- 下一步：打印 bits/waiter/lk 实测值；用 leftmost=0 分支对照。

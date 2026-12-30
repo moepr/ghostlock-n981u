@@ -6198,3 +6198,24 @@ A467  用 G12_MCAST_OPT=48（MCAST_MSFILTER）跑 stage1（p23）：
 ⇒ 下一步（A468）：改用 pselect 载体 —— core_sys_select 的 stack_fds = 栈基+0x3cd8，
    waiter = 0x3ce0（距 bits 仅 0x08），n=336 ⇒ size=42 ⇒ 三块连续覆盖 0x3cd8..0x3d56(126B)
    足够放 waiter(0x3ce0..0x3d30) + mirror(0x3d30..0x3d50)，且三块内容全部用户可控
+
+## A468（round 1146 续）pselect 紧凑载体（CLEAN_PS）首次运行：BUG_ON(rtmutex_common.h:60)
+```
+二进制 glf.p24 = e8b6439bb6d9e8aeab0cb9081eea7c13（md5 已核验）
+脚本 tmp/root/stage3.sh（CLEAN_PS + MC_TASKREL=0x800 + TRIG_N + NO_EXIT + SPRAY_LOOP=3）
+运行：设备崩；等回读 KP1887：
+  Internal error: Oops - BUG: 0 [#1] PREEMPT SMP
+  pc : rt_mutex_adjust_prio_chain+0x838/0x858
+  lr : rt_mutex_adjust_prio_chain+0x2d4/0x858
+  sp : ffffff8016193cb0           ← 栈基+0x3cb0（恰在喷涂区 0x3cd8 之下）
+  Call trace: rt_mutex_adjust_prio_chain+0x838 → rt_mutex_adjust_pi+0xa0 → __sched_setscheduler+0x8f0
+  kernel/locking/rtmutex_common.h:60
+⇒ 与 A467 的"野指针 _raw_spin_trylock(垃圾)"不同：这次是**断言失败**，
+  说明链已经拿到了结构体、并进入 rt_mutex_top_waiter 的一致性检查
+  ⇒ 喷涂在 waiter 附近确实生效（waiter->lock 被改写）
+⇒ 疑点：mirror.waiters.leftmost 指向的节点 w 与 lock(=mirror) 的 w->lock 不一致
+   两种可能：(a) mirror 四字段未按预期落在 bits+0x58..0x78；
+              (b) 内核此时看的 lock 不是我们的 mirror（另一条 waiter 的 lock 未改）
+⇒ 下一步：开 G12_STAMP_MARK 打印 bits/waiter/lk 三个实际值（喷涂后打点会覆盖，需先关 FASTPARK），
+   并用 G12_FX1_L0=1 让 leftmost=0 验证 top_waiter=NULL 分支是否让它 ALIVE；
+   再决定是"改 mirror 位置"还是"改 leftmost 指向"。
