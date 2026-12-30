@@ -9802,3 +9802,36 @@ KP2056  fault = 0000000051ad0017
 ★ 结论：本机要做多次写，必须把"喷涂→触发"做成循环（每次重新盖章），
    这条留作后续任务；当前优先级仍是先把**单次落地**观测到（comm 靶 + GARBAGE-COMM）。
 ```
+
+## A626（round 1267）chain 里 erase 的前置判据（反汇编新读）
+```
++2f8  ldr x8,[x21,#24]      ; x8 = lock->waiters.rb_leftmost
++2fc  cbz x8,+0x314         ; leftmost==0 ⇒ top_waiter=NULL
++300  str x8,[sp]           ; top_waiter = leftmost
++304  ldr x8,[x8,#56]       ; x8 = leftmost->lock (waiter+0x38)
++308  cmp x8,x21            ; == lock ?
++30c  b.eq +0x318           ; 通过
++310  b  +0x838             ; ★ BUG_ON(leftmost->lock != lock)
++318  ldr x8,[x25]          ; x8 = waiter->__rb_parent_color (buf+0x80 = 我们的写入值)
++31c  cmp x8,x25            ; == waiter 自身 ?
++320  b.eq +0x338           ; ★ 相等则**跳过 erase**（这就是"无写对照"的天然开关）
++324  add x1,x21,#0x10      ; root = &lock->waiters
++328  mov x0,x25            ; node = waiter
++32c  bl rb_erase_cached    ; ★ 我们的写入点
+```
+
+【用处】
+· 若把 buf+0x80（pc）设成 **waiter 自身地址**（= g_stack_base+g_waiter_off），
+  chain 会走 +0x320 直接跳到 +0x338，**完全不做 erase ⇒ 不产生任何写入**。
+  ⇒ 这是一个"同一条链、同样的落地概率、但保证不写"的对照组。
+  用它可以把"落地率"和"写入是否成功"彻底解耦：
+    · 对照组（pc=waiter）：should 永远 uid 不变、也不崩；
+    · 实验组（pc=_bufa）：若 uid 变化 ⇒ 写入成功。
+· 这一段同时确认：erase 之前的 leftmost 一致性检查（+0x308）用 LM_WAITER 才通过，
+  与之前"LM_WAITER 是承重件"的结论一致。
+
+【当前刷样本状态】
+   已完成 2 次 reboot（一开机一次），GARBAGE-COMM 仍 0 次。
+   按公开实测落地率 7%-17%，两次开机未见落地属正常。
+★ 下一轮（A627）：把"对照组(pc=waiter)"跑 3 次，确认它确实不写、不崩；
+   这能把"落地但没写"这一可能从推理中排除。

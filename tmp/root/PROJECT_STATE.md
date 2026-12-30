@@ -75667,3 +75667,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - TRIG_N=2 实测只产生 1 次 trig-verify ⇒ 不能靠调大 TRIG_N 复现"多次写"；
   需要把"喷涂→触发"做成循环（每次重新盖章），列为后续任务。
 - 刷样本继续按"一开机一次 + 主动重启"跑（comm 靶 + GARBAGE-COMM 判定）。
+
+## round 1267（A626）
+- 反汇编读出 erase 前置判据：leftmost->lock==lock（否则 BUG），且 waiter->pc==waiter 时跳过 erase。
+- 由此得到天然"对照开关"：pc=waiter ⇒ 不写；可用于把落地率与写入成功解耦。
+- 刷样本已完成 2 次 reboot，GARBAGE-COMM 仍 0（按 7%-17% 属正常）。
