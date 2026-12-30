@@ -10276,3 +10276,37 @@ KP2099 (05:09:05)：fault=0041414141414150  WnR=0  pc : rb_erase_cached+0x88/0x3
 ★ 下一轮（A643）：读 selfcomm/maincomm 行。
    · 出现非可打印 ⇒ 落地且 g_task 命中了某个我们看得见的线程 ⇒ 身份问题解决，改回 cred 靶即可
    · 一直是 [glfZ]  ⇒ 落地但 g_task 不是本进程任何线程 ⇒ 必须换 task 泄漏来源
+
+## A643（round 1272）comm 自证开始真正工作；三个"假证据"被逐一排除
+```
+【1】自证行确实产生（受控单跑，原始日志片段）
+   trig-verify uid=2000 (0=SUCCESS)
+   w-verify getuid=2000 (0=SUCCESS)trig-ret=0 errno=0 done=0
+   selfcomm=[glfZ] n=5
+   Uid: 2000 2000 2000 2000
+   fv-first=2000 (0=SUCCESS)
+   maincomm=[glfZ] n=5
+   fv-done first=2000 iters=4000 nohit
+   ⇒ 机制可用；这一轮 comm 未变。
+
+【2】★ 设备上的 grep 是 toybox：**不支持 `\|` 交替**。
+   `grep -a "selfcomm\|maincomm"` 在设备上返回 0 命中（而文件里明明有那两行），
+   我因此一度误判"自证块没执行"。改用 `grep -aE "selfcomm|maincomm"`。
+   （这是本轮第二个"假证据"：上一次是 tail -3 截断。）
+
+【3】`trig-ret=-777` 不是错误码，而是 g_trig_ret 的**初值**（源码 3115 行：
+   `static volatile int g_trig_ret = -777, g_trig_errno, g_trig_done;`）
+   ⇒ 打印 -777 表示**触发线程根本没跑完**（main 等满 200000 次 yield 后继续）。
+   这类样本必须单独归类，不能和"链跑完但没写"混在一起统计。
+
+【4】空 comm 的进程（扫描里出现 `[]`）是**正在退出的进程**：
+   复查时 /proc/<pid>/cmdline 已不存在（`No such file or directory`）⇒ 不是写入证据。
+   （第三个假证据。）
+
+【5】★ 新判据：把写入值设成 0（G12_WRITE_VAL=0）
+   反汇编：+0x7c ands x9,pc,#~3 ; +0x84 b.eq +0x128
+   ⇒ pc=0 时，+0x80 的 store 先执行（把 0 写进目标，comm 首字节归零 ⇒ comm 变空），
+     然后 b.eq 直接返回，**不再拿 pc 当 parent 指针** ⇒ 落地也不崩、证据留存、可被外部扫描。
+   这是目前唯一"落地可观测且不崩"的组合（可打印魔数必崩、_bufa 不可观测）。
+   ⚠ 注意网络栈/同名工具对空 comm 的显示可能为 `[]`，判据用 `od -An -tx1` 看首字节是否为 00。
+```

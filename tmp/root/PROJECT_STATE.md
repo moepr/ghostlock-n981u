@@ -75746,3 +75746,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增进程内 comm 自证（selfcomm/maincomm），不依赖外部扫描时序；burst 支持一次开机连跑多次。
 - 首个 burst（10 次）多轮干净返回但 comm 行被 tail -3 截掉；已修为显式 grep。
 - 常驻配置：p138 + comm 靶 + LM_FAKE2 + TREE_ROOT + COMM_SELF_CHECK。
+
+## round 1272（A643）
+- 受控单跑确认 comm 自证机制工作（selfcomm=[glfZ] / maincomm=[glfZ]），该轮未落地。
+- 排除三个假证据：toybox grep 不支持 \|（误判为没执行）、tail -3 截断、空 comm 属退出中的进程。
+- trig-ret=-777 = 初值 ⇒ 触发线程没跑完，须单独归类。
+- 新判据：G12_WRITE_VAL=0 ⇒ 写完 comm 归零且链直接返回不崩（唯一"落地可观测不崩"组合）。
+- 常驻配置已切到该组合（p138 + comm 靶 + WRITE_VAL=0 + COMM_SELF_CHECK）。
