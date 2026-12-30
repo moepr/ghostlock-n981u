@@ -75162,3 +75162,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - /proc/<tid>/syscall 的 sp 是用户态 sp（实测 base=0x71906a8000），A347 注释错误，G12_PROC_BASE 已停用。
 - 毒值落点只证明内核拷贝位置，不能验证 sb 可信；真正判据是"我们算的指针是否映射"。
 - 下一步 A531：用 KP 的 X25 反推 sb = X25 − 0x3c68，在同一 boot 内做两阶段（先取 X25，再据此喷涂）。
+
+## round 1195（A531）
+- 排除线程不匹配：w_thr 开头自己调 leak_own_stack_verify（ENVS 有 G12_LEAK_VERIFY=1）。
+- 剩余解释：链走的 waiter 来自已退出线程的已释放栈（G12_W_TIMEOUT_MS=3000 超时路径）。
+- 新能力：G12_SB_ABS 强制指定 16K 对齐栈基（p54=fcc42a33）。
+- 下一步：把 W 超时提到 30s，再用毒靶验证判据 A。

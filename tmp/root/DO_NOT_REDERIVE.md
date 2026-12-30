@@ -7497,3 +7497,29 @@ p53 = 1220f79d31c3e9e47ed3374542681c1d（新增 G12_PS_LK_INITPI=1：lk = g_text
       已知 waiter = stack_fds+0x08 且 stack_fds = sb+0x3c60 ⇒ sb = X25 - 0x3c68。
       用上一轮的 KP 计算本轮 sb，再用它跑，就能闭环收敛（需要设备重启后 sb 不变——栈地址在
       同一 boot 内对同一线程是稳定的，重启后会变，所以必须"同 boot 内两阶段"）。
+
+## A531（round 1195）排除了"线程不匹配"；留下"waiter 属于已退出线程"这个解释
+```
+查调用点（awk 定位所属函数）：
+  stamp_waiter() @2979 属于 static void *w_thr(void*)      ← 喷涂在 W 线程
+  stamp_waiter() @3420 属于 static int run_stage(...)      ← main 侧（另一路径）
+  leak_own_stack() @3155 属于 do_credstamp
+  w_thr 开头（2785-2788）：
+      if (!getenv("G12_SKIP_LEAK")) {
+          if (getenv("G12_LEAK_VERIFY")) leak_own_stack_verify();   /* ★A330 双次一致 */
+          else leak_own_stack();
+          …把 base/bits 落到 /sdcard/gl_base.txt… }
+  ⇒ **W 线程自己泄漏自己的内核栈**，并且我们的 ENVS 里有 G12_LEAK_VERIFY=1
+  ⇒ "main 泄漏、W 喷涂"的线程不匹配假设**不成立**（已排除）
+⇒ 那么 KP1928 里 trylock 对 sb+0x10 报"页表未映射(FSC=0x06)"就只剩：
+  该 16KB 内核栈**已被释放**（vmalloc 栈随线程退出回收），而链手里的 pi_blocked_on
+  是一个更早线程留下的悬垂 waiter
+  依据：ENVS 里有 G12_W_TIMEOUT_MS=3000，marks 常见 w_ret=0 w_retd=0（W 未按时返回），
+        超时路径会走 stage_cleanup ⇒ W 线程可能已退出
+★ 下一步（A532）：
+  (1) 把 G12_W_TIMEOUT_MS 提到 30000，确保 W 全程不超时、不退出（栈保持映射）；
+  (2) 用新增的 G12_SB_ABS 复核：先用一次"非致崩"配置（prio=139 ⇒ w28=0 不 requeue）
+      跑到 park，从 /sdcard/gl_base.txt 与 marks 的 sb 对照，确认同一 boot 内 sb 稳定；
+  (3) 再在 (1) 条件下跑毒靶，若 trylock 不再 fault 且出现 0xdeadc0d6 的 page fault，
+      即判据 A 成立。
+已交付：p54 = fcc42a331fbc5d77a28367f85ead66a0（新增 G12_SB_ABS，强制并校验 16K 对齐栈基）

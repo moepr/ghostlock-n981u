@@ -2708,6 +2708,14 @@ static void leak_own_stack(void)
         else { best &= ~0x3fffUL; }
     }
     g_stack_base = best; g_e_est = best + 0x3c38;
+    /* ★A531: 强制指定栈基 —— 用于"用 KP 的 X25 反推 sb"后的复跑（两侧闭环），
+     * 也用于验证 perf 泄漏的 sb 是否真的映射（lk=该基址+0x10，trylock 若不 fault 即映射）。 */
+    if (getenv("G12_SB_ABS")) {
+        uint64_t _sb = (uint64_t)strtoull(getenv("G12_SB_ABS"), NULL, 0);
+        if (_sb && !(_sb & 0x3fffULL)) { g_stack_base = _sb; g_e_est = _sb + 0x3c38;
+            { char _m[96]; snprintf(_m, sizeof _m, "sb-abs forced=%llx", (unsigned long long)_sb); mark(_m); } }
+        else mark("sb-abs rejected(not 16K aligned)");
+    }
     printf("[+] W stack: base=%#lx votes=%d waiter=%#lx\n", best, bestc, g_e_est);
     fflush(stdout);
     {   /* ★A360: 把前 3 名候选与票数落盘（fsync），排查"泄漏选错栈" */
