@@ -74769,3 +74769,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   + wake 目标是 init_task；并警告 waiter->lock 指向有 owner 的真实锁会在 [11] 解引用 0x18 崩。
 - 用 W_TIMEOUT_MS=50 + L0=1 复现其构型：**4/4 设备存活**（此前必崩），但 rq1=0（requeue 成功）⇒ 无悬垂 ⇒ r1-failed。
 - 下一步：构造 PI 环让 requeue 返回 -EDEADLK（缺「持 target 的线程阻塞在 W 持有的 BF 上」这一环）。
+
+## round 1108（A423–A424）
+- 新增 G12_T1_BF（T1 持 L 后阻塞在 W 持有的 Bf，理论上形成 PI 环）与 G12_RQ_DELAY_MS（requeue 延迟）。
+- 实测 rq1 仍为 0、w_ret=-110 且 dtw=20 ⇒ W 在 20ms 内就 ETIMEDOUT ⇒ timeout 被按绝对时刻解释（推断）。
+- 稳定性收获：超时构型连续 3 轮共 9 次运行，设备 9/9 存活。
+- 下一步：timespec 改用 CLOCK_REALTIME now + N ms（绝对），使 requeue 能撞上等待窗口并触发 -EDEADLK。

@@ -5590,3 +5590,26 @@ requeue 的 rb_insert_color_cached 还需要一个「假节点 X」(parent/left/
    现有标记显示：W 拥有 BF（w:w_owns_bf）、T2 拥有 M1（w:t2_owns_m1）、T1 阻塞在 M1（w:t1_blocked_m1）
    ⇒ 缺的是「持有 target 的线程阻塞在 BF 上」这一环
 ```
+
+## A423–A424（round 1108）超时构型已稳（9/9 设备存活），但 requeue 拿不到 -EDEADLK
+
+### A423 补 PI 环：让持 L 的 T1 阻塞在 W 持有的 Bf 上
+```
+代码 1427 改为：g_t1_ret = G12_T1_BF ? lock_pi(&fs->Bf) : lock_pi(&fs->M1);
+锁拓扑（实测标记）：W 持 Bf（w:w_owns_bf）；T1 持 L 后阻塞（w:t1_blocked_m1 置位）；T2 持 M1
+理论环：owner(L)=T1 → 阻塞在 Bf → owner(Bf)=W → W 正在 L2 上等 requeue 到 L ⇒ start_proxy_lock 应 -EDEADLK
+```
+
+### A424 requeue 延迟可配 + 时序对齐
+```
+新增 G12_RQ_DELAY_MS（默认 250）。设 20 后：
+  [1] ALIVE w_ret=-110  rq1=0 w_ret=-110 w_retd=1 dt0=742 dtw=21
+  [2] ALIVE w_ret=-110  rq1=0 … dt0=741 dtw=20
+  [3] ALIVE w_ret=-110  rq1=0 … dt0=736 dtw=20
+  [4] ALIVE
+⇒ dtw=20 说明 requeue 与 W 的等待窗口对上了，但 W 在 20ms 就报 ETIMEDOUT
+⇒ 推断（待验）：timespec{0, 500ms} 被当作**绝对时刻**解释，立即过期
+   代码 396-402 的既有注释也指出 FUTEX_LOCK_PI 走绝对 CLOCK_REALTIME
+   ⇒ 需改成 clock_gettime(CLOCK_REALTIME) + N ms 的绝对时间
+⇒ 累计：超时构型已连续 3 轮共 9 次运行、设备 9/9 存活（不再崩），这是本轮最大的稳定性收获
+```

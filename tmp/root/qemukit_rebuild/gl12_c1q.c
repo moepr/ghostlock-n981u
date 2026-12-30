@@ -1424,7 +1424,8 @@ static void *t1_thr(void *a)
     printf("[T1] owns L=%d, now asking for M1=%d owner-pid=%d\n",
            g_fs->L, g_fs->M1, g_fs->M1 & 0x3fffffff);
     __sync_synchronize();
-    g_t1_ret = lock_pi(&g_fs->M1);     /* blocks on T2 */
+    /* ★A423: 参考实现的 PI 环要求「持 target(L) 的线程阻塞在 waiter 持有的 Bf 上」 */
+    g_t1_ret = getenv("G12_T1_BF") ? lock_pi(&g_fs->Bf) : lock_pi(&g_fs->M1);
     g_t1_done = 1;
     printf("[T1] lock M1 -> %d %s\n", g_t1_ret, g_t1_ret ? strerror(-g_t1_ret) : "ok");
     __sync_synchronize();
@@ -3106,7 +3107,7 @@ static int run_stage(uint64_t pc, uint64_t right)
     ms(250);
 
     g_w_queued = 1; __sync_synchronize();
-    ms(250);
+    ms(getenv("G12_RQ_DELAY_MS") ? atoi(getenv("G12_RQ_DELAY_MS")) : 250);   /* ★A424: requeue 延迟可配 */
     r1 = cmp_requeue_pi(&g_fs->L2, &g_fs->L);
     /* every exit after the dance drops this stage's dangling pi_blocked_on
      * (stage_cleanup is a no-op while W is still inside the wait) */
