@@ -75114,3 +75114,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - prio110 + leftmost=0（p46=6901ed51）仍第十次同现场。
 - 代码/几何/映射/反汇编四项复核全部正确 ⇒ 只剩"读的位置不是 fs+0x68"。
 - 下一步：leftmost=0xdead0008 哨兵，用崩点是否为 0xdead0040 做最终区分。
+
+## round 1189（A520）
+- leftmost=0xdead0008 哨兵未出现在 KP（第十一次同现场）⇒ 三个已证事实互相矛盾。
+- 结论：要么"lk 就是 x21"错，要么"+0x2f8 读 lk+0x18"错。
+- 下一步 A521：target=0xdeadbeef，用 erase 是否解引用它做不依赖 leftmost 的直接验证。
