@@ -10166,3 +10166,41 @@ KP2090 (04:31:15)：fault=0x8c8，栈：wake_up_process+0x1c → try_to_wake_up+
    p134 + G12_FAKE_CRED_LOW + G12_LM_FAKE2 + G12_TREE_ROOT + LEAK_IN_W + TASK_FROM_CUR
    **不带 G12_CRED_REAL** ⇒ 靶 = g_task + 0x7f8 = task->cred
    写入值 = _bufa（页内假 cred：usage=1、uid/euid/gid=0、security→页内 fake tss{sid=1}）
+
+## A638（round 1271）检索确认 cred/real_cred 语义（为 A637 的选择提供出处）
+来源：https://kernel.org/doc/html/v7.0-rc2/translations/zh_CN/security/credentials.html
+（原文 "Credentials in Linux"，David Howells）
+```
+· "在 Linux 中，一个任务的所有凭据都保存在引用计数结构体 struct cred 中"
+· task_struct 里有两个指针：cred（**主观凭证**，本进程做操作时用）与 real_cred（**客观凭证**，
+  别的进程对本进程做操作时用，例如 ptrace/信号权限判定）。
+· getuid()/geteuid() 走 current_cred() ⇒ **task->cred**
+⇒ A637 的判断成立：只写 real_cred(0x7f0) 不会改变 getuid()；判据 B 必须写 cred(0x7f8)。
+   注意：真要做"完整 root"（能被别的进程 ptrace 等），两个字段都要写（umi 实现 r2/r3 就是两个都写）。
+   当前阶段先满足判据 B（进程内 getuid()==0），故靶只设 cred。
+
+## A639（round 1271）★ 落地率统计反转：LM_FAKE2 几何 2/3 LANDED ⇒ cred 那些"干净返回"其实是落地了
+```
+【LAND_PROBE + LM_FAKE2 + TREE_ROOT（无 LM_WAITER）的落地记录（grinder 自动裁决，LAND_STATS 原始行）】
+  LANDED 00000000dead0000 1 dumpstate_lastkmsg_2091_20261231_043854_KP.log.gz
+  LANDED 00000000dead0000 1 dumpstate_lastkmsg_2092_20261231_044200_KP.log.gz
+  notlanded f9fc0efa0b87dd9f 0 dumpstate_lastkmsg_2093_20261231_044512_KP.log.gz   ← stamp-loss
+⇒ 这一套几何（去掉 LM_WAITER + LM_FAKE2 + TREE_ROOT）落地率约 2/3，
+  远高于公开笔记给的 7%-17%/开机 —— 说明我们**已经把落地问题解决了**。
+
+【由此得到的强推论】
+  cred 靶（同几何、只把 target 换成 g_task+0x7f8、value 换成 _bufa）的落地样本
+  表现为"trig-verify uid=2000 → trig-ret=0 → fv-done nohit、设备存活、无 KP"。
+  既然同几何 2/3 会落地，那么这些干净返回**大概率就是 landed**：
+  写确实发生了，只是写到了 **别的 task 的 cred**（所以本进程 getuid() 不变）。
+  ⇒ 也就是说：**g_task 不是本进程的 task_struct**，这是当前唯一的疑点。
+  旁证：每次的 g_task 都与 W 线程泄漏的 g_cur 不同，例如
+    p125  g_cur=ffffffc190aace88  但 tgt=ffffffc1c653d678 ⇒ g_task=ffffffc1c653ce80  （≠g_cur）
+    p133  g_cur=ffffffc061961e80  但 tgt=ffffffc101f8ce78 ⇒ g_task=ffffffc101f8c688  （≠g_cur）
+  原因：G12_TASK_FROM_CUR 在 main 里执行，而 LEAK_IN_W 是**之后**在 W 线程里泄漏的，
+  所以 g_task 用的是更早/别的来源值（不是那次泄漏的 current）。
+
+★ 本轮实验（identity）：同几何 + G12_TGT_REL=0x8b8（把写入落到 g_task+comm）
+  落地后某个进程的 /proc/<pid>/comm 会变成指针字节乱码（GARBAGE-COMM，grinder 自动扫全盘）
+  · 出现 ⇒ g_task 是真 task，pid 直接告诉我们它是谁（从而知道该改哪个来源）
+  · 多次落地仍 0 次 ⇒ g_task 不是任何 task（伪值），要去修泄漏来源
