@@ -10014,3 +10014,33 @@ KP2056  fault = 0000000051ad0017
      · 双子树路径就只在我们页内走，不再崩 ⇒ 观察它是否能一路走到 +0x80 的写；
      · 若能在页内完成整条 erase，同时把 buf+0x90(rb_left) 指向真目标，
        就有机会把写完成（而不是崩在 +0x144）。
+
+## A632（round 1270）★★★ 铁证：写路径真的执行了 —— KP2085 fault=dead0000 WnR=1 pc=rb_erase_cached+0x80
+```
+【原始 KP】
+  KP2085 (04:07:33): virtual address = 00000000dead0000   WnR = 1
+                     pc : rb_erase_cached+0x80/0x3f8
+  配置：p129，G12_LAND_PROBE=1（target=0xdead0000，value=0x1a2b3c4d5e6f7788），
+        **不带 G12_LM_WAITER**，带 LEAK_IN_W / TASK_FROM_CUR / MMAP_EV
+  裁决器输出：★★★ LANDED  fault=dead0000 ← erase 已执行
+
+【为什么这次成了（结构判断，已被实测证实）】
+  rb_erase_cached 开头：
+    +0x0c ldr x11,[root+8]   ; x11 = root->rb_leftmost
+    +0x10 cmp x11,node
+    +0x14 b.eq +0x64         ; ★ node == leftmost ⇒ 走 leftmost 修补分支（不做 +0x80 写）
+    ...  +0x1c cbz rb_right,+0x78 ; rb_right==0 ⇒ 写路径
+         +0x80 str pc,[rb_left]   ; ★ 写
+  ⇒ **G12_LM_WAITER（leftmost=waiter=node）天然把写路径堵死**，这正是 A612 起
+    "干净返回但 uid 不变" 的真因：链没崩、但写从来没发生。
+  ⇒ 去掉 LM_WAITER 后 leftmost=0 ⇒ cmp 不等 ⇒ 走 +0x78 ⇒ +0x80 写入 0xdead0000 ⇒ fault ✓
+  ⇒ 这条同时解释了 KP2080/2081/2083（带 LM_WAITER）为何都崩在 +0x20 / +0x144：
+    全是 leftmost 修补分支里的 parent 解引用，与写无关。
+
+【与公开实现的对应】ares 笔记的 "KE at rb_erase_cached+0x30 = 被 erase 节点是双子树"
+  属于同一族判据；我们用 fault address 拿到了更强的一手证据。
+
+★ 下一步（同一轮内做）：把 target 换成 g_task+0x7f8（cred），value 换成页内假 cred，
+   **保持"不带 LM_WAITER"** —— 这个组合以前从没测过（历史 FAKE_CRED_LOW 全部带着 LM_WAITER）。
+   注意 pc=_bufa 时 +0x88/+0x94 的 parent 修补也落在我们自己的页内（可写）⇒ 写完之后不会立刻崩，
+   这正是"写完还能活着回来"的必要条件。

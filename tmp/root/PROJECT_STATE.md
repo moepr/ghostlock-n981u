@@ -75701,3 +75701,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   rb_erase 内部当指针消费（+0x144 = 用 node->pc 当 parent 解引用）。
 - 但走的是双子树路径（rb_right≠0），没到我们要的 +0x80 写路径 ⇒ 被 erase 的节点与盖章 waiter 不是同一个。
 - 下一步：把 rb_right 设成页内合法节点，让双子树路径留在页内，看能否走到写。
+
+## round 1270（A632）
+- 决定性命中：KP2085 fault=00000000dead0000 WnR=1 pc=rb_erase_cached+0x80 ⇒ 写原语在设备上真的执行了。
+- 根因：node == root->rb_leftmost 时 rb_erase 走 +0x64 修补分支、跳过 +0x80 写；LM_WAITER 正好造成这一点。
+  去掉 LM_WAITER 后写路径可达。历史上所有"干净返回但 uid 不变"都是这个原因。
+- 新增 G12_LM_FAKE2（p130=6e1edf4a）：把 leftmost 换成页内假节点(buf+0xA0, 其 +0x38=buf+0xD8=lock)，
+  解决旧 LM_FAKE 假节点 +0x38 与 waiter->rb_right 字段冲突的问题。
