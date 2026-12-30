@@ -75144,3 +75144,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - p48/p49 对照：X25 不总是 waiter（+0x60c 会改写 x25），仍以 A131/A132 的 bits=栈基+0x3cd8 为准。
 - 真截断点是 stamp-pre 的 char _b[64]，已改 256。
 - 已启动 boff 扫描（0x3cd8/0x3c58/0x3c60/0x3c50）；QEMU wdepth.py 已就绪但 guest 无 PI 阻塞任务。
+
+## round 1194（A526-A527）
+- boff 第2组 0x3c58：设备 ALIVE（同配置上轮崩 +0x7fc）⇒ 时序决定喷涂是否落地；marks 为空。剩 0x3c60/0x3c50。
+- QEMU：造出 PI 阻塞 guest（裸 FUTEX_LOCK_PI，OWNER r=0、WAITER 不返回 ⇒ 确实阻塞在 rt_mutex）；
+  但任务表遍历只走到 84 项、看不到自己的进程 ⇒ 没拿到 WAITER_DEPTH。
+- 已写布局无关扫描（找指向自身栈区间的指针），只命中 0x9b0/0x9b8（thread.cpu_context.sp）。

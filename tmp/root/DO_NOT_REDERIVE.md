@@ -7387,3 +7387,35 @@ scan_boff.sh 第 1 组（BUF_OFF=0x3cd8，p49=04af3b09，LK_REL=0x18）：
 ⇒ 该组是 glfZ 自己在用户态 SIGSEGV，内核没有进入链 ⇒ 本轮无判据 A 信息
 ⇒ 说明 LK_REL=0x18 与 boff=0x3cd8 的组合会让程序自己先崩（与 A524 的 0x3c58 组合行为不同）
 ⇒ 扫描剩下的组（0x3c58 / 0x3c60 / 0x3c50）继续在后台跑，结果下轮汇总
+
+## A526（round 1194）boff 扫描第 2 组：设备存活（与 p49 那次 +0x7fc 崩溃不同）
+```
+scan_boff.sh 第 2 组（BUF_OFF=0x3c58，p49=04af3b09，LK_REL=0x18）：
+  uptime0=47 → uptime1=93  verdict=ALIVE   marks 为空
+⇒ 同样配置（0x3c58+LK_REL=0x18）在上一轮 p49 手动跑时崩在 +0x7fc(292s)，这次没崩
+⇒ 差异只能来自时序/线程调度（喷涂是否在触发前落地）。marks 为空说明这轮连 stamp 都没写。
+⇒ 剩下的 0x3c60 / 0x3c50 两组继续在后台跑。
+```
+
+## A527（round 1194）QEMU 侧 WAITER_DEPTH：把工具链搭起来了，但遍历不到我们的进程
+```
+1) 造了 PI 阻塞 guest（静态 aarch64）：
+   /root/glqemu/pi_block.c（PTHREAD_PRIO_INHERIT）→ pi_block
+   /root/glqemu/pi_block2.c（裸 futex FUTEX_LOCK_PI）→ pi_block2
+   initramfs 只含 /init，kernel 直接把它当 init 跑（-initrd initrd_pi*.cpio.gz）
+2) 首先确认 guest 的内核**支持 PI futex**（原始控制台输出）：
+   OWNER r=0 errno=0        ← FUTEX_LOCK_PI 成功
+   PI-DONE                  ← 主线程继续
+   而 WAITER 那行**从未打印** ⇒ waiter 线程确实阻塞在内核 rt_mutex 里
+3) 断点采样：
+   - do_nanosleep 命中 5 次，blk=0（采样点都在 waiter 阻塞之前）
+   - ksys_write 命中 6 次，blk=0；改用**布局无关扫描**（在 task_struct 0..0x1200 里找
+     落在自身 [stack,stack+0x4000) 的指针）仍只找到 off=0x9b0/0x9b8（每个任务都有，
+     值是 thread.cpu_context.sp，不是 pi_blocked_on），没有任何任务有额外命中
+   - 任务表遍历只走到 84 个任务，comm 结尾是 xprtiod(pid 689)，**看不到我们的 init/waiter**
+   - 用 vmlinux.fidelity 读 init_task 的 pid 得 1（Linux 里 init_task.pid=0），说明按该布局读到
+     的字段值与预期不符；但 Image.fidelity 与 vmlinux.fidelity 是同一时间戳(Dec 26 12:06)的产物
+⇒ 结论：**遍历链表中途终止**，我们的进程在表尾没被走到 ⇒ 本轮没拿到 DELTA
+★ 下一步（A528）：把遍历改成"打印总数 + 最后处理的 nxt + 最后一次读失败的地址"，
+  确认是从哪一项断的；再从 init_task.tasks.next 反向遍历（prev）拿表尾任务，
+  直接读我们 init/waiter 的 pi_blocked_on 并算 DELTA。
