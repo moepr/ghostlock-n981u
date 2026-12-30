@@ -7523,3 +7523,13 @@ p53 = 1220f79d31c3e9e47ed3374542681c1d（新增 G12_PS_LK_INITPI=1：lk = g_text
   (3) 再在 (1) 条件下跑毒靶，若 trylock 不再 fault 且出现 0xdeadc0d6 的 page fault，
       即判据 A 成立。
 已交付：p54 = fcc42a331fbc5d77a28367f85ead66a0（新增 G12_SB_ABS，强制并校验 16K 对齐栈基）
+
+## A532（round 1195）W 超时拉到 30s + 自喷涂假锁（p54）：崩了但 KP 未落盘
+```
+ENVS 变更：G12_W_TIMEOUT_MS=3000 → **30000**；G12_PS_LK_INITPI 移除 → **G12_PS_LK_REL=0x10**
+          （假锁回到自己喷涂区：首字 fs+0x10=0 ⇒ trylock 成功；leftmost=fs+0x28=0 ⇒ 走 +0x314）
+运行（p54=fcc42a33）：stage7 报 CRASH U0=170 U1=none，**marks 行缺失**
+之后设备整机失联（adb 全部 "device not found"），连续 22 次轮询 5 分钟无新 KP
+⇒ 本轮无法判定该配置落在哪个分支；设备重启后需重跑同一配置取 KP
+★ 注意：W 超时改 30s 后单轮耗时变长，若链进入 trylock 重试或 RCU 路径，重启窗口会明显拉长
+   ⇒ 后续扫描类实验应把 G12_W_TIMEOUT_MS 保持 30s 但把 stage7 的等待上限同步放大
