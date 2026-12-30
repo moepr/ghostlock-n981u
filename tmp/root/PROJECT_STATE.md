@@ -75551,3 +75551,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 读出 chain 干净退出条件：+0x600/+0x648 ⇒ task->pi_blocked_on 必须为 NULL。
 - 载荷两次跑：一次干净返回（设备活）、一次崩；去掉 OWNER_TASK 无改善。
 - 下一步：leaf-zero 写 task->pi_blocked_on（g_task+0x8F8），把链引导到干净返回。
+
+## round 1248（A606）
+- 新增 G12_NULL_PBO（p116=214fe81d）：leaf-zero 写 0 到 task->pi_blocked_on(0x8F8)。
+- 实测：崩点从 chain+0x60c 挪到 rb_insert_color_cached+0x44（requeue 分支），说明引导生效但树的字段不一致。
+- chain 全反汇编落盘 tmp/root/chain_disasm.txt（含全部 bl 调用点与 +0x758 返回 0 路径）。
+- 下一步：NULL_PBO 与 LM_WAITER 解耦（关 LM_WAITER、owner<=1），让 requeue/退出路径的树字段自洽。

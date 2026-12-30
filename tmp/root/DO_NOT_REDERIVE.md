@@ -9221,3 +9221,39 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
      · 返回值 0 正好清掉悬垂指针 ⇒ chain 在 +0x608 看到 NULL ⇒ next_lock=0 ⇒ 干净退出
    若这次设备存活并留下 ev/marks，就证明"链可以被人为引导到干净返回"，
    之后才谈第二次触发（换 cred 目标）。
+
+## A606（round 1248）leaf-zero 清 pi_blocked_on：崩点往后挪了一整段
+```
+【1】实现 G12_NULL_PBO（p116=214fe81d）
+   pc = 0、rb_left = g_task + 0x8F8（task->pi_blocked_on）
+   ⇒ 想用 leaf-zero（+0x128 干净返回）一次写完成"清悬垂指针"
+
+【2】实测两次都崩，但崩点变了（KP2040，原始）
+   fault = 0x8   pc = rb_insert_color_cached+0x44/0x148
+   trace: rb_insert_color_cached ← rt_mutex_adjust_pi+0xa0 ← __sched_setscheduler   [glfZ pid 9434]
+   ⇒ 链已经**过了 erase、过了 +0x60c**，走到"重新入队(insert)"才崩
+   （KP2041 是重启后的开机 oops，与利用无关）
+
+【3】chain 全反汇编落盘：tmp/root/chain_disasm.txt（536 行）
+   调用点全表（节选，原始）：
+     +32c  bl rb_erase_cached        ← dequeue(lock, waiter)
+     +3ec  bl rb_insert_color_cached ← 重新入队
+     +49c  bl rb_erase_cached
+     +520  bl rb_erase_cached        ← dequeue_pi
+     +5dc  bl rb_insert_color_cached
+     +5fc  bl rt_mutex_setprio
+     +648  cbz x26, +0x758           ← next_lock==0 ⇒ 退出
+     +758  mov w20, wzr              ← **返回 0**
+     +7e4  （owner<=1 的出口，要求 leftmost->lock==lock 再 wake）
+     +824  bl wake_up_process
+
+【4】为什么 NULL_PBO 反而崩在 insert
+   pi_blocked_on 被清零后，链走"requeue"分支把 waiter 插回 lock->waiters 树；
+   而我们此时把 leftmost 设成了 waiter（LM_WAITER），树的 rb_node 又不一致
+   ⇒ rb_insert_color_cached 解引用 parent(0)+8 ⇒ fault 0x8。
+★ 下一轮（A607）：
+   把 NULL_PBO 与"树的字段一致性"分开配：
+     · 关掉 G12_LM_WAITER（lk+0x10 rb_node=0、lk+0x18 leftmost=0）
+     · owner 保持 <=1（不设 OWNER_TASK）⇒ 期望 loop-head 从 +0x420 走 +0x7e4 退出
+     · pc=0 走 leaf 返回，写 0 到 pi_blocked_on
+   目标：设备存活 + marks 出现 fv 行（证明链被引导到正常返回）。

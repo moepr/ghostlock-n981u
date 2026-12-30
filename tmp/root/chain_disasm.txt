@@ -1,0 +1,537 @@
+rt_mutex_adjust_prio_chain @ 0xffffff8008146ca4
+    +0  d10203ff 	sub	sp, sp, #0x80
+    +4  ca1103d0 	eor	x16, x30, x17
+    +8  a90243fd 	stp	x29, x16, [sp, #32]
+    +c  910083fd 	add	x29, sp, #0x20
+   +10  a9036ffc 	stp	x28, x27, [sp, #48]
+   +14  a90467fa 	stp	x26, x25, [sp, #64]
+   +18  a9055ff8 	stp	x24, x23, [sp, #80]
+   +1c  a90657f6 	stp	x22, x21, [sp, #96]
+   +20  a9074ff4 	stp	x20, x19, [sp, #112]
+   +24  90015814 	adrp	x20, ffffff800ac46000 <files+0x290>
+   +28  2a0103f8 	mov	w24, w1
+   +2c  aa0003f3 	mov	x19, x0
+   +30  b94f9a81 	ldr	w1, [x20, #3992]
+   +34  7100043f 	cmp	w1, #0x1
+   +38  5400396b 	b.lt	ffffff8008147408 <rt_mutex_adjust_prio_chain+0x764>  // b.tstop
+   +3c  7100071f 	cmp	w24, #0x1
+   +40  aa0303f5 	mov	x21, x3
+   +44  aa0203f7 	mov	x23, x2
+   +48  5280003c 	mov	w28, #0x1                   	// #1
+   +4c  1a9f07e8 	cset	w8, ne	// ne = any
+   +50  aa0403f6 	mov	x22, x4
+   +54  5280003b 	mov	w27, #0x1                   	// #1
+   +58  f9000be5 	str	x5, [sp, #16]
+   +5c  f81f83a4 	stur	x4, [x29, #-8]
+   +60  b9000fe8 	str	w8, [sp, #12]
+   +64  9123227a 	add	x26, x19, #0x8c8
+   +68  aa1a03e0 	mov	x0, x26
+   +6c  9460edb5 	bl	ffffff80099823e4 <_raw_spin_lock_irq>
+   +70  f9447e79 	ldr	x25, [x19, #2296]
+   +74  b40034f9 	cbz	x25, ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>
+   +78  f85f83a8 	ldur	x8, [x29, #-8]
+   +7c  b40005a8 	cbz	x8, ffffff8008146dd4 <rt_mutex_adjust_prio_chain+0x130>
+   +80  f94012e8 	ldr	x8, [x23, #32]
+   +84  f100091f 	cmp	x8, #0x2
+   +88  54003443 	b.cc	ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>  // b.lo, b.ul, b.last
+   +8c  f9401f28 	ldr	x8, [x25, #56]
+   +90  eb0802bf 	cmp	x21, x8
+   +94  540033e1 	b.ne	ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>  // b.any
+   +98  b4000176 	cbz	x22, ffffff8008146d68 <rt_mutex_adjust_prio_chain+0xc4>
+   +9c  f9447268 	ldr	x8, [x19, #2272]
+   +a0  b4003388 	cbz	x8, ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>
+   +a4  f9447668 	ldr	x8, [x19, #2280]
+   +a8  d1006108 	sub	x8, x8, #0x18
+   +ac  eb0802df 	cmp	x22, x8
+   +b0  1a9f039c 	csel	w28, w28, wzr, eq	// eq = none
+   +b4  7100071f 	cmp	w24, #0x1
+   +b8  54000060 	b.eq	ffffff8008146d68 <rt_mutex_adjust_prio_chain+0xc4>  // b.none
+   +bc  eb0802df 	cmp	x22, x8
+   +c0  54003281 	b.ne	ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>  // b.any
+   +c4  b940ae68 	ldr	w8, [x19, #172]
+   +c8  b9404329 	ldr	w9, [x25, #64]
+   +cc  6b08013f 	cmp	w9, w8
+   +d0  540001a1 	b.ne	ffffff8008146da8 <rt_mutex_adjust_prio_chain+0x104>  // b.any
+   +d4  37f80068 	tbnz	w8, #31, ffffff8008146d84 <rt_mutex_adjust_prio_chain+0xe0>
+   +d8  52800028 	mov	w8, #0x1                   	// #1
+   +dc  14000005 	b	ffffff8008146d94 <rt_mutex_adjust_prio_chain+0xf0>
+   +e0  f9421a68 	ldr	x8, [x19, #1072]
+   +e4  f9402729 	ldr	x9, [x25, #72]
+   +e8  eb08013f 	cmp	x9, x8
+   +ec  1a9f17e8 	cset	w8, eq	// eq = none
+   +f0  7100011f 	cmp	w8, #0x0
+   +f4  1a9f039c 	csel	w28, w28, wzr, eq	// eq = none
+   +f8  7100071f 	cmp	w24, #0x1
+   +fc  54000040 	b.eq	ffffff8008146da8 <rt_mutex_adjust_prio_chain+0x104>  // b.none
+  +100  35003088 	cbnz	w8, ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>
+  +104  aa1503e0 	mov	x0, x21
+  +108  9460ecfa 	bl	ffffff8009982194 <_raw_spin_trylock>
+  +10c  35000640 	cbnz	w0, ffffff8008146e78 <rt_mutex_adjust_prio_chain+0x1d4>
+  +110  aa1a03e0 	mov	x0, x26
+  +114  9460ee01 	bl	ffffff80099825bc <_raw_spin_unlock_irq>
+  +118  aa1a03e0 	mov	x0, x26
+  +11c  d503203f 	yield
+  +120  9460ed88 	bl	ffffff80099823e4 <_raw_spin_lock_irq>
+  +124  f9447e79 	ldr	x25, [x19, #2296]
+  +128  b5fffad9 	cbnz	x25, ffffff8008146d24 <rt_mutex_adjust_prio_chain+0x80>
+  +12c  14000179 	b	ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>
+  +130  b4000a76 	cbz	x22, ffffff8008146f20 <rt_mutex_adjust_prio_chain+0x27c>
+  +134  f9401f28 	ldr	x8, [x25, #56]
+  +138  eb0802bf 	cmp	x21, x8
+  +13c  54002ea1 	b.ne	ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>  // b.any
+  +140  f9447268 	ldr	x8, [x19, #2272]
+  +144  b4002e68 	cbz	x8, ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>
+  +148  f9447668 	ldr	x8, [x19, #2280]
+  +14c  d1006108 	sub	x8, x8, #0x18
+  +150  eb0802df 	cmp	x22, x8
+  +154  1a9f039c 	csel	w28, w28, wzr, eq	// eq = none
+  +158  7100071f 	cmp	w24, #0x1
+  +15c  54000060 	b.eq	ffffff8008146e0c <rt_mutex_adjust_prio_chain+0x168>  // b.none
+  +160  eb0802df 	cmp	x22, x8
+  +164  54002d61 	b.ne	ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>  // b.any
+  +168  b940ae68 	ldr	w8, [x19, #172]
+  +16c  b9404329 	ldr	w9, [x25, #64]
+  +170  6b08013f 	cmp	w9, w8
+  +174  540001a1 	b.ne	ffffff8008146e4c <rt_mutex_adjust_prio_chain+0x1a8>  // b.any
+  +178  37f80068 	tbnz	w8, #31, ffffff8008146e28 <rt_mutex_adjust_prio_chain+0x184>
+  +17c  52800028 	mov	w8, #0x1                   	// #1
+  +180  14000005 	b	ffffff8008146e38 <rt_mutex_adjust_prio_chain+0x194>
+  +184  f9421a68 	ldr	x8, [x19, #1072]
+  +188  f9402729 	ldr	x9, [x25, #72]
+  +18c  eb08013f 	cmp	x9, x8
+  +190  1a9f17e8 	cset	w8, eq	// eq = none
+  +194  7100011f 	cmp	w8, #0x0
+  +198  1a9f039c 	csel	w28, w28, wzr, eq	// eq = none
+  +19c  7100071f 	cmp	w24, #0x1
+  +1a0  54000040 	b.eq	ffffff8008146e4c <rt_mutex_adjust_prio_chain+0x1a8>  // b.none
+  +1a4  35002b68 	cbnz	w8, ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>
+  +1a8  aa1503e0 	mov	x0, x21
+  +1ac  9460ecd1 	bl	ffffff8009982194 <_raw_spin_trylock>
+  +1b0  35000120 	cbnz	w0, ffffff8008146e78 <rt_mutex_adjust_prio_chain+0x1d4>
+  +1b4  aa1a03e0 	mov	x0, x26
+  +1b8  9460edd8 	bl	ffffff80099825bc <_raw_spin_unlock_irq>
+  +1bc  aa1a03e0 	mov	x0, x26
+  +1c0  d503203f 	yield
+  +1c4  9460ed5f 	bl	ffffff80099823e4 <_raw_spin_lock_irq>
+  +1c8  f9447e79 	ldr	x25, [x19, #2296]
+  +1cc  b5fffb59 	cbnz	x25, ffffff8008146dd8 <rt_mutex_adjust_prio_chain+0x134>
+  +1d0  14000150 	b	ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>
+  +1d4  52800116 	mov	w22, #0x8                   	// #8
+  +1d8  5280020f 	mov	w15, #0x10                  	// #16
+  +1dc  eb1702bf 	cmp	x21, x23
+  +1e0  54002b40 	b.eq	ffffff80081473ec <rt_mutex_adjust_prio_chain+0x748>  // b.none
+  +1e4  f94012a8 	ldr	x8, [x21, #32]
+  +1e8  f9400be9 	ldr	x9, [sp, #16]
+  +1ec  927ff908 	and	x8, x8, #0xfffffffffffffffe
+  +1f0  eb09011f 	cmp	x8, x9
+  +1f4  54002aa0 	b.eq	ffffff80081473ec <rt_mutex_adjust_prio_chain+0x748>  // b.none
+  +1f8  3700081c 	tbnz	w28, #0, ffffff8008146f9c <rt_mutex_adjust_prio_chain+0x2f8>
+  +1fc  aa1a03e0 	mov	x0, x26
+  +200  9460ed94 	bl	ffffff80099824f4 <_raw_spin_unlock>
+  +204  9101a268 	add	x8, x19, #0x68
+  +208  f9800111 	prfm	pstl1strm, [x8]
+  +20c  885f7d09 	ldxr	w9, [x8]
+  +210  51000529 	sub	w9, w9, #0x1
+  +214  880afd09 	stlxr	w10, w9, [x8]
+  +218  35ffffaa 	cbnz	w10, ffffff8008146eb0 <rt_mutex_adjust_prio_chain+0x20c>
+  +21c  d5033bbf 	dmb	ish
+  +220  35000069 	cbnz	w9, ffffff8008146ed0 <rt_mutex_adjust_prio_chain+0x22c>
+  +224  aa1303e0 	mov	x0, x19
+  +228  97fdb958 	bl	ffffff80080b542c <__put_task_struct>
+  +22c  f94012a8 	ldr	x8, [x21, #32]
+  +230  f100051f 	cmp	x8, #0x1
+  +234  54002fa9 	b.ls	ffffff80081474cc <rt_mutex_adjust_prio_chain+0x828>  // b.plast
+  +238  f94012a8 	ldr	x8, [x21, #32]
+  +23c  927ff913 	and	x19, x8, #0xfffffffffffffffe
+  +240  91232279 	add	x25, x19, #0x8c8
+  +244  9101a268 	add	x8, x19, #0x68
+  +248  aa1903e0 	mov	x0, x25
+  +24c  f9800111 	prfm	pstl1strm, [x8]
+  +250  885f7d09 	ldxr	w9, [x8]
+  +254  11000529 	add	w9, w9, #0x1
+  +258  880a7d09 	stxr	w10, w9, [x8]
+  +25c  35ffffaa 	cbnz	w10, ffffff8008146ef4 <rt_mutex_adjust_prio_chain+0x250>
+  +260  9460ecf0 	bl	ffffff80099822c4 <_raw_spin_lock>
+  +264  f9447e68 	ldr	x8, [x19, #2296]
+  +268  b40012e8 	cbz	x8, ffffff8008147168 <rt_mutex_adjust_prio_chain+0x4c4>
+  +26c  f9401d1a 	ldr	x26, [x8, #56]
+  +270  f9400eb6 	ldr	x22, [x21, #24]
+  +274  b50012f6 	cbnz	x22, ffffff8008147174 <rt_mutex_adjust_prio_chain+0x4d0>
+  +278  14000099 	b	ffffff8008147180 <rt_mutex_adjust_prio_chain+0x4dc>
+  +27c  52800116 	mov	w22, #0x8                   	// #8
+  +280  f9401f28 	ldr	x8, [x25, #56]
+  +284  eb0802bf 	cmp	x21, x8
+  +288  54002441 	b.ne	ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>  // b.any
+  +28c  b940ae68 	ldr	w8, [x19, #172]
+  +290  b9404329 	ldr	w9, [x25, #64]
+  +294  6b08013f 	cmp	w9, w8
+  +298  540001a1 	b.ne	ffffff8008146f70 <rt_mutex_adjust_prio_chain+0x2cc>  // b.any
+  +29c  37f80068 	tbnz	w8, #31, ffffff8008146f4c <rt_mutex_adjust_prio_chain+0x2a8>
+  +2a0  52800028 	mov	w8, #0x1                   	// #1
+  +2a4  14000005 	b	ffffff8008146f5c <rt_mutex_adjust_prio_chain+0x2b8>
+  +2a8  f9421a68 	ldr	x8, [x19, #1072]
+  +2ac  f9402729 	ldr	x9, [x25, #72]
+  +2b0  eb08013f 	cmp	x9, x8
+  +2b4  1a9f17e8 	cset	w8, eq	// eq = none
+  +2b8  7100011f 	cmp	w8, #0x0
+  +2bc  1a9f039c 	csel	w28, w28, wzr, eq	// eq = none
+  +2c0  7100071f 	cmp	w24, #0x1
+  +2c4  54000040 	b.eq	ffffff8008146f70 <rt_mutex_adjust_prio_chain+0x2cc>  // b.none
+  +2c8  35002248 	cbnz	w8, ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>
+  +2cc  aa1503e0 	mov	x0, x21
+  +2d0  9460ec88 	bl	ffffff8009982194 <_raw_spin_trylock>
+  +2d4  35fff820 	cbnz	w0, ffffff8008146e7c <rt_mutex_adjust_prio_chain+0x1d8>
+  +2d8  aa1a03e0 	mov	x0, x26
+  +2dc  9460ed8f 	bl	ffffff80099825bc <_raw_spin_unlock_irq>
+  +2e0  aa1a03e0 	mov	x0, x26
+  +2e4  d503203f 	yield
+  +2e8  9460ed16 	bl	ffffff80099823e4 <_raw_spin_lock_irq>
+  +2ec  f9447e79 	ldr	x25, [x19, #2296]
+  +2f0  b5fffc99 	cbnz	x25, ffffff8008146f24 <rt_mutex_adjust_prio_chain+0x280>
+  +2f4  14000107 	b	ffffff80081473b4 <rt_mutex_adjust_prio_chain+0x710>
+  +2f8  f9400ea8 	ldr	x8, [x21, #24]
+  +2fc  b40000c8 	cbz	x8, ffffff8008146fb8 <rt_mutex_adjust_prio_chain+0x314>
+  +300  f90003e8 	str	x8, [sp]
+  +304  f9401d08 	ldr	x8, [x8, #56]
+  +308  eb15011f 	cmp	x8, x21
+  +30c  54000060 	b.eq	ffffff8008146fbc <rt_mutex_adjust_prio_chain+0x318>  // b.none
+  +310  1400014a 	b	ffffff80081474dc <rt_mutex_adjust_prio_chain+0x838>
+  +314  f90003ff 	str	xzr, [sp]
+  +318  f9400328 	ldr	x8, [x25]
+  +31c  eb19011f 	cmp	x8, x25
+  +320  540000c0 	b.eq	ffffff8008146fdc <rt_mutex_adjust_prio_chain+0x338>  // b.none
+  +324  910042a1 	add	x1, x21, #0x10
+  +328  aa1903e0 	mov	x0, x25
+  +32c  9460a2b3 	bl	ffffff800996fa9c <rb_erase_cached>
+  +330  5280020f 	mov	w15, #0x10                  	// #16
+  +334  f9000339 	str	x25, [x25]
+  +338  b940ae6a 	ldr	w10, [x19, #172]
+  +33c  aa1503e1 	mov	x1, x21
+  +340  b900432a 	str	w10, [x25, #64]
+  +344  f9421a6b 	ldr	x11, [x19, #1072]
+  +348  f900272b 	str	x11, [x25, #72]
+  +34c  f8410c2d 	ldr	x13, [x1, #16]!
+  +350  b400040d 	cbz	x13, ffffff8008147074 <rt_mutex_adjust_prio_chain+0x3d0>
+  +354  52800029 	mov	w9, #0x1                   	// #1
+  +358  37f8030a 	tbnz	w10, #31, ffffff800814705c <rt_mutex_adjust_prio_chain+0x3b8>
+  +35c  b94041ab 	ldr	w11, [x13, #64]
+  +360  aa0d03e8 	mov	x8, x13
+  +364  9100210c 	add	x12, x8, #0x8
+  +368  6b0b015f 	cmp	w10, w11
+  +36c  9a96b1eb 	csel	x11, x15, x22, lt	// lt = tstop
+  +370  1a9fb129 	csel	w9, w9, wzr, lt	// lt = tstop
+  +374  f86b69ad 	ldr	x13, [x13, x11]
+  +378  9100410b 	add	x11, x8, #0x10
+  +37c  9a8cb16c 	csel	x12, x11, x12, lt	// lt = tstop
+  +380  b5fffeed 	cbnz	x13, ffffff8008147000 <rt_mutex_adjust_prio_chain+0x35c>
+  +384  12000122 	and	w2, w9, #0x1
+  +388  14000015 	b	ffffff8008147080 <rt_mutex_adjust_prio_chain+0x3dc>
+  +38c  f940250c 	ldr	x12, [x8, #72]
+  +390  cb0c016c 	sub	x12, x11, x12
+  +394  d37ffd8c 	lsr	x12, x12, #63
+  +398  7100019f 	cmp	w12, #0x0
+  +39c  9100210e 	add	x14, x8, #0x8
+  +3a0  9a9611ec 	csel	x12, x15, x22, ne	// ne = any
+  +3a4  1a9f1129 	csel	w9, w9, wzr, ne	// ne = any
+  +3a8  f86c690d 	ldr	x13, [x8, x12]
+  +3ac  9100410c 	add	x12, x8, #0x10
+  +3b0  9a8e118c 	csel	x12, x12, x14, ne	// ne = any
+  +3b4  b4fffe8d 	cbz	x13, ffffff8008147028 <rt_mutex_adjust_prio_chain+0x384>
+  +3b8  b94041ac 	ldr	w12, [x13, #64]
+  +3bc  aa0d03e8 	mov	x8, x13
+  +3c0  6b0c015f 	cmp	w10, w12
+  +3c4  54fffe4a 	b.ge	ffffff8008147030 <rt_mutex_adjust_prio_chain+0x38c>  // b.tcont
+  +3c8  5280002c 	mov	w12, #0x1                   	// #1
+  +3cc  17fffff3 	b	ffffff800814703c <rt_mutex_adjust_prio_chain+0x398>
+  +3d0  aa1f03e8 	mov	x8, xzr
+  +3d4  52800022 	mov	w2, #0x1                   	// #1
+  +3d8  aa0103ec 	mov	x12, x1
+  +3dc  aa1903e0 	mov	x0, x25
+  +3e0  a9007f28 	stp	x8, xzr, [x25]
+  +3e4  f9000b3f 	str	xzr, [x25, #16]
+  +3e8  f9000199 	str	x25, [x12]
+  +3ec  9460a231 	bl	ffffff800996f954 <rb_insert_color_cached>
+  +3f0  aa1a03e0 	mov	x0, x26
+  +3f4  9460ed17 	bl	ffffff80099824f4 <_raw_spin_unlock>
+  +3f8  9101a268 	add	x8, x19, #0x68
+  +3fc  f9800111 	prfm	pstl1strm, [x8]
+  +400  885f7d09 	ldxr	w9, [x8]
+  +404  51000529 	sub	w9, w9, #0x1
+  +408  880afd09 	stlxr	w10, w9, [x8]
+  +40c  35ffffaa 	cbnz	w10, ffffff80081470a4 <rt_mutex_adjust_prio_chain+0x400>
+  +410  d5033bbf 	dmb	ish
+  +414  35000069 	cbnz	w9, ffffff80081470c4 <rt_mutex_adjust_prio_chain+0x420>
+  +418  aa1303e0 	mov	x0, x19
+  +41c  97fdb8db 	bl	ffffff80080b542c <__put_task_struct>
+  +420  f94012a8 	ldr	x8, [x21, #32]
+  +424  f100051f 	cmp	x8, #0x1
+  +428  54001de9 	b.ls	ffffff8008147488 <rt_mutex_adjust_prio_chain+0x7e4>  // b.plast
+  +42c  f94012a8 	ldr	x8, [x21, #32]
+  +430  927ff913 	and	x19, x8, #0xfffffffffffffffe
+  +434  9123227a 	add	x26, x19, #0x8c8
+  +438  9101a268 	add	x8, x19, #0x68
+  +43c  aa1a03e0 	mov	x0, x26
+  +440  f9800111 	prfm	pstl1strm, [x8]
+  +444  885f7d09 	ldxr	w9, [x8]
+  +448  11000529 	add	w9, w9, #0x1
+  +44c  880a7d09 	stxr	w10, w9, [x8]
+  +450  35ffffaa 	cbnz	w10, ffffff80081470e8 <rt_mutex_adjust_prio_chain+0x444>
+  +454  9460ec73 	bl	ffffff80099822c4 <_raw_spin_lock>
+  +458  f9400ea8 	ldr	x8, [x21, #24]
+  +45c  b40004c8 	cbz	x8, ffffff8008147198 <rt_mutex_adjust_prio_chain+0x4f4>
+  +460  f9401d0a 	ldr	x10, [x8, #56]
+  +464  aa0803e9 	mov	x9, x8
+  +468  f94003e0 	ldr	x0, [sp]
+  +46c  5280020e 	mov	w14, #0x10                  	// #16
+  +470  eb15015f 	cmp	x10, x21
+  +474  54001e41 	b.ne	ffffff80081474e0 <rt_mutex_adjust_prio_chain+0x83c>  // b.any
+  +478  eb09033f 	cmp	x25, x9
+  +47c  54000460 	b.eq	ffffff80081471ac <rt_mutex_adjust_prio_chain+0x508>  // b.none
+  +480  eb19001f 	cmp	x0, x25
+  +484  54000be1 	b.ne	ffffff80081472a4 <rt_mutex_adjust_prio_chain+0x600>  // b.any
+  +488  f8418f29 	ldr	x9, [x25, #24]!
+  +48c  eb19013f 	cmp	x9, x25
+  +490  540000e0 	b.eq	ffffff8008147150 <rt_mutex_adjust_prio_chain+0x4ac>  // b.none
+  +494  91238261 	add	x1, x19, #0x8e0
+  +498  aa1903e0 	mov	x0, x25
+  +49c  9460a257 	bl	ffffff800996fa9c <rb_erase_cached>
+  +4a0  f9000339 	str	x25, [x25]
+  +4a4  5280020e 	mov	w14, #0x10                  	// #16
+  +4a8  f9400ea8 	ldr	x8, [x21, #24]
+  +4ac  b4000648 	cbz	x8, ffffff8008147218 <rt_mutex_adjust_prio_chain+0x574>
+  +4b0  f9401d09 	ldr	x9, [x8, #56]
+  +4b4  aa0803f9 	mov	x25, x8
+  +4b8  eb15013f 	cmp	x9, x21
+  +4bc  540005e0 	b.eq	ffffff800814721c <rt_mutex_adjust_prio_chain+0x578>  // b.none
+  +4c0  140000e0 	b	ffffff80081474e4 <rt_mutex_adjust_prio_chain+0x840>
+  +4c4  aa1f03fa 	mov	x26, xzr
+  +4c8  f9400eb6 	ldr	x22, [x21, #24]
+  +4cc  b4000096 	cbz	x22, ffffff8008147180 <rt_mutex_adjust_prio_chain+0x4dc>
+  +4d0  f9401ec8 	ldr	x8, [x22, #56]
+  +4d4  eb15011f 	cmp	x8, x21
+  +4d8  54001b81 	b.ne	ffffff80081474ec <rt_mutex_adjust_prio_chain+0x848>  // b.any
+  +4dc  aa1903e0 	mov	x0, x25
+  +4e0  9460ecdc 	bl	ffffff80099824f4 <_raw_spin_unlock>
+  +4e4  aa1503e0 	mov	x0, x21
+  +4e8  9460ed0c 	bl	ffffff80099825bc <_raw_spin_unlock_irq>
+  +4ec  b5000b7a 	cbnz	x26, ffffff80081472fc <rt_mutex_adjust_prio_chain+0x658>
+  +4f0  1400009a 	b	ffffff80081473fc <rt_mutex_adjust_prio_chain+0x758>
+  +4f4  f94003e0 	ldr	x0, [sp]
+  +4f8  aa1f03e9 	mov	x9, xzr
+  +4fc  5280020e 	mov	w14, #0x10                  	// #16
+  +500  eb09033f 	cmp	x25, x9
+  +504  54fffbe1 	b.ne	ffffff8008147124 <rt_mutex_adjust_prio_chain+0x480>  // b.any
+  +508  f8418c08 	ldr	x8, [x0, #24]!
+  +50c  eb00011f 	cmp	x8, x0
+  +510  54000100 	b.eq	ffffff80081471d4 <rt_mutex_adjust_prio_chain+0x530>  // b.none
+  +514  91238261 	add	x1, x19, #0x8e0
+  +518  f90003fa 	str	x26, [sp]
+  +51c  aa0003fa 	mov	x26, x0
+  +520  9460a236 	bl	ffffff800996fa9c <rb_erase_cached>
+  +524  f900035a 	str	x26, [x26]
+  +528  5280020e 	mov	w14, #0x10                  	// #16
+  +52c  f94003fa 	ldr	x26, [sp]
+  +530  f944726c 	ldr	x12, [x19, #2272]
+  +534  91238261 	add	x1, x19, #0x8e0
+  +538  b400044c 	cbz	x12, ffffff8008147264 <rt_mutex_adjust_prio_chain+0x5c0>
+  +53c  b940432a 	ldr	w10, [x25, #64]
+  +540  37f8098a 	tbnz	w10, #31, ffffff8008147314 <rt_mutex_adjust_prio_chain+0x670>
+  +544  52800029 	mov	w9, #0x1                   	// #1
+  +548  b940298b 	ldr	w11, [x12, #40]
+  +54c  aa0c03e8 	mov	x8, x12
+  +550  9100210d 	add	x13, x8, #0x8
+  +554  6b0b015f 	cmp	w10, w11
+  +558  9a96b1cb 	csel	x11, x14, x22, lt	// lt = tstop
+  +55c  1a9fb129 	csel	w9, w9, wzr, lt	// lt = tstop
+  +560  f86b698c 	ldr	x12, [x12, x11]
+  +564  9100410b 	add	x11, x8, #0x10
+  +568  9a8db16b 	csel	x11, x11, x13, lt	// lt = tstop
+  +56c  b5fffeec 	cbnz	x12, ffffff80081471ec <rt_mutex_adjust_prio_chain+0x548>
+  +570  14000012 	b	ffffff800814725c <rt_mutex_adjust_prio_chain+0x5b8>
+  +574  aa1f03f9 	mov	x25, xzr
+  +578  f944726c 	ldr	x12, [x19, #2272]
+  +57c  91238261 	add	x1, x19, #0x8e0
+  +580  b400020c 	cbz	x12, ffffff8008147264 <rt_mutex_adjust_prio_chain+0x5c0>
+  +584  b940432a 	ldr	w10, [x25, #64]
+  +588  37f809ca 	tbnz	w10, #31, ffffff8008147364 <rt_mutex_adjust_prio_chain+0x6c0>
+  +58c  52800029 	mov	w9, #0x1                   	// #1
+  +590  b940298b 	ldr	w11, [x12, #40]
+  +594  aa0c03e8 	mov	x8, x12
+  +598  9100210d 	add	x13, x8, #0x8
+  +59c  6b0b015f 	cmp	w10, w11
+  +5a0  9a96b1cb 	csel	x11, x14, x22, lt	// lt = tstop
+  +5a4  1a9fb129 	csel	w9, w9, wzr, lt	// lt = tstop
+  +5a8  f86b698c 	ldr	x12, [x12, x11]
+  +5ac  9100410b 	add	x11, x8, #0x10
+  +5b0  9a8db16b 	csel	x11, x11, x13, lt	// lt = tstop
+  +5b4  b5fffeec 	cbnz	x12, ffffff8008147234 <rt_mutex_adjust_prio_chain+0x590>
+  +5b8  12000122 	and	w2, w9, #0x1
+  +5bc  14000004 	b	ffffff8008147270 <rt_mutex_adjust_prio_chain+0x5cc>
+  +5c0  aa1f03e8 	mov	x8, xzr
+  +5c4  52800022 	mov	w2, #0x1                   	// #1
+  +5c8  aa0103eb 	mov	x11, x1
+  +5cc  aa1903e0 	mov	x0, x25
+  +5d0  f8018c08 	str	x8, [x0, #24]!
+  +5d4  a900fc1f 	stp	xzr, xzr, [x0, #8]
+  +5d8  f9000160 	str	x0, [x11]
+  +5dc  9460a1b5 	bl	ffffff800996f954 <rb_insert_color_cached>
+  +5e0  f9447268 	ldr	x8, [x19, #2272]
+  +5e4  b4000088 	cbz	x8, ffffff8008147298 <rt_mutex_adjust_prio_chain+0x5f4>
+  +5e8  f9447668 	ldr	x8, [x19, #2280]
+  +5ec  f9400d01 	ldr	x1, [x8, #24]
+  +5f0  14000002 	b	ffffff800814729c <rt_mutex_adjust_prio_chain+0x5f8>
+  +5f4  aa1f03e1 	mov	x1, xzr
+  +5f8  aa1303e0 	mov	x0, x19
+  +5fc  97fecf45 	bl	ffffff80080fafb4 <rt_mutex_setprio>
+  +600  f9447e68 	ldr	x8, [x19, #2296]
+  +604  aa1a03e0 	mov	x0, x26
+  +608  b40000a8 	cbz	x8, ffffff80081472c0 <rt_mutex_adjust_prio_chain+0x61c>
+  +60c  f9401d1a 	ldr	x26, [x8, #56]
+  +610  f9400eb6 	ldr	x22, [x21, #24]
+  +614  b50000b6 	cbnz	x22, ffffff80081472cc <rt_mutex_adjust_prio_chain+0x628>
+  +618  14000007 	b	ffffff80081472d8 <rt_mutex_adjust_prio_chain+0x634>
+  +61c  aa1f03fa 	mov	x26, xzr
+  +620  f9400eb6 	ldr	x22, [x21, #24]
+  +624  b4000096 	cbz	x22, ffffff80081472d8 <rt_mutex_adjust_prio_chain+0x634>
+  +628  f9401ec8 	ldr	x8, [x22, #56]
+  +62c  eb15011f 	cmp	x8, x21
+  +630  540010a1 	b.ne	ffffff80081474e8 <rt_mutex_adjust_prio_chain+0x844>  // b.any
+  +634  9460ec87 	bl	ffffff80099824f4 <_raw_spin_unlock>
+  +638  aa1503e0 	mov	x0, x21
+  +63c  9460ecb7 	bl	ffffff80099825bc <_raw_spin_unlock_irq>
+  +640  eb16033f 	cmp	x25, x22
+  +644  1a9f07e8 	cset	w8, ne	// ne = any
+  +648  b400089a 	cbz	x26, ffffff80081473fc <rt_mutex_adjust_prio_chain+0x758>
+  +64c  b9400fe9 	ldr	w9, [sp, #12]
+  +650  0a090108 	and	w8, w8, w9
+  +654  37000828 	tbnz	w8, #0, ffffff80081473fc <rt_mutex_adjust_prio_chain+0x758>
+  +658  b94f9a81 	ldr	w1, [x20, #3992]
+  +65c  1100077b 	add	w27, w27, #0x1
+  +660  aa1a03f5 	mov	x21, x26
+  +664  6b01037f 	cmp	w27, w1
+  +668  54ffcfed 	b.le	ffffff8008146d08 <rt_mutex_adjust_prio_chain+0x64>
+  +66c  1400003d 	b	ffffff8008147404 <rt_mutex_adjust_prio_chain+0x760>
+  +670  52800029 	mov	w9, #0x1                   	// #1
+  +674  1400000d 	b	ffffff800814734c <rt_mutex_adjust_prio_chain+0x6a8>
+  +678  f940272b 	ldr	x11, [x25, #72]
+  +67c  f940190c 	ldr	x12, [x8, #48]
+  +680  cb0c016b 	sub	x11, x11, x12
+  +684  d37ffd6b 	lsr	x11, x11, #63
+  +688  7100017f 	cmp	w11, #0x0
+  +68c  9100210d 	add	x13, x8, #0x8
+  +690  9a9611cb 	csel	x11, x14, x22, ne	// ne = any
+  +694  1a9f1129 	csel	w9, w9, wzr, ne	// ne = any
+  +698  f86b690c 	ldr	x12, [x8, x11]
+  +69c  9100410b 	add	x11, x8, #0x10
+  +6a0  9a8d116b 	csel	x11, x11, x13, ne	// ne = any
+  +6a4  b4fff8ac 	cbz	x12, ffffff800814725c <rt_mutex_adjust_prio_chain+0x5b8>
+  +6a8  b940298b 	ldr	w11, [x12, #40]
+  +6ac  aa0c03e8 	mov	x8, x12
+  +6b0  6b0b015f 	cmp	w10, w11
+  +6b4  54fffe2a 	b.ge	ffffff800814731c <rt_mutex_adjust_prio_chain+0x678>  // b.tcont
+  +6b8  5280002b 	mov	w11, #0x1                   	// #1
+  +6bc  17fffff3 	b	ffffff800814732c <rt_mutex_adjust_prio_chain+0x688>
+  +6c0  52800029 	mov	w9, #0x1                   	// #1
+  +6c4  1400000d 	b	ffffff800814739c <rt_mutex_adjust_prio_chain+0x6f8>
+  +6c8  f940272b 	ldr	x11, [x25, #72]
+  +6cc  f940190c 	ldr	x12, [x8, #48]
+  +6d0  cb0c016b 	sub	x11, x11, x12
+  +6d4  d37ffd6b 	lsr	x11, x11, #63
+  +6d8  7100017f 	cmp	w11, #0x0
+  +6dc  9100210d 	add	x13, x8, #0x8
+  +6e0  9a9611cb 	csel	x11, x14, x22, ne	// ne = any
+  +6e4  1a9f1129 	csel	w9, w9, wzr, ne	// ne = any
+  +6e8  f86b690c 	ldr	x12, [x8, x11]
+  +6ec  9100410b 	add	x11, x8, #0x10
+  +6f0  9a8d116b 	csel	x11, x11, x13, ne	// ne = any
+  +6f4  b4fff62c 	cbz	x12, ffffff800814725c <rt_mutex_adjust_prio_chain+0x5b8>
+  +6f8  b940298b 	ldr	w11, [x12, #40]
+  +6fc  aa0c03e8 	mov	x8, x12
+  +700  6b0b015f 	cmp	w10, w11
+  +704  54fffe2a 	b.ge	ffffff800814736c <rt_mutex_adjust_prio_chain+0x6c8>  // b.tcont
+  +708  5280002b 	mov	w11, #0x1                   	// #1
+  +70c  17fffff3 	b	ffffff800814737c <rt_mutex_adjust_prio_chain+0x6d8>
+  +710  2a1f03f4 	mov	w20, wzr
+  +714  aa1a03e0 	mov	x0, x26
+  +718  9460ec80 	bl	ffffff80099825bc <_raw_spin_unlock_irq>
+  +71c  9101a268 	add	x8, x19, #0x68
+  +720  f9800111 	prfm	pstl1strm, [x8]
+  +724  885f7d09 	ldxr	w9, [x8]
+  +728  51000529 	sub	w9, w9, #0x1
+  +72c  880afd09 	stlxr	w10, w9, [x8]
+  +730  35ffffaa 	cbnz	w10, ffffff80081473c8 <rt_mutex_adjust_prio_chain+0x724>
+  +734  d5033bbf 	dmb	ish
+  +738  35000349 	cbnz	w9, ffffff8008147444 <rt_mutex_adjust_prio_chain+0x7a0>
+  +73c  aa1303e0 	mov	x0, x19
+  +740  97fdb812 	bl	ffffff80080b542c <__put_task_struct>
+  +744  14000017 	b	ffffff8008147444 <rt_mutex_adjust_prio_chain+0x7a0>
+  +748  aa1503e0 	mov	x0, x21
+  +74c  9460ec41 	bl	ffffff80099824f4 <_raw_spin_unlock>
+  +750  12800454 	mov	w20, #0xffffffdd            	// #-35
+  +754  17fffff0 	b	ffffff80081473b8 <rt_mutex_adjust_prio_chain+0x714>
+  +758  2a1f03f4 	mov	w20, wzr
+  +75c  17fffff0 	b	ffffff80081473c0 <rt_mutex_adjust_prio_chain+0x71c>
+  +760  f9400be5 	ldr	x5, [sp, #16]
+  +764  d0019108 	adrp	x8, ffffff800b369000 <group_path+0x4bc>
+  +768  b94f1509 	ldr	w9, [x8, #3860]
+  +76c  6b01013f 	cmp	w9, w1
+  +770  540002c1 	b.ne	ffffff800814746c <rt_mutex_adjust_prio_chain+0x7c8>  // b.any
+  +774  9101a268 	add	x8, x19, #0x68
+  +778  f9800111 	prfm	pstl1strm, [x8]
+  +77c  885f7d09 	ldxr	w9, [x8]
+  +780  51000529 	sub	w9, w9, #0x1
+  +784  880afd09 	stlxr	w10, w9, [x8]
+  +788  35ffffaa 	cbnz	w10, ffffff8008147420 <rt_mutex_adjust_prio_chain+0x77c>
+  +78c  d5033bbf 	dmb	ish
+  +790  35000069 	cbnz	w9, ffffff8008147440 <rt_mutex_adjust_prio_chain+0x79c>
+  +794  aa1303e0 	mov	x0, x19
+  +798  97fdb7fc 	bl	ffffff80080b542c <__put_task_struct>
+  +79c  12800454 	mov	w20, #0xffffffdd            	// #-35
+  +7a0  2a1403e0 	mov	w0, w20
+  +7a4  a9474ff4 	ldp	x20, x19, [sp, #112]
+  +7a8  a94657f6 	ldp	x22, x21, [sp, #96]
+  +7ac  a9455ff8 	ldp	x24, x23, [sp, #80]
+  +7b0  a94467fa 	ldp	x26, x25, [sp, #64]
+  +7b4  a9436ffc 	ldp	x28, x27, [sp, #48]
+  +7b8  a94243fd 	ldp	x29, x16, [sp, #32]
+  +7bc  ca11021e 	eor	x30, x16, x17
+  +7c0  910203ff 	add	sp, sp, #0x80
+  +7c4  d65f03c0 	ret
+  +7c8  b94640a3 	ldr	w3, [x5, #1600]
+  +7cc  d00101c0 	adrp	x0, ffffff800a181000 <empty_windows+0xf90>
+  +7d0  912000a2 	add	x2, x5, #0x800
+  +7d4  912e1c00 	add	x0, x0, #0xb87
+  +7d8  b90f1501 	str	w1, [x8, #3860]
+  +7dc  94001fb4 	bl	ffffff800814f350 <printk>
+  +7e0  17ffffe5 	b	ffffff8008147418 <rt_mutex_adjust_prio_chain+0x774>
+  +7e4  f9400ea8 	ldr	x8, [x21, #24]
+  +7e8  b40000c8 	cbz	x8, ffffff80081474a4 <rt_mutex_adjust_prio_chain+0x800>
+  +7ec  f9401d0a 	ldr	x10, [x8, #56]
+  +7f0  aa0803e9 	mov	x9, x8
+  +7f4  eb15015f 	cmp	x10, x21
+  +7f8  54000060 	b.eq	ffffff80081474a8 <rt_mutex_adjust_prio_chain+0x804>  // b.none
+  +7fc  d4210000 	brk	#0x800
+  +800  aa1f03e9 	mov	x9, xzr
+  +804  f94003ea 	ldr	x10, [sp]
+  +808  eb09015f 	cmp	x10, x9
+  +80c  540000e0 	b.eq	ffffff80081474cc <rt_mutex_adjust_prio_chain+0x828>  // b.none
+  +810  b4000088 	cbz	x8, ffffff80081474c4 <rt_mutex_adjust_prio_chain+0x820>
+  +814  f9401d09 	ldr	x9, [x8, #56]
+  +818  eb15013f 	cmp	x9, x21
+  +81c  54000181 	b.ne	ffffff80081474f0 <rt_mutex_adjust_prio_chain+0x84c>  // b.any
+  +820  f9401900 	ldr	x0, [x8, #48]
+  +824  97fec951 	bl	ffffff80080f9a0c <wake_up_process>
+  +828  aa1503e0 	mov	x0, x21
+  +82c  9460ec3b 	bl	ffffff80099825bc <_raw_spin_unlock_irq>
+  +830  2a1f03f4 	mov	w20, wzr
+  +834  17ffffdb 	b	ffffff8008147444 <rt_mutex_adjust_prio_chain+0x7a0>
+  +838  d4210000 	brk	#0x800
+  +83c  d4210000 	brk	#0x800
+  +840  d4210000 	brk	#0x800
+  +844  d4210000 	brk	#0x800
+  +848  d4210000 	brk	#0x800
+  +84c  d4210000 	brk	#0x800
+  +850  d503201f 	nop
+  +854  00be7bad 	.inst	0x00be7bad ; undefined
+  +858  91006008 	add	x8, x0, #0x18
+  +85c  f9000000 	str	x0, [x0]
