@@ -74828,3 +74828,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 11:54 设备恢复（5.3ms），run_all 连跑 3 次全崩；marks/KP 均因读取时设备正在重启而拿不到。
 - 12:08 设备再次离线（ARP FAILED）。
 - 经验：不要在设备刚恢复时连跑多次；改为 N=1 + 跑完立即读 marks（/sdcard 持久，重启后仍可读）。
+
+## round 1124（A442）
+- ★ 反汇编确认 rt_mutex_adjust_prio_chain 的四道关卡：pi_blocked_on 非 0 / waiter->lock==orig_lock /
+  task->pi_waiters 非空 / prio 比较。QEMU 注入失败的真正原因是 init_task->pi_waiters 为空（+180 退出）。
+- 真机不受此限（W 真阻塞过），CLEAN1 的 waiter->lock==mirror 设计保证关卡2 一致。
+- 设备仍离线（11:54 短暂恢复后再次掉网）。

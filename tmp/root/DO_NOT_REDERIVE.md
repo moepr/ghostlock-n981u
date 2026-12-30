@@ -5866,3 +5866,24 @@ buf = 栈基+0x3c60
 ⇒ 结论：这 3 次的 marks/KP 都还没拿到；需要设备稳定在线后读 /sdcard/gl_marks.txt（持久）
    下次恢复后**只跑 1 次**（N=1），跑完立刻（不等待）读 marks，再决定是否继续
 ```
+
+## A442（round 1124）★ 反汇编 rt_mutex_adjust_prio_chain：链的四道关卡与 QEMU 注入失败真因
+```
+QEMU vmlinux.fidelity（带符号）反汇编关键指令：
+  +136: ldr x27,[x19,#1768]   ; x27 = task->pi_blocked_on (0x6e8)   ← 关卡1：必须非 NULL
+  +140: cbz x27, +564         ;   NULL ⇒ 退出
+  +160: ldr x28,[x27,#56]     ; x28 = waiter->lock (waiter+0x38)
+  +164: cmp x28, x23          ; x23 = orig_lock
+  +168: b.ne +564             ; ← 关卡2（[2]）：waiter->lock 必须 == orig_lock
+  +176: ldr x0,[x19,#1744]    ; task->pi_waiters (0x6d0)
+  +180: cbz x0, +564          ; ← 关卡3：**task->pi_waiters 不能为空**
+  +184..196: 与 task->pi_waiters_rightmost-0x18 比较（chwalk 相关）
+  +212: ldr w0,[x19,#108]     ; task->prio
+  +216: ldr w1,[x27,#64]      ; waiter->prio (waiter+0x40)
+  +228: b.ne +104             ; 不等 ⇒ 继续走链（进入下一轮）
+⇒ 结论1：QEMU 里我用 init_task 注入 pbo 之所以"接受但无动作"，
+   是因为 init_task->pi_waiters 为空 ⇒ 在 +180 直接退出（A439 的真正原因，不是参数问题）
+⇒ 结论2：真机上 W 真的在 rt_mutex 上阻塞过 ⇒ pi_waiters 非空 ⇒ 不会撞关卡3
+⇒ 结论3：CLEAN1 里 waiter->lock == mirror，而 orig_lock 由调用者读同一个 waiter->lock
+   ⇒ 关卡2 天然一致（前提是喷涂发生在链读取之前，这正是时序命中率要解决的问题）
+```
