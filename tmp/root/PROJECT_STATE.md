@@ -74868,3 +74868,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 ## round 1140（A457）
 - CLEAN1 布局离线自检 19/19 PASS（clean1_layout.py），结构层面无已知缺陷。
 - 设备仍离线（>2.5h）。剩余风险：时序命中率 + owner(g_task) 的 pi 副作用。
+
+## round 1144（A461）
+- 设备短暂恢复（ping 628ms）：stage1(p17) 跑到 stack-confirmed + rq1=-35/w_ret=0，随后在喷涂阶段崩。
+- 崩型变为「喷涂期野指针 54fdf1bb504113bc」，rtmutex_common/__fput 均不再出现 ⇒ A458–A460 修复有效。
+- 下一步：开 G12_DUMP_BUF 看 stamp-pre，并逐步缩小喷涂范围定位。

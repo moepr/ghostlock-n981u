@@ -6134,3 +6134,20 @@ A458 之后继续排查同类风险，发现 main 侧还有 4 处 false-exit：
 ⇒ 修复后 CLEAN1 链路的"喷涂时刻 → 触发时刻"之间不再有任何 syscall
 二进制 /tmp/root/bin/glf.p17  md5 见输出；三个脚本已切到 p17
 ```
+
+## A461（round 1144）stage1（p17）实测：泄漏修好了，崩在「喷涂阶段」
+```
+marks（完整）：
+  leak-start|skip-slide|r1-start|w:h_locked|**stack-confirmed**|w:w_owns_bf|w:w_owns_m2|
+  w:t2_owns_m1|w:t1_blocked_m1|rq1=-35 w_ret=0 w_retd=0 dt0=770 dtw=51|
+  （没有 stamp-pre / mjoin ⇒ 崩在 CLEAN1 的喷涂代码里，尚未触发链）
+控制台：
+  [+] stack leak confirmed 0xffffff8021080000 x2        ← A450 生效（16KB 对齐 + 众数 2）
+KP1885：
+  Unable to handle kernel paging request at virtual address 54fdf1bb504113bc
+  Internal error: Oops: 96000004 [#1]  PC 未打印符号（随后 softdog 100s）
+  rtmutex_common: none   __fput: none
+⇒ 进展：A458/A459/A460 修好后，崩型已经不再是「top_waiter / __fput」，而是**喷涂阶段的野指针**
+⇒ 下一步诊断：开 G12_DUMP_BUF=1 让 CLEAN1 在 setsockopt 之前打印 stamp-pre（off/lock/sb），
+   并逐步缩小范围（先只做 IP_ADD_MEMBERSHIP + 一次 MCAST_MSFILTER，见是否仍崩）
+```
