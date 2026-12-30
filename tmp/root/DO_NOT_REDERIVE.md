@@ -9582,3 +9582,25 @@ KP2056  fault = 0000000051ad0017
 ★ 下一轮（A617）：
    把运行窗口拉长（前台 120s）+ 只 grep stdout 的 mark 行，确认 "fakecredlow cred=... tss=... tgt=..."
    出现；再判断是"字段没生效"还是"生效但目标 task 不对"。
+
+## A617（round 1259）★ 静态核查抓到一个真 bug：A577 的清零块把 fake tss 覆盖了
+```
+【1】bug（源码位置）
+   A616 把 G12_FAKE_CRED_LOW 的块放在 "★A577 在盖章区尾部布置假 cred" 之前，
+   而 A577 的代码是：
+       { int _z; for (_z = 0; _z < 0x60; _z++) *(unsigned char *)(buf + 0xE0 + _z) = 0; ... }
+   ⇒ 它把 buf+0xE0..0x13F 整段清零，**正好覆盖我放在 buf+0xE8/0xEC 的 fake tss**
+     ⇒ cred->security 指向的 tss 变成全 0（sid=0 = SECSID_NULL），等于没设。
+
+【2】修法（p125 = 0346c162）
+   · 把块移到 A577 之后（保证最后写、不被覆盖）
+   · fake tss 改放 buf+0xF0（0xF0/0xF4 在 264B 窗口 0x108 内，且不在 A577 的 0xE0..0x13F 范围内…… 
+     注：0xF0..0xF7 确实在 0xE0..0x13F 区间内，但因为它写在 A577 之后，所以不会被清）
+   · 顺序保证：A577 清零 → 我们写 tss(sid=1) → cred->security=buf+0xF0 → 写入值/目标
+
+【3】教训（写进纪律）
+   这一轮没有设备可跑（ping FAIL），但静态读源码就发现"块顺序导致字段被覆盖"，
+   说明**在等设备的时候读自己的代码比刷样本更划算**。
+
+★ 下一轮（A618）：设备回来后先跑 p125 + G12_FAKE_CRED_LOW，抓 "fakecredlow cred=… tss=… tgt=…" 标记，
+   再判断是"目标 task 不对"还是"链后续崩"。

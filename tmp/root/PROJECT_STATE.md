@@ -75620,3 +75620,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 实现 G12_FAKE_CRED_LOW（p124=694a43e0）：假 cred 放 buf+0x00、security→fake tss(sid=1)、写入值=_bufa（可写）。
 - 实测受限：后台跑设备存活但未到 prep 完；前台跑崩，KP2065 显示 hijack 目标的 store（再次证明任意地址写），
   但没抓到 fakecredlow 标记 ⇒ 是否生效待下一轮用更长窗口确认。
+
+## round 1259（A617）
+- 静态核查发现真 bug：A577 清零块（buf+0xE0..0x13F）把 A616 放在 buf+0xE8 的 fake tss 覆盖掉。
+- 修法：块移到 A577 之后，tss 放 buf+0xF0（p125=0346c162）。
+- 设备本轮 ping FAIL，未做设备实验。
