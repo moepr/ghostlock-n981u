@@ -75025,3 +75025,7 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 但 owner=0/leftmost=0 两条 cbz 都没生效，寄存器语义仍猜错。
 - p32 曾到 rb_erase 但那是错位布局，不能反推 owner。
 - 下一步：owner × leftmost 参数扫描，用崩点变化作判据。
+
+## round 1172（A502）
+- 六轮实测同一崩溃现场（owner=0 / leftmost=0 / 第三块全 0 都无效），说明崩点归属判断仍有错。
+- 决定：改为给 waiter->lock 本身放哨兵（0xdead0000），一次分清"路径"与"取值"。
