@@ -74959,3 +74959,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - g_task 改优先 g_cur（p33=022af413）；tgt 变成堆地址 ffffffc062965440 ✓ 靶可写。
 - 崩点从 "trylock NULL" 变成 "lr=+0x2d4 调 BUG 桩(+0x838)" ⇒ lock 有效，卡在 +0x2d4 的 BUG_ON。
 - 下一步：用 186 源码定位 +0x2d4 的断言。
+
+## round 1159 续（A489）
+- 设备与 186 均未开 CONFIG_DEBUG_RT_MUTEXES ⇒ waiter 结构偏移与 CLEAN_PS 布局逐项吻合。
+- BUG_ON 只剩"真实锁的 top_waiter 检查遇到被改过 lock 的 waiter"这一种解释（同 A476）。
+- 下一步 A490：mirror 改成空树（leftmost=0），让 top_waiter 返回 NULL 以绕过断言。

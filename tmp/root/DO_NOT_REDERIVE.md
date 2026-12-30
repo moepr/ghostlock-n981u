@@ -6498,3 +6498,20 @@ p33 = 022af4137fbbb620556c9721bd49958e（CLEAN_PS 里 g_task 优先取 g_cur）
 ⇒ 下一步（A489）：用 186 上的内核源码定位 rt_mutex_adjust_prio_chain 里 +0x2d4 对应哪条 BUG_ON
    （候选：rt_mutex_top_waiter 的 BUG_ON(w->lock != lock)，即 rtmutex_common.h:60）
    然后把该断言的两个操作数（w->lock 与 lock）在设备侧想办法分开验证
+
+## A489（round 1159 续）偏移全对（DEBUG_RT_MUTEXES 关闭），BUG_ON 只能来自 top_waiter
+```
+配置实测：
+  设备 /proc/config.gz：CONFIG_RT_MUTEXES=y，# CONFIG_DEBUG_RT_MUTEXES is not set
+  186 .config        ：# CONFIG_DEBUG_RT_MUTEXES is not set
+⇒ struct rt_mutex_waiter = tree_entry@0x00(24B) / pi_tree_entry@0x18 / task@0x30 / lock@0x38 / prio@0x40 / deadline@0x48
+  与 CLEAN_PS 的写入偏移（fs+0x08→tree.pc, +0x38→task, +0x40→lock, +0x48→prio, +0x50→deadline,
+  +0x58→mirror.wait_lock, +0x60→rb_root, +0x68→leftmost, +0x70→owner）**逐项吻合**
+⇒ 所以 BUG_ON 不可能是"偏移错位"造成的，只剩 rt_mutex_top_waiter 的断言语义：
+     leftmost 非空 → w = rb_entry(leftmost) → BUG_ON(w->lock != lock)
+  而我们把 mirror 的 leftmost 指成了 waiter 自己、waiter.lock 又指回 mirror
+  ⇒ 若内核此时用的 **不是 mirror 而是某个真实锁**（W 的旧 waiter 还挂在它的树上），
+     则 w->lock(=mirror) != lock(真实锁) ⇒ 必然 BUG_ON —— 与 A476 的机制完全一致
+⇒ 下一轮（A490）：把 mirror 的 waiters 设成**空树**（rb_root=0 且 leftmost=0），
+   让 rt_mutex_top_waiter(mirror) 直接返回 NULL（不触发断言），
+   同时观察链是否因此能走到 requeue/erase（若不能，就说明必须让 waiter 出现在真实锁的 top 位上）
