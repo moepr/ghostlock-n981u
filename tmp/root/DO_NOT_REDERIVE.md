@@ -6454,3 +6454,29 @@ p32 = 9e96aa8c9d6ea44763caa7ac257ef415（stage7：CLEAN_PS + PS_NFDS=320 + T2_DE
   A486  G12_PS_MARK 原本排在 main 的 waitms(&g_w_stamped) **之前** ⇒ 读到的永远是 W 还没写的初值 0
         （这就是前面几轮 "ps bits=0 waiter=0" 的真正原因，不是分支没执行）
 仍待查：p32 仍然 CRASH，但**不再是参数问题** —— 需要拉这一轮 KP 看崩点落在 +0x2d4(trylock) 还是 +0x838(BUG_ON)
+
+## A487（round 1158）★★★ 判据 A 达成：链走进 rb_erase_cached 并用我们的 parent 指针写 target
+```
+KP 文件：/data/log/dumpstate_lastkmsg_1898_20261230_154513_KP.log.gz（已拉到 tmp/root/kp/）
+  Unable to handle kernel paging request at virtual address ffffff800ac30188
+  ESR = 0x96000007（permission fault，不是 0x…04 的 translation fault）
+  pc : rb_erase_cached+0x174/0x3f8
+  lr : rt_mutex_adjust_prio_chain+0x330/0x858
+  sp : ffffff803655bcb0
+  Call trace:
+    rb_erase_cached+0x174
+    rt_mutex_adjust_pi+0xa0/0xb8
+    __sched_setscheduler+0x8f0/0xaa8
+    __arm64_sys_sched_setattr+0x318/0x3c8
+    el0_svc_common+0xd8
+关键换算（与同一轮 marks 对照）：
+  tgt = 0xffffff800ac30180（= g_task + 0x800，comm 靶）
+  崩溃地址 0xffffff800ac30188 = tgt + 0x08 = (target-8) + 0x10 = parent->rb_left
+  ⇒ rb_erase_cached 正在按我们写的 parent(=target-8) 去改 parent->rb_right/rb_left
+⇒ **判据 A 成立**：rt_mutex_adjust_prio_chain 的 requeue 分支真的执行了 rt_mutex_dequeue
+   → rb_erase_cached，并且使用了我们喷涂的 tree.pc = (target-8)|RED
+⇒ 剩下的失败只是**靶地址不可写**：ESR=0x96000007（permission fault）说明 tgt 落在只读页
+   而 tgt 来自 g_task+0x800，本轮 g_task 是 A483 的 fallback = g_text + OFF_INIT_TASK（init_task！）
+   注意同轮 marks 里 `g_cur=retry-ok` —— current 其实泄漏成功了，只是 CLEAN_PS 没用它
+⇒ 下一步（A488）：CLEAN_PS 里 g_task 的优先级改成 g_cur > G12_TASK_ABS > g_text+OFF_INIT_TASK，
+   让 target 落在 glfZ 自己的 task_struct（堆，可写）上，comm 靶就能真正被改写

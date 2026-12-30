@@ -74948,3 +74948,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 实测：bits=sb+0x3cd8 / waiter=sb+0x3ce0 / lk=sb+0x3d30 / ret=117，与全部历史假设一致。
 - 修 bug：g_task 需 fallback（A483）；PS_MARK 必须在 waitms 之后（A486，之前一直读到 0）。
 - p32 仍 CRASH，但参数已确认无误，下一步拉 KP 定位崩点。
+
+## round 1158（A487）★★★ 判据 A 达成
+- KP1898：pc=rb_erase_cached+0x174，lr=rt_mutex_adjust_prio_chain+0x330，崩溃地址 = tgt+8 = (target-8)+0x10。
+- 结论：链的 requeue 分支执行了 rt_mutex_dequeue → rb_erase_cached，并使用我们喷涂的 parent=target-8。
+- 唯一问题：靶不可写（ESR=0x96000007 permission fault），因 g_task 用了 init_task fallback。
+- 下一步 A488：g_task 优先级改为 g_cur（同轮 g_cur=retry-ok），靶落到 glfZ 自己的 task_struct。
