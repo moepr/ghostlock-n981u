@@ -75294,3 +75294,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 真因：T2 在 M2 上超时退出 ⇒ W->pi_waiters 为空 ⇒ 链在 +0x144 直接返回（"走完不崩"之谜解开）。
 - G12_T2_FOREVER=1 后 KP1950：pc=rb_erase_cached+0x80、lr=+0x330，fault=0x6e(我们的 prio) ⇒ 真正进了 erase。
 - p67（NO_PRIO 不写 prio）反而 ALIVE ⇒ prio 写入虽污染树字段但也是进 erase 的必要条件，需扫值厘清。
+
+## round 1211（A559/A560）★★★
+- 受控任意写达成：rb_erase_cached+0x80 的 `str x10,[x8]`，x8=我们写的 WADDR、x10=parent_color 槽；
+  WADDR_ABS=0xdead0000 实测 fault=0xdead0000（KP1952）⇒ 目标地址完全可控。
+- g_my_cred=0（marks: mycred=0）⇒ WADDR_MYCRED 没进；且它只在 leak_cred() 路径赋值。
+- 下一步：拿到 cred 指针（让喷涂路径跑 leak_cred 或用两次写）。

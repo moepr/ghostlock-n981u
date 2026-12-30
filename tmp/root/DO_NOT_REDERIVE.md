@@ -8062,3 +8062,25 @@ p64 + G12_PS_RIGHT_ABS=0xdead0001，实机 marks（完整到 park-forever）：
    找出"走进 erase 且 fault 落在树字段"的最小集合，再决定把树字段换成受控哨兵。
    注意：现在 fault=0x6e 说明**我们已经在控制树字段了**（只是控制成了 prio 的值），
    离"控制成任意地址"只差把它换成 target。
+
+## A559/A560（round 1211）★★★ 受控任意写达成：写入目标由我们指定（fault=0xdead0000 证明）
+```
+机制（设备反汇编 rb_erase_cached +0x74..+0x84）：
+  +0x78  ldr  x10,[x0]        ← node->__rb_parent_color（**我们写的 parent/right 槽**）
+  +0x7c  ands x9,x10,#~3      ← parent
+  +0x80  str  x10,[x8]        ← **写**：把 x10 存到 [x8]
+         x8 取自"prio 槽"（我们写进去的 64 位值） ⇒ 目标地址完全可控
+实测 1（x8 由 prio=110 决定）：KP1950/KP1951: pc=rb_erase_cached+0x80、fault=0x6e ✓ 写发生
+实测 2（G12_PS_WADDR_ABS=0xdead0000）：
+  KP1952: pc=rb_erase_cached+0x80/0x3f8，**fault = 00000000dead0000** ✓✓
+⇒ **写入目标 = 我们指定的任意地址**，写值 = parent_color 槽的内容（也可控）
+⇒ 判据 A 从"能崩"升级为"能写到指定地址"
+
+配套的两个坑（都已定位）：
+  · 光有 WADDR 不够：g_my_cred=0（marks 里 ps-cred=... mycred=0），
+    所以 WADDR_MYCRED 分支根本没进（条件要求 g_my_cred 非 0）⇒ 上一轮 getuid 仍是 2000 ✓ 自洽
+  · g_my_cred 只在 g12_c1q.c:3817 的 leak_cred() 路径里赋值，本路径没跑 ⇒ 需要在喷涂路径里也取到 cred
+★ 下一步（A561）：拿到 cred 指针后把 WADDR 指向 cred+4、写值 0：
+   (a) 让喷涂路径也执行 leak_cred()（看 3817 行附近的环境开关）；
+   (b) 或改用"两次写"：第一次把 task->cred 改成指向我们喷涂区里的假 cred（uid=0），
+       需要保证 parent_color 用假 cred 地址时后续 rb_erase 不崩（用 0 填充假 cred 的相邻字）。
