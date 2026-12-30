@@ -7915,3 +7915,21 @@ KP1943 原始：
 ★ 下一步（A552）：不要再假设 sb 是 W 的栈 —— 用 KP 里的 sp（触发线程的栈指针）反推：
    触发发生在 main/trig 线程上，KP 的 sp 已知；而 x25(sb+0x3ce0) 若属于另一线程，
    两者必然落在不同 16K 区间。先用两份 KP 的 (sp, x25) 做这个判定。
+
+## A552（round 1207 续）栈区对比：waiter 确实在 marks 的 sb 那 16K 区间里
+```
+KP1942：sp=ffffff8027d33cb0（base ffffff8027d30000，触发线程） x25=ffffff8024583ce0（base ffffff8024580000）
+KP1943：sp=ffffff8027363cb0（base ffffff8027360000）                x25=ffffff8014803ce0（base ffffff8014800000）
+两次 marks 的 sb 分别是 0xffffff8024580000 / 0xffffff8014800000
+⇒ **x25 所在的 16K 区间基址 == marks 的 sb** ⇒ waiter 就在 W 泄漏出来的那块栈上
+⇒ 但 ESR=0x96000007 表明该页的 PTE 无效（未映射）
+★ 未解的矛盾（留给下一轮的核心问题）：
+   链在**入口**已经读过 [waiter+0x38] 并拿到我们的 lk（x21 = sb+0x3ce8），
+   说明那一刻这一页是映射的；到重试循环里再读同一地址就变成未映射。
+   可能解释（待证）：
+   (a) 入口的 x21 其实来自别处（例如 rt_mutex_adjust_pi 用 task->pi_blocked_on->lock 的
+       一次读，而这次读是缓存在寄存器/栈上的旧值）；
+   (b) 重试循环期间 W 的内核栈被回收（例如 W 的 pselect 已返回、栈被 shrink）；
+   (c) 该 16K 区间属于**另一个**已退出线程，而它的基址恰好等于 marks 的 sb（因为泄漏值等于它）。
+★ 下一轮取证：在 KP 里同时打印 x25 与 (x25 & ~0x3fff) 的 **任务归属**——用设备内核
+   vmlinux.elf 的 init_task 偏移 + 任务表遍历（我们有 syms.txt），或直接看 KP 的 task 字段。
