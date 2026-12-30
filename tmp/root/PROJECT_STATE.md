@@ -75641,3 +75641,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - p126 干净返回样本复现：ev 记录 uid 2000、fv-done、无 KP；设备存活。
 - 检索确认：uid=0 与 SELinux domain 相互独立；判据 B 不依赖绕过 SELinux。
 - 遗留：目标 task 身份未定（落地后 w-verify 仍 2000）——下一轮做身份判别实验。
+
+## round 1262（A621）
+- 确认 task->comm = task+0x8B8（__set_task_comm 反汇编）。
+- 新增 G12_TGT_REL（p127=feecc0c1），可把写入目标改为 task 上任意偏移（comm 用于身份判别）。
+- 首轮：fakecredlow tgt=0xffffffc1b55fd438（g_task=0xffffffc1b55fcb80），随后挂住、无 KP、进程消失；
+  未取到进程存在期间的 comm 观察点（pidof 可能因 comm 变乱码而匹配失败，待下一轮用 ps/proc 全扫验证）。

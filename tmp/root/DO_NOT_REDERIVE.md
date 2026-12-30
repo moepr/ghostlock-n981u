@@ -9674,3 +9674,28 @@ KP2056  fault = 0000000051ad0017
    ⇒ 下一轮继续堆 p126 样本；同时准备一个"身份判别"实验：
      把写入目标换成 g_task+comm（写一个可读字符串指针），
      或用 g_task+pid 之类可外部观察的字段，落地后从 /proc 侧验证。
+
+## A621（round 1262）comm 身份判别：工具已就位，首轮未取到观察点
+```
+【1】task->comm 偏移（本机反汇编确认）
+   __set_task_comm: +18  add x21, x0, #0x8b8   ⇒ task->comm = task+0x8B8
+   （与 pi_lock=0x8C8、pi_waiters=0x8E0、pi_blocked_on=0x8F8 前缀一致）
+
+【2】新开关 G12_TGT_REL=<off>（p127=feecc0c1）
+   写入目标改成 g_task+off（配合 FAKE_CRED_LOW 的可写写入值 _bufa）。
+   落地时 /proc/<pid>/comm 会从 "glfZ" 变成指针字节的乱码 ⇒ 直接判定"被写的是不是本进程"。
+
+【3】首轮实测（uptime 160s）
+   gl12.log：
+     w-leak(late) ok=0 gcur=ffffffc09e133d00
+     stamp-pre sb=ffffff802a810000
+     fakecredlow cred=ffffff802a813c60 tss=ffffff802a813d50 tgt=ffffffc1b55fd438
+     trig-thread-start      ← 到此为止，没有 trig-verify
+   ⇒ tgt−0x8b8 = g_task = 0xffffffc1b55fcb80
+   ⇒ 设备存活、无 KP，但触发线程没返回（挂住形态），轮询也没抓到 pid
+     （可能是 comm 被改成乱码后 `pidof glfZ` 匹配不到 —— 这本身就是一种身份信号，
+      但本轮没抓到进程存在期间的观察点，不能据此下结论）
+
+★ 下一轮（A622）：
+   用 `ps -A | grep -i glf` + /proc/*/comm 全扫（不依赖 pidof 按名字匹配）来抓观察点；
+   并在启动后 0.3s 一次高频轮询，确保在 prep 阶段就锁定 pid。
