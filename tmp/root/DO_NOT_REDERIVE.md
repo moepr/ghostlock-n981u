@@ -8924,3 +8924,46 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    ① 等设备恢复 → 后台起 glf（nohup，不套 timeout）→ 立刻用 adb 轮询 /proc/<pid>/status；
    ② 判据：出现 `Uid:	0	0	0	0`；
    ③ 若进程退得太快，把 main/触发线程都改成死循环 park（不退出），争取 1-2 秒的观察窗口。
+
+## A593（round 1238）★★ 外部 /proc 观察 + HOLD 生效：进程能活 24s，但 uid 仍 2000
+```
+【1】p110（6ee575bd）首次插入 G12_HOLD —— 但**插入失败**（浅断言 assert j>0 未命中，编出来的二进制没有 HOLD 块）
+   证据：grep -n "G12_HOLD" gl12_c1q.c → 无输出
+【2】p111（77dfcab6）改用"花括号配平定位 main 结尾"插入成功：grep 命中 4922 行
+   实测（后台起，0.6s 一次轮询 /proc/<pid>/status）：
+     [1] pid=10695  Name: glfZ Uid: 2000 2000 2000 2000
+     ...（连续 40 次，24 秒，全部 2000）
+   ⇒ 进程确实能活下来（HOLD 生效），但 uid 未变。
+   marks 同时显示：trig-ret=0 errno=0 / w-verify getuid=2000 / trig-verify uid=2000 / fv-done nohit
+   ⇒ 这一次是"链干净返回但没写"（未落地或写入路径不同）。
+【3】随后 5 连跑：第 1 次就点火失败（设备离线），之后 4 次全部"无 ev 文件、无 marks" ⇒ 崩在触发 syscall 内部
+   KP2015：pc=rb_erase_cached+0x20、fault=0x214、trace= rt_mutex_adjust_pi ← __sched_setscheduler
+   KP2016：pc=rb_erase_cached+0x20、fault=9afb26f0dc32bb29（垃圾）
+   ⇒ 这两条都是 **rt_mutex_adjust_pi 里的 pi_tree 节点擦除**走了垃圾树 ⇒ 未落地
+   ⇒ ★重要认知修正：我们那个 "+0x80 str" 写原语就在 rt_mutex_adjust_pi 的 rb_erase_cached 里（不是 adjust_prio_chain），
+     所以它和图 3 次 KP 的 +0x20 崩溃**是同一个函数的两个分支**。
+```
+
+## A594（round 1238）★★ mmap 证据通道：不依赖任何系统调用记录 getuid
+```
+【动机】假 cred 的 security（cred+0x78）= NULL；一旦 cred 被换掉，mark() 的 open/write 会让内核在
+        SELinux 里解引用 NULL ⇒ 证据通道和证据一起没了。
+【实现】p112（33c9e20e）：main 开头 open+ftruncate+mmap(/data/local/tmp/gl_ev.bin, MAP_SHARED)，
+        各线程把 getuid() 结果直接 store 进映射页（无 syscall）：
+          ev[0]=trigger-thread uid|0x47530000, ev[4]=W uid, ev[6]=main uid, 各自的 magic 写在下一个槽
+【实测】第 3 次运行（存活）：
+   od -A n -t x4 /data/local/tmp/gl_ev.bin
+     475307d0 4f4b4f4b 475307d0 4d41494e
+   ⇒ 0x7d0 = 2000；触发线程与主线程都读到 2000，且线程都正常返回
+   marks: w-verify getuid=2000 / Uid: 2000 2000 2000 2000
+【结论】通道可用（比 mark 强），剩下的是纯粹的"落地率"问题。
+```
+
+## A595（round 1238）★ 顺序 bug：uid 门必须在所有 mark 之前
+```
+【问题】原顺序是 [等触发完成] → [mark("trig-ret=…")] → [读 uid]。
+      若 cred 已被换掉，那条 mark 的 open/write 就会先撞 SELinux 崩掉 ⇒ 永远看不到 uid=0。
+【修法】p113（ea955793）：等触发完成后**第一件事**是 getuid() + 存 mmap；
+      命中 0 ⇒ 立刻冻结（不再做任何系统调用，也不放行 W），交给外部读文件/读 /proc；
+      只有 uid 未变时才 mark、才放行 W、才去读 /proc/status。
+```

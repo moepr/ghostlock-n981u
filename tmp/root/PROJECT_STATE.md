@@ -75485,3 +75485,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - KP2012：pc=put_cred+0xb4 / lr=exit_creds，进程正常退出时用的已是假 cred
   ⇒ **task->cred 写入成功、链已返回**（本项目首次）。
 - marks 后续缺失原因：假 cred 下 mark 的 open/write 被 SELinux 拒 ⇒ 改用外部 /proc 观察。
+
+## round 1238（A593/A594/A595）
+- p110 的 HOLD 块其实没插进源码（浅断言失败）；p111 用花括号配平插入成功，进程可存活 24s 轮询 /proc（uid 仍 2000）。
+- 新增 mmap 证据通道（p112=33c9e20e）：getuid 结果直接 store 进 MAP_SHARED 文件，绕开假 cred 下必崩的 open/write。
+- 发现顺序 bug：uid 门必须在所有 mark 之前（p113=ea955793 已修）；命中 0 即冻结，外部读文件。
+- 认知修正：写原语位于 rt_mutex_adjust_pi 的 rb_erase_cached（不是 adjust_prio_chain），与 KP2015/2016 的 +0x20 崩溃同函数不同分支。
+- 当前瓶颈=落地率（未落地时会在 +0x20 走垃圾树崩机）。设备本轮末次崩溃后未自行恢复，需等待/断电。
