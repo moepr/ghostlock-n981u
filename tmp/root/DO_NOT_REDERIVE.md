@@ -8534,3 +8534,27 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    prio/deadline 区）放一个唯一哨兵，然后让链必然崩在一处（例如把 lock 设成 buf+0x28 但把
    leftmost（lk+0x18）设成 0xdeadbeef）⇒ 若 KP 的 fault 等于该哨兵值，证明本章落地；
    否则本次运行判为"未落地"，直接重试。
+
+## A579（round 1224）★ 盖章落地被证实；新卡点变成"写之后链挂死"
+```
+【1】盖章落地是"盖章后 W 又发 syscall"造成的（本轮修正的假设）
+  我此前加的 G12_HIJACK2/HIJACK3 会在 setsockopt **之后**再发 pselect/mark —— 那些 syscall
+  复用同一段内核栈，会把刚盖好的章冲掉。关掉它们后，本轮 KP1975 的栈转储里：
+     waiter=0xffffff802ef43ce0
+     0x3d18 (= waiter+0x38 = waiter.lock) = **ffffff8035c8bc88** ← 正是本轮 marks 里的 lk
+  ⇒ **盖章确实落地**，waiter 的每个字段都是我们布置的值。
+【2】写指令被执行
+  KP1975 的 Call trace 首行 = rb_erase_cached+0x80/0x3f8（`str x10,[x8]`）
+  trace = rb_erase_cached+0x80 ← rt_mutex_adjust_pi+0xa0 ← __sched_setscheduler+0x8f0
+          ← __arm64_sys_sched_setattr ← el0_svc...
+  ⇒ 这一轮是「章落地 + 写执行 + 之后挂死」，不是"章没落地"。
+  且没有产生新 KP（本轮 KP 仍是 1975），说明是**静默挂死**（soft lockup 的 I 级转储），不是 oops。
+【3】新卡点：写之后链不返回
+  cred 变体里 x8(rb_left) = g_task+0x7f8(task->cred)，x10(pc) = 假 cred 地址；
+  写在 +0x80 完成后，链继续走 requeue/wake，随后挂死 ⇒ main 永远回不到用户态，
+  所以 fx4 的 getuid 取证永远跑不到。
+★ 下一轮（A580）：让写之后能返回
+   候选：① 假锁的 owner 槽（lk+0x20 = buf+0x48）给一个合法 task（g_task）或保持 0 的差异对比；
+        ② 用 G12_PS_PRIO / deadline 让 requeue 不进入（改 waiter.prio 与 task->prio 关系）；
+        ③ 把 wipe 目标换成"写后必然返回"的路径（+0x84 b.eq 那条：parent_color==0 时无副作用直接 ret）。
+   判据仍是 marks 里 fx4 getuid=0，或 /proc/<pid>/status 的 Uid: 0 0 0 0。

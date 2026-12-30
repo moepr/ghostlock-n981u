@@ -75401,3 +75401,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - p93 重跑：无 oops、整机挂死（KP1975 fault=none, pc=smp_call_function_single）。
 - 同一 binary/配置出现三种结局：精确命中（KP1972/1973）、章未落地 oops（KP1974）、无 oops 挂死（KP1975）。
 - 结论：盖章落地是概率事件；必须先做到"落地可观测"再谈靶点选择。
+
+## round 1224（A579）★
+- 找到盖章被冲掉的真因：我自己在 setsockopt 之后又发了 pselect/mark（同一段内核栈）。
+- 关掉后 KP1975 栈里 waiter+0x38 = 我们的 lk（ffffff8035c8bc88）⇒ 盖章落地被证实。
+- 写指令 rb_erase_cached+0x80 出现在调用栈 ⇒ 写已执行；随后静默挂死（无新 KP）。
+- 新卡点：写之后链不返回 ⇒ main 回不到用户态，getuid 取证跑不到。下一步让写后能返回。
