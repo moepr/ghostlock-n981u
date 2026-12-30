@@ -74889,3 +74889,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - pselect 紧凑载体 p24 首次运行 → BUG_ON at rtmutex_common.h:60（rt_mutex_top_waiter 一致性断言）。
 - 意义：不再是被垃圾指针打死，说明喷涂落在 waiter 附近且结构被读到。
 - 下一步：打印 bits/waiter/lk 实测值；用 leftmost=0 分支对照。
+
+## round 1146 小结
+- 载体：MCAST_MSFILTER 首次 ret=0（ioctl 取 ifindex=9 + 先 join 同组）；但栈拷贝仅 144B。
+- 新载体：pselect 紧凑布局（CLEAN_PS，waiter@bits+0x08 / mirror@bits+0x58，120B 内全可控）。
+- 崩点演进：野指针(SIGSEGV on 0063bd…) → BUG_ON(rtmutex_common.h:60)，leftmost=0 无效。
+- 重要基础设施问题：vmlinux.fidelity 与设备内核不同源（同一地址在本地是 remove_waiter），
+  本地符号偏移不能直接套设备；后续需用设备 /proc/kallsyms 或实测 pi_blocked_on 校准。
