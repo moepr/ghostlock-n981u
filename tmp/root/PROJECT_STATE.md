@@ -74860,3 +74860,7 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 ## round 1132（A450）
 - 栈基泄漏确认改为 8 轮采样 + 只收 16KB 对齐 + 众数≥2；失败则 mark("stack-unreliable") 并拒绝喷涂。
 - p12 = 45a6d9df…；设备离线。
+
+## round 1139
+- 设备仍离线（>2h，ARP INCOMPLETE）。
+- 交付 tmp/root/HANDOFF-2026-12-30-1340.md：判据状态、五道关卡、CLEAN1 布局、三阶段脚本流程、全部实测偏移。
