@@ -5637,3 +5637,21 @@ KP1866: Unable to handle kernel NULL pointer dereference at virtual address 0000
 ⇒ 而受控区 120B = waiter(80) + mirror(40) 已经占满，**放不下 X**（X 至少 0x50B）
 ⇒ 这是 pselect 载体的终局：requeue 需要 X，X 需要空间，空间不存在
 ```
+
+## A427–A428（round 1110）MCAST 全假树已就位；但自造 PI 环会真死锁（不是 EDEADLK）
+```
+A427 代码改动（MCAST 路径，G12_CLEAN1 分支内的完整假树）：
+  X.prio: 50 → 默认 200（可 G12_MC_XPRIO 覆盖）  ⇒ less(waiter110, X200)=true ⇒ requeue=1 ⇒ 写发生
+  mirror.owner: g_task → 默认 0（G12_MC_OWNER_TASK 可恢复）⇒ 避免 [11] 解引用 0x18
+  布局（既有）：lock@buf+0x00(root/leftmost=X@+0x30, owner)、waiter@buf+0x80、family@buf+0x88=waiter+0x08
+
+A428 ★ 造 PI 环的后果：软锁死 + watchdog，而不是 -EDEADLK
+  原始输出（KP1870）：
+    [246.258174] softdog: Initiating panic
+    [246.258182] Kernel panic - not syncing: Software Watchdog Timer expired 100s
+    glfZ: 9046  el0_svc_handler+0x6c/0x90 / el0_svc+0x8/0x280  （246 秒时仍卡在 syscall 里）
+    rcu: INFO: rcu_sched detected stalls on CPUs/tasks
+  ⇒ 我们的环（T1 持 L 并阻塞在 W 持有的 Bf，同时 W 在 L2 等 requeue 到 L）把内核真的锁住了
+  ⇒ 参考实现能拿到 -EDEADLK，是因为环只在 requeue 的 chainwalk 内瞬时成立；我们把它做成了持久态
+  ⇒ 结论：不要用 G12_T1_BF 长期维持环；requeue 要的是「成功」(rq1=0)，写由 [7] 的 dequeue 触发
+```

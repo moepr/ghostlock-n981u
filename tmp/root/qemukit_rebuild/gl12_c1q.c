@@ -2379,12 +2379,12 @@ static void stamp_waiter(void)
         *(uint64_t *)(buf + 0x00) = 0;          /* wait_lock            */
         *(uint64_t *)(buf + 0x10) = _Xa;        /* waiters.rb_root      */
         *(uint64_t *)(buf + 0x18) = _Xa;        /* waiters.rb_leftmost  */
-        *(uint64_t *)(buf + 0x20) = g_task;     /* owner = main \u7684 task */
+        *(uint64_t *)(buf + 0x20) = getenv("G12_MC_OWNER_TASK") ? g_task : 0;   /* A427: mirror 无 owner */
         *(uint64_t *)(buf + 0x30) = 0;          /* X.tree_entry.pc      */
         *(uint64_t *)(buf + 0x38) = 0;          /* X.rb_right           */
         *(uint64_t *)(buf + 0x40) = 0;          /* X.rb_left            */
         *(uint64_t *)(buf + 0x68) = _lk;        /* X.lock               */
-        *(uint32_t *)(buf + 0x70) = 50;         /* X.prio               */
+        *(uint32_t *)(buf + 0x70) = (uint32_t)(getenv("G12_MC_XPRIO") ? (int)strtol(getenv("G12_MC_XPRIO"), NULL, 0) : 200);   /* ★A427: X.prio > waiter(110) ⇒ requeue=1（写发生） */
         *(uint64_t *)(buf + 0x80) = g_pc;       /* waiter.tree.pc       */
         *(uint64_t *)(buf + 0x88) = g_right;    /* waiter.tree.rb_right */
         *(uint64_t *)(buf + 0x90) = 0;          /* waiter.tree.rb_left  */

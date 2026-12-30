@@ -74782,3 +74782,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 0x48 = rt_mutex_waiter.deadline ⇒ 证明崩点是 rt_mutex_waiter_less(waiter, top_waiter=NULL)，
   即 mirror 的 leftmost 必须指向可读假节点 X，且 X->lock 必须等于 mirror。
 - 受控区 120B 已被 waiter+mirror 占满，无法容纳 X ⇒ **pselect 载体终局**，必须换 MCAST 264B。
+
+## round 1110（A427–A428）
+- MCAST 全假树两处修正：X.prio 默认 200（使 requeue=1 让写发生）、mirror.owner 默认 0（躲 [11]）。
+- ★ 自造持久 PI 环 ⇒ 内核真死锁 ⇒ softdog 100s 后 panic（不是 -EDEADLK）。不要再维持 G12_T1_BF。
+- 下一轮：MCAST 假树 + 不造环（rq1=0 成功）+ 绝对 timeout ⇒ 期望 dequeue 写成功且 enqueue 插到 X 子树不崩。
