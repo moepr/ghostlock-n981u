@@ -7689,3 +7689,18 @@ p57 = a23e98c133b124c294f43b8fab9cbaf1（G12_PS_RIGHT_ABS / G12_PS_LEFT_ABS）
    只加 G12_PS_RIGHT_ABS=0xdead0001（不动 LEFT），并且连跑两次确认可重复；
    若仍不进内核，则问题在"加了 env 后喷涂时序变化"，应改成"先跑通再改字段"的两阶段法：
    阶段1 固定时间窗复现 A538 的 KP1933；阶段2 同一 boot 内改用哨兵值再触发。
+
+## A540（round 1201）RIGHT 哨兵两轮都空跑：喷涂落地是概率事件（约 1/3）
+```
+p57 = a23e98c1，配置 = A538 成功配置 + 仅加 G12_PS_RIGHT_ABS=0xdead0001（LEFT 未设）
+第 1 次（19:06）：stage7 CRASH；marks 停在 rq1（无 stamp-pre/ps）
+   KP1937：pc=_raw_spin_trylock+0x1c，fault=1bd3cd3d05c28500（垃圾）⇒ 链打到未喷涂的旧 waiter
+   dead0001 / 300000011 / deadc0d6 全 0 次
+第 2 次（19:12）：stage7 CRASH；marks 空，且设备重启后**无新 KP**
+⇒ 两轮都没进入"喷涂已落地"的状态，因此"写是否落地"仍无法判定。
+⇒ 统计（近期同类）：A538 成功 1 次；此后 p57×3、p56×2 全为空跑 ⇒ **喷涂落地率约 1/3~1/4**，
+   与配置无关，是时序竞争（W 线程必须在触发前跑到 stamp_waiter）。
+★ 本轮新增诊断（p58 = 见下）：在 w_thr 的 waitv(&g_stamp_go) 之后、stamp_waiter() 之前
+   加 mark("w-pre-stamp")。喷涂之后禁止再有任何 syscall（mark 就是 open/write/fsync 会覆盖喷涂区），
+   所以只能标"之前"。下次空跑时若看到 w-pre-stamp 而无 ps ⇒ W 已到喷涂点但 stamp 内部早退；
+   若连 w-pre-stamp 都没有 ⇒ W 卡在 waitv 之前（requeue 舞步没把它唤醒）。

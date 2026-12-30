@@ -2987,6 +2987,7 @@ static void *w_thr(void *a)
 
     /* no syscall between the requeue and the deliberate stack write */
     waitv(&g_stamp_go);
+    mark("w-pre-stamp");      /* ★A540: 定位 W 是否走到喷涂点（喷涂后不能再有 syscall，故只标记之前） */
     stamp_waiter();
     if (getenv("G12_STAMP_FX1") || getenv("G12_STAMP_FX4") || getenv("G12_CLEAN1")) {   /* ★A460: CLEAN1 也必须喷涂后纯自旋，否则 pause() 的调度器帧会覆盖喷涂区 */
         g_w_stamped = 1; __sync_synchronize();
