@@ -75316,3 +75316,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - W 线程 park 改为 futex 阻塞（p71=4130a60d），降低 watchdog 风险。
 - 手工后台启动后 6 秒 pidof=none、随即 device offline ⇒ 外部 uid 验证未完成。
 - 下一轮按固定流程（不套 timeout）重做，并以 /proc/<pid>/status 的 Uid 行作为判据 B。
+
+## round 1213（A564）
+- 厘清 +0x80 写原语约束：写入值恒等于 parent_color、parent=值&~3；
+  parent 指向喷涂区内合法节点时后续只有一次无害写并 ret（不崩）。
+- 但把 task->cred 指到假 cred 后设备立刻失联 ⇒ 剩余风险在假 cred 的 security/user_ns 字段为 0。
+- 下一轮：或补假 cred 字段（security 自指），或回到"写 0"路线（需 cred 地址）。

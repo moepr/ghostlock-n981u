@@ -8137,3 +8137,29 @@ p71 = 4130a60d4d9349a58ff278eb173cd8af
    3) sleep 5 → pidof glfZ → grep '^Uid' /proc/<pid>/status
    4) 判据 B：该行出现 `Uid: 0 0 0 0`
    5) 若 pid 不存在但设备存活 → 看 /sdcard/gl_marks.txt 与最新 KP 判断是崩了还是被 DEFEX 杀了
+
+## A564（round 1213）★ 640 把 +0x80 这条写原语的真实约束厘清（含"返回值必然等于 parent"）
+```
+设备 rb_erase_cached 相关片段（0xffffff800996fb14 起）：
+  ldr  x10,[x0]        ← node->__rb_parent_color（= 我们写在 parent 槽的值）
+  ands x9,x10,#~3      ← x9 = parent
+  str  x10,[x8]        ← **写**：把 x10 存到 [x8]（x8 = 我们的 WADDR）
+  b.eq +0x128          ← parent==0 ⇒ 走安全路径
+  ldr  x10,[x9,#16]    ← parent->rb_left
+  cmp  x10, x0
+  b.eq +0x130
+  str  x8,[x9,#8]      ← parent->rb_right = x8（写到自己控制的节点里，无害）
+  ret                  ← **正常返回**
+⇒ 两条重要结论：
+   (1) **写入值恒等于 parent_color**，而 parent = 该值 & ~3 ⇒ 想写 0 就必须让 parent=0（安全路径），
+       想写指针就必然让 parent 非 0（必须指向一个"合法节点"才不崩）；
+   (2) 若 parent 指向我们喷涂的内核栈（映射、内容可控、且 [parent+0x10] != node），
+       则后续只做一次无害的 `str x8,[parent+8]` 然后 **ret** —— 不会崩。
+★ 因此"把 task->cred 指到假 cred"这条路在机制上是成立的（parent = 假 cred 地址，位于喷涂区），
+   本轮实测却立刻失联 ⇒ 剩余风险集中在**假 cred 的内容**：
+   cred->security（+0x78）为 0、user_ns（+0x??）为 0 ⇒ SELinux/DEFEX 在读 uid 之前的检查里就可能炸。
+★ 下一步（A565）：两条都比现在稳：
+   (a) **"写 0"路线**（parent=0 安全路径）：需要 cred 地址 ⇒ 仍卡在 leak_cred() 失败；
+   (b) **假 cred 补字段**：把 security 槽填成 orig_cred->security —— 但我们拿不到 orig_cred；
+       退而求其次：把假 cred 放在**喷涂区内、并把 +0x78 也填上同一个栈地址**（自己指向自己），
+       让 SELinux 的 security 解引用落在映射区里，可能能通过也可能崩，值得试一次。
