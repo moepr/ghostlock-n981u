@@ -75574,3 +75574,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - PIW_EMPTY（p119=4c7c7be8）未能消除 fault=0x8（KP2049）。
 - 提出关键怀疑：LM_WAITER=1 可能让 erase 走 +0x64 分支而跳过 +0x80 的 store；
   下一轮用"未映射目标 + LM_WAITER"的决定性实验来验证写到底有没有发生。
+
+## round 1252（A610）
+- 按用户要求联网检索并固化：公开实现用「task->cred = init_cred」而非伪造 cred；
+  right=0 的硬规则；requeue 判据与 BUG_ON；stamp-loss 属概率事件（跨 boot 重试）。
+- 新增 G12_CREDHACK=<addr>（p120=a734e988）：target=g_task+0x7f8/0x7f0，value=init_cred。
+- 两次实测均 stamp-loss（KP fault=垃圾、WnR=0、pc=rb_erase_cached+0x20），还没到写。
+- 目标文件已追加检索要求（每轮至少检索一次）。

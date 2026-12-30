@@ -9343,3 +9343,58 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
      G12_HIJ_TGT_ABS=0xdead0000 G12_HIJ_VAL_ABS=0
    · 若 KP 是 fault=0xdead0000 且 pc=rb_erase_cached+0x80 ⇒ 写发生了（LM_WAITER 不挡 store）
    · 若 KP 是别的 ⇒ 写没发生，说明 LM_WAITER 与"写"互斥，必须换一条不靠 LM_WAITER 的活路
+
+## A610（round 1252）★ 联网检索（用户要求）：公开实现给出的关键规则
+来源：
+· CVE 记录 https://cve.org/CVERecord?id=CVE-2026-43499
+· 荣耀 HLK-AL00 实现 https://github.com/xiaobright/ghostlock-hlk-al00 （docs/EXPLOIT.md）
+· iQOO Neo7 移植笔记 https://github.com/yue546/iqoo-neo7-ghostlock-43499 （docs/原理与移植笔记.md）
+
+```
+【1】★★ 提权不伪造 cred，直接写 init_cred（两份实现一致）
+   荣耀：7. gidfix 前一步 —— `real_cred(+0x9F0)/cred(+0x9F8) = init_cred`
+        且**事后必须用 leaf-zero 把 init_cred+8 恢复为 0**（"副作用会弄脏 init_cred.gid/suid"）
+   iQOO：`*(task+0x780) := init_cred` → anchor getuid()==0；并注明"anchor 不能直接 commit_creds（BUG_ON）"
+   ⇒ 我们一直伪造整个 cred（uid=0 但 security=NULL）是自找麻烦；
+     写 init_cred 后 cred->security 是合法指针，SELinux 不会再因 NULL 打死 mark()。
+
+【2】★★ 写原语的三变体与硬规则（荣耀 §6）
+   | 变体      | 写            | 副作用        |
+   | right     | [pc+8] = right| [right] = pc  |
+   | leaf-zero | [pc+8] = 0    | 无            |
+   | left      | node->left=pc | [left] = pc   |
+   · "right≠0 只能用于**从未插入过 waiter 的 fresh 锁**；复用锁必须 right=0"
+   · 我们始终 right=0 ✓（与 KP2035 的落地事实一致）
+
+【3】★ chain 的分支与 requeue（荣耀 §5）
+   · 判据 `[3'] W->prio != F->prio`；requeue 在 +0x2b0；`BUG_ON(leftmost->lock == lock)`；
+     owner 路径 [11] → rt_mutex_setprio(owner, W->task)
+   · 与我们 A605/A608 的反汇编读数一致（BON_ON 就是 +0x7f4 的 brk）
+
+【4】★★ stamp-loss 是**概率事件**，公开实现也是跨 boot 重试
+   原文：「盖章后的 waiter 若在 syscall 退出路径被内核栈帧覆盖（__schedule / do_notify_resume），
+        W->lock 被写坏，walk 会 panic：+0x140（trylock 读坏 lock）/ +0x30c（在已用锁上重插）」
+        「缓解：盖章后用户态自旋 park、独占 CPU2、触发器放 CPU0；失败视为概率事件，跨 boot 重试；
+          panic_on_oops=1 会自动重启」
+   ⇒ 我们看到的 rb_erase_cached+0x20（垃圾树）就是这类 stamp-loss；
+     **不该把它当成"我们的树逻辑错了"**。本轮 3 次 credhack 全属此类（WnR=0、fault=垃圾）。
+
+【5】★ 他们的 stamp 几何与我们不同，但结构一致
+   荣耀：setsockopt(SOL_IP, 43 MCAST_BLOCK_SOURCE, g_stamp, 0x108)，stamp 内
+        pc +0x78 / right +0x80 / left +0x88 / task +0xA8 / lock +0xB0 / prio +0xB8
+   我们：pc +0x80 / right +0x88 / left +0x90 / task +0xB0 / lock +0xB8 / prio +0xC0（整体 +8B，因 buf=waiter−0x80 vs −0x78）
+
+【6】★ 其他可复用的思路（后续若需要）
+   · SELinux permissive：改 policydb.permissive_map 指向 fake ebitmap（按 type value 置位），
+     不改 selinux_state；应用域仍 enforcing。
+   · `pid=0`（task+0x830）让 prepare_creds 走 HKIP 的 pid==0 放行。
+   · anchor 线程/进程做载体，避免直接对自己 commit_creds。
+
+★ 本轮实现与实测（p120 = a734e988，新增 G12_CREDHACK=<addr>）
+   target = g_task+0x7f8(或 0x7f0)，value = init_cred(0xffffff800a4e50d0)
+   两次设备跑都崩，KP 全为 rb_erase_cached+0x20、fault=垃圾、WnR=0
+   ⇒ 都属于 stamp-loss，还没到"写"那一步；需要继续刷样本以提高落地概率。
+★ 下一轮（A611）：
+   ① 继续刷 credhack 样本（因为这是唯一"写完即 root 且 SELinux 不再崩"的路径）；
+   ② 若 init_cred 页为只读导致副作用 fault，就退回 fake-cred，但把 fake cred 放到
+      buf+0x00（让 security@+0x78 落在 264B 窗口内）并给它一个 fake tss（sid=1）。
