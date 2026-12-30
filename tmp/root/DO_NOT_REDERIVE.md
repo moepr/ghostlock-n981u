@@ -7468,3 +7468,32 @@ p53 = 1220f79d31c3e9e47ed3374542681c1d（新增 G12_PS_LK_INITPI=1：lk = g_text
       需要先离线确认 init_task 在 g_text 里的偏移（OFF_INIT_TASK 是否可靠）；不可靠就换 task->pi_lock
       （本进程的 pi_lock，地址由 g_task 算出，而 g_task 是活的指针，比栈基可靠）。
   (2) 若 (1) 不行，改用 g_task+0x8c8 做假锁，并把 waiter->lock 写成它，看是否进 erase。
+
+## A530（round 1195）★ /proc/<tid>/syscall 的 sp 是**用户态** sp，不能当内核栈基
+```
+启用 G12_PROC_LEAK=1 G12_PROC_BASE=1（A347 注释声称"第 8 个字段是内核 sp"）后实机 marks：
+  proc-leak sp=71906ab7d0 base=71906a8000
+  stamp-pre … sb=0x71906a8000 …
+  ps bits=71906abc60 waiter=71906abc68 lk=71906abc70 tgt=deadc0de ret=81
+⇒ base=0x71906a8000 是**用户地址空间**（0x71…），不是 0xffffff80… 的内核栈
+⇒ 结论：/proc/<tid>/syscall 打印的 sp/pc 来自 pt_regs 的**用户**寄存器，
+   **不能**用来推内核栈基。A347 的注释错误，此路作废（已把 G12_PROC_BASE 从 ENVS 移除）。
+该轮设备照例崩（U1=none），因为所有按该基址算出的指针都落在用户地址空间。
+
+## A530b（round 1195）回溯：为什么 KP1924 的"毒值落点"不能用来验证栈基
+```
+毒值是我们写进用户缓冲区的**数据**，内核把它拷贝到自己的 stack_fds（地址由内核决定），
+所以"毒值出现在 sb+0x3c68"只证明拷贝落点，**不能证明 marks 的 sb 可信**。
+真正能验证 sb 的是"我们算出的指针值是否指向映射内存"：
+  - KP1927：x21=0x6e(=110) ⇒ 链把我们写在 fs+0x48 的 prio 当成了 lock ⇒ 说明 fs+0x40 的 lk 没被读到
+  - KP1928：trylock 对我们算出的 lk 报 FSC=0x06（未映射）⇒ sb 不可信
+⇒ 所以下一步必须先拿到**可信的内核栈基**，否则 lk/waiter 的绝对值永远是错的。
+★ 候选（A531）：
+  (1) 用 perf 采样 + G12_LEAK_VERIFY 的多数票（已有实现，line ~2710 的 best）并核对 16K 对齐；
+  (2) 直接绕开"需要 sb"：把 lk 指向内核里必然映射的真锁，并把 pi_blocked_on 伪造到
+      **同一块内核内存**上——但那需要能写内核内存（正是我们要拿的能力），暂不可行；
+  (3) 用 /proc/<tid>/stat 的 startstack（用户栈）+ 已知 kernel-stack 偏移无关，不可行。
+  (4) 最实际：利用 KP 里 **X25（pi_blocked_on 的实际值）** 反推 sb —— 每崩一次就能校准一次：
+      已知 waiter = stack_fds+0x08 且 stack_fds = sb+0x3c60 ⇒ sb = X25 - 0x3c68。
+      用上一轮的 KP 计算本轮 sb，再用它跑，就能闭环收敛（需要设备重启后 sb 不变——栈地址在
+      同一 boot 内对同一线程是稳定的，重启后会变，所以必须"同 boot 内两阶段"）。

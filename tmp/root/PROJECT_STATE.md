@@ -75157,3 +75157,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - "左移 8 字节"是错的，已撤销（G12_WAITER_REL 从 ENVS 移除）。
 - KP1928：trylock 对我们算出的假锁地址报页表未映射 ⇒ 栈基泄漏可能指向已释放栈。
 - p53（假锁=init_task.pi_lock）：ALIVE、trig-loop 完成、comm 未变 ⇒ 不崩但也没写入。
+
+## round 1195（A530/A530b）
+- /proc/<tid>/syscall 的 sp 是用户态 sp（实测 base=0x71906a8000），A347 注释错误，G12_PROC_BASE 已停用。
+- 毒值落点只证明内核拷贝位置，不能验证 sb 可信；真正判据是"我们算的指针是否映射"。
+- 下一步 A531：用 KP 的 X25 反推 sb = X25 − 0x3c68，在同一 boot 内做两阶段（先取 X25，再据此喷涂）。
