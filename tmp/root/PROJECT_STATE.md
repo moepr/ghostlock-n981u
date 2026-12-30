@@ -75289,3 +75289,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - TRIPLE+活堆假锁+RIGHT 哨兵：走完不崩、comm 不变 ⇒ 链根本没到 rb_erase（连子节点解引用都没发生）。
 - 问题重新定性为"链在 erase 之前返回"，候选 +0x144(pi_waiters 空)/+0x284(lock 不符)/+0x2f8(leftmost)。
 - 下一步：用不同哨兵定位返回点，并扫 prio 110/139 翻转 w28。
+
+## round 1210（A558）★★★
+- 真因：T2 在 M2 上超时退出 ⇒ W->pi_waiters 为空 ⇒ 链在 +0x144 直接返回（"走完不崩"之谜解开）。
+- G12_T2_FOREVER=1 后 KP1950：pc=rb_erase_cached+0x80、lr=+0x330，fault=0x6e(我们的 prio) ⇒ 真正进了 erase。
+- p67（NO_PRIO 不写 prio）反而 ALIVE ⇒ prio 写入虽污染树字段但也是进 erase 的必要条件，需扫值厘清。

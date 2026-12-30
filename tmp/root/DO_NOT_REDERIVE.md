@@ -8038,3 +8038,27 @@ p64 + G12_PS_RIGHT_ABS=0xdead0001，实机 marks（完整到 park-forever）：
    或改用"可观测的副作用"：把 pi_waiters/rb_root 相关的三个字段分别写成不同哨兵，
    看哪一个哨兵导致崩溃模式变化；同时把 prio 扫 110/139 两个值（w28 翻转）。
    本轮已把 A549~A557 的全部结论按时间顺序整理进 DO_NOT_REDERIVE.md（A1..A557）。
+
+## A558（round 1210）★★★ 找到"链在 erase 之前返回"的真因：pi_waiters 为空 —— T2 在 M2 上超时退出
+```
+证据链：
+ 代码注释（gl12_c1q.c:4259）："[+] T2 left M2 wait, ret=%d (%s) -> W's pi_waiters empty"
+ 设备反汇编 ch.s：
+   +140  ldr x8,[x19,#2272]    ← task->pi_waiters.rb_root.rb_node
+   +144  cbz x8, +0x710        ← **为空就直接返回**（+0x710: mov w20,wzr; bl unlock_irq; 返回）
+ 默认行为：T2 用 lock_pi_to(&M2, T2_TIMEOUT_MS) —— **会超时退出** ⇒ W 的 pi_waiters 变空
+ ⇒ 这就解释了 A557 里"走完不崩、comm 不变"：链在 +0x144 就返回了，根本没到 erase。
+修复（G12_T2_FOREVER=1 ⇒ T2 用 lock_pi(&M2) 永久阻塞）后的实测：
+ KP1950（p64 + T2_FOREVER=1）：
+   pc  = **rb_erase_cached+0x80/0x3f8**      ← 第一次进到 erase 函数内部这么深
+   lr  = rt_mutex_adjust_prio_chain+0x330    ← +0x32c 的 bl rb_erase_cached 返回地址
+   fault = 0x6e = 110 = 我们的 prio           ← 树字段被 prio 占了
+ ⇒ **链真正走到 erase 了** ✓✓（A558 的核心结论）
+后续尝试（p67 = 398e670f，G12_PS_NO_PRIO=1 不写 prio）：
+   ALIVE（无崩、comm 不变）⇒ 不写 prio 反而不进 erase
+ ⇒ 说明 prio 那次写入虽然污染了树字段，却也是"让链走到 erase"的必要条件之一
+   （可能是 w28 之外还有别的 prio 相关判据），需要单独厘清。
+★ 下一步（A559）：在 T2_FOREVER=1 的前提下扫 prio 值（110/120/139/0），
+   找出"走进 erase 且 fault 落在树字段"的最小集合，再决定把树字段换成受控哨兵。
+   注意：现在 fault=0x6e 说明**我们已经在控制树字段了**（只是控制成了 prio 的值），
+   离"控制成任意地址"只差把它换成 target。

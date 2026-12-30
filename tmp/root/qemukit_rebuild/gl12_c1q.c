@@ -2531,7 +2531,10 @@ static void stamp_waiter(void)
         *(uint64_t *)(fw + (_tri ? 0x40 : (_sw ? 0x48 : 0x40))) = getenv("G12_PS_LK_SENTINEL")   /* ★A503: 路径哨兵 */
             ? (uint64_t)strtoull(getenv("G12_PS_LK_SENTINEL"), NULL, 0)
             : lk;   /* waiter.lock = mirror */
-        *(uint32_t *)(fw + (_tri ? 0x20 : (_sw ? 0x40 : 0x48))) = (uint32_t)(getenv("G12_PS_PRIO") ? atoi(getenv("G12_PS_PRIO")) : 120);
+        /* ★A558: prio 会随漂移落进树字段（KP1950 fault=0x6e 即此）。默认改为不写 prio：
+         * 留 0 与 task->prio(139) 不等 ⇒ w28 仍为 1，路径不变，但不再污染树。 */
+        if (!getenv("G12_PS_NO_PRIO"))
+            *(uint32_t *)(fw + (_tri ? 0x20 : (_sw ? 0x40 : 0x48))) = (uint32_t)(getenv("G12_PS_PRIO") ? atoi(getenv("G12_PS_PRIO")) : 120);
         /* ★A511: 必须等于 task->prio（普通进程 120），否则 +0x174 的 b.ne 会绕过 +0x198 的 w28 清零 ⇒ 必 BUG */
         *(uint64_t *)(fw + 0x50) = getenv("G12_PS_DL")
             ? (uint64_t)strtoull(getenv("G12_PS_DL"), NULL, 0)
