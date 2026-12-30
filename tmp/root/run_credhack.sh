@@ -4,7 +4,7 @@
 cd "$(dirname "$0")/../.." || exit 1
 MAX=${1:-200}; DEV=192.168.31.142:5555
 MINUP=${MINUP:-130}   # ★A611b: 三星经验——开机 <120s 时写窗口关闭(ret=0)，必须等够 boot quiet window
-BIN=tmp/root/bin/glf.p125; EXP=0346c1626942034b94eae2f2b95fa050
+BIN=tmp/root/bin/glf.p126; EXP=467a9c3ed3e2a57aff126619ce4d2193
 LOG=tmp/root/credhack_attempts.log
 BASE="$(grep -oP 'ENVS="\K[^"]+' tmp/root/stage7.sh | tr ' ' '\n' | grep -vE '^G12_(T2_DELAY|CREDHIJACK|OWNER_TASK|LM_WAITER)' | tr '\n' ' ')"
 E="$BASE G12_T2_DELAY=500 G12_FAKE_CRED_LOW=1 G12_LEAK_IN_W=1 G12_TASK_FROM_CUR=1 G12_LM_WAITER=1 G12_CRED_REAL=1 G12_MMAP_EV=1"

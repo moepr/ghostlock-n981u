@@ -75630,3 +75630,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 纠正证据通道：/sdcard/gl_marks.txt 属主 root、shell 写不进 ⇒ 读到过旧内容；改用 /data/local/tmp/gl12.log。
 - 设备实测（p125，uptime 133s）：trig-verify uid=2000 + fv-done + Uid 2000，设备存活 ⇒ 链干净返回但未提权。
 - 刷样本切到 p125 + FAKE_CRED_LOW + LEAK_IN_W，并记录 gl12.log。
+
+## round 1260（A619）
+- 定位 r1-failed 原因：LEAK_IN_W 放在 w_thr 开头拖慢 R1；移到 R1 之后、盖章之前（p126=467a9c3e）。
+- 首次跑通完整样本：rq1=-35 + fakecredlow 生效 + trig-ret=0 + 链干净返回 + 设备存活，uid 仍 2000。
+- 目标 task = 0xffffffc1c653ce80（g_task+0x7f8），与泄漏的 g_cur 不一致 ⇒ 目标身份仍待确认。
+- 刷样本已切 p126，常驻。

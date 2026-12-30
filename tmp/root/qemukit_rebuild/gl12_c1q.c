@@ -3224,17 +3224,6 @@ static void *w_thr(void *a)
         } else mark("sb-abs rejected(not 16K aligned)");
     }
     pin_cpu(getenv("G12_W_CPU") ? atoi(getenv("G12_W_CPU")) : 4);
-    /* ★A615: 链走的是**本线程**的 pi_blocked_on（main 对 g_tid_w 调 sched_setattr），
-     * 所以 victim task 必须是 W 自己。在主线程泄漏 current 拿到的是主线程的 task，
-     * 两者可能不是同一个 ⇒ 在这里泄漏，让 g_cur = W 的 task。 */
-    if (getenv("G12_LEAK_IN_W")) {
-        int ok = 0;
-        if (!ok) ok = leak_current_v4();
-        if (!ok) ok = leak_current_v2();
-        if (!ok) ok = leak_current();
-        { char _m[128]; snprintf(_m, sizeof _m, "w-leak ok=%d gcur=%llx", ok,
-            (unsigned long long)g_cur); mark(_m); }
-    }
     if (!getenv("G12_SKIP_LEAK") && !getenv("G12_SB_ABS")) {
         if (getenv("G12_LEAK_VERIFY")) leak_own_stack_verify();   /* ★A330: 双次一致才采用 */
         else leak_own_stack();
@@ -3427,6 +3416,15 @@ static void *w_thr(void *a)
 
     /* no syscall between the requeue and the deliberate stack write */
     waitv(&g_stamp_go);
+    /* ★A619: 泄漏放在 R1 之后、盖章之前 —— 放在线程开头会拖慢 R1 导致 r1-failed。*/
+    if (getenv("G12_LEAK_IN_W")) {
+        int ok = 0;
+        if (!ok) ok = leak_current_v4();
+        if (!ok) ok = leak_current_v2();
+        if (!ok) ok = leak_current();
+        { char _m[128]; snprintf(_m, sizeof _m, "w-leak(late) ok=%d gcur=%llx", ok,
+            (unsigned long long)g_cur); mark(_m); }
+    }
     if (getenv("G12_PRE_STAMP_MARK")) mark("w-pre-stamp");   /* ★A556: 默认关闭——它会改变喷涂前的栈/syscall 序列 */
     stamp_waiter();
     if (getenv("G12_STAMP_FX1") || getenv("G12_STAMP_FX4") || getenv("G12_CLEAN1")) {   /* ★A460: CLEAN1 也必须喷涂后纯自旋，否则 pause() 的调度器帧会覆盖喷涂区 */

@@ -9625,3 +9625,27 @@ KP2056  fault = 0000000051ad0017
    ⇒ 由于 /sdcard marks 是脏的，无法确认 fakecredlow 块是否执行；下一轮用 gl12.log 判定。
 
 【3】刷样本已切到 p125 + FAKE_CRED_LOW + LEAK_IN_W，并开始记录 gl12.log 尾部
+
+## A619（round 1260）★★ 跑通"R1 成功 + fakecredlow 生效 + 链干净返回"的完整样本
+```
+配置：p126 = 467a9c3e（把 G12_LEAK_IN_W 从 w_thr 开头**移到 R1 之后、盖章之前**）
+根因：放在开头时泄漏要几秒，破坏 R1 时序 ⇒ "r1-failed"，根本到不了盖章（旧 p125 就是这样）。
+
+实测（uptime 221s，原始 gl12.log）：
+  rq1=-35 w_ret=0 w_retd=0 dt0=956 dtw=251          ← R1 成功（EDEADLK）
+  w-leak(late) ok=0 gcur=ffffffc190aace88
+  stamp-pre off=0x80 lock=... sb=ffffff8022e30000 D=3a8 W=328
+  fakecredlow cred=ffffff8022e33c60 tss=ffffff8022e33d50 tgt=ffffffc1c653d678
+  trig-thread-start / trig-verify uid=2000 / trig-ret=0 errno=0 done=1
+  w-verify getuid=2000 / fv-first=2000 / Uid: 2000 2000 2000 2000 / fv-done nohit
+  设备存活
+⇒ 几何自证：buf = sb+0x3c60 = 0xffffff8022e33c60 = cred（假 cred 在 buf 起点）✓
+⇒ 写入目标 = g_task+0x7f8 ⇒ g_task = 0xffffffc1c653ce80
+⇒ 本次链**干净返回**（trig-ret=0），但 uid 未变 ⇒ 两种可能：
+   ① 没落地（落地率约 1/3）；
+   ② 落地了，但 g_task 不是本进程的 task。
+
+★ 这套配置的价值：**不崩、可反复跑**（每次 ~30s），可以堆样本。
+★ 下一轮（A620）：连续刷这套配置，抓"落地"的样本：
+   · 若出现 uid=0 ⇒ 成立；
+   · 若出现 fault=<g_task 附近地址> ⇒ 说明落地了但目标不是我们（再修 g_task 来源）。
