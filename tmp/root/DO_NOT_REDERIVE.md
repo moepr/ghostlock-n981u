@@ -5941,3 +5941,21 @@ KP1880 真实死因：
 ⇒ 参考实现安全的原因：owner 指向 idle（init_task，恒在运行）⇒ pi 操作落在空树/无害对象上
 ⇒ 修正方向：owner 必须指向 idle task（不是任何用户态 task）
 ```
+
+## A446–A447（round 1129–1130）栈基泄漏有多个覆盖点，实测出现非 16KB 对齐值
+```
+本次 marks（真机）：
+  stamp-pre off=0x80 lock=0xffffff8037d28100 **sb=0xffffff8037d2800**
+  历史正常：sb=0xffffff802926000 / 0xffffff8014b3000（均 16KB 对齐）
+矛盾点：候选值来自 `b = sp & ~0x3fff` ⇒ **天然 16KB 对齐**
+⇒ 说明 sb 被后续代码覆盖。grep 到的覆盖点：
+  2550 g_stack_base = best;              （对齐 ✓）
+  2584 g_stack_base = 0;                 （清零）
+  2590 if (same) g_stack_base = prev;    （★ 可疑：prev 可能不对齐）
+  3076 g_stack_base = 0;
+  3089 g_stack_base = 0x4000;            （"满足非零判据但不参与寻址"）
+  3188 G12_PROC_BASE 覆盖               （本次未设）
+⇒ 结论：非对齐值最可能来自 2590 的 prev 分支（或 2584/3076 后续被别处填回）
+⇒ 下轮：修 2590 —— 确认分支必须先校验 prev 的 16KB 对齐；并对 3089 的 0x4000 兜底值
+   在"用它喷涂"的路径上直接拒绝（当前它只是骗过判据，实际喷到 0x4000 附近 ⇒ 必崩）
+```
