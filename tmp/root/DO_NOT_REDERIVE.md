@@ -5999,3 +5999,15 @@ KP1880 真实死因：
 ⇒ 与 A449 的 stamp 保险配合：不可信就不喷，避免用错位地址崩设备白吃 10 分钟重启窗口
 二进制 /tmp/root/bin/glf.p12  md5=45a6d9dff95b15e522a3b3fdc50bbaad
 ```
+
+## A451（round 1133）分阶段验证脚本 stage1（不触发链，只验泄漏+喷涂）
+```
+动机：每次带触发跑必崩一次、要等 ~10 分钟重启；而崩溃信息里既有「泄漏错位」也有「__fput 死锁」，
+      混在一起无法区分。于是拆成两阶段：
+  stage1（本脚本）：G12_SKIP_TRIGGER=1，只跑到「栈基确认 + MCAST 喷涂」⇒ 预期设备**存活**，可反复跑
+  stage2：在 stage1 稳定后加触发，看 rq1 / fx4 getuid
+stage1 判读：
+  marks "stack-confirmed" + "mjoin r=0" + 设备 ALIVE ⇒ 泄漏与喷涂都正常
+  marks "stack-unreliable" ⇒ A450 的众数没凑够，泄漏方法仍需改进
+  CRASH ⇒ 喷涂本身就有问题（与触发无关），可立刻定位
+```
