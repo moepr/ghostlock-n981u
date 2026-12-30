@@ -74799,3 +74799,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   leftmost=X），pselect 会把 family 覆盖掉的 rb_right 重写为 0 ⇒ 理论上首次同时满足 less=true 与 enqueue 有 parent。
 - 代码：新增 xmc_spray()、FX1 的 G12_FX1_XMC 开关；二进制 /tmp/glf.p2（f2be808f…）。
 - 设备在本轮实验中离线（adb not found / 重启中），实验待复跑。
+
+## round 1115（A434）
+- 组合载体偏移自检 21/21 PASS（A433）。
+- xmc_spray 的两处 setsockopt 返回值回传到 marks（A434）；二进制 glf.p3（7c3f19ae…）。
+- 设备 192.168.31.142 连续两轮完全不可达（ping 无响应 / adb not found），需人工恢复；
+  恢复后直接 `bash tmp/root/try_m.sh`（BIN 已指向 glf.p3）。

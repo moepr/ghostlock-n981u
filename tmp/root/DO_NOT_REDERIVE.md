@@ -5725,3 +5725,13 @@ A431 ★ 根因：不能被"移动"的是 waiter，而不是 buffer 内的偏移
   X 区与 mirror 区不重叠 ✓
 ⇒ 组合载体在偏移层面自洽，A431 的"字段错位"问题不再存在（我们没有移动任何相对偏移）
 ```
+
+## A434（round 1115）xmc_spray 结果回传（设备离线期间的准备工作）
+```
+问题：A432 的 xmc_spray() 忽略两处 setsockopt 的返回值 —— 若 IP_ADD_MEMBERSHIP 失败（-EADDRNOTAVAIL=99）或
+      MCAST_MSFILTER 被拒，假节点 X 根本没落地，设备回来时会白跑一轮
+改动：
+  g_xmc_mreq / g_xmc_ret / g_xmc_errno 三个全局记录结果
+  FX1 在 xmc_spray 之后 mark("xmc mreq=%d ret=%d errno=%d") ⇒ 设备回来后一眼判定 X 是否真的喷上
+二进制 /tmp/glf.p3  md5=7c3f19aea0c6410e468fc7ee1f09ad03
+```
