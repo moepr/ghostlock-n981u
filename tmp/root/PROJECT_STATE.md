@@ -75524,3 +75524,13 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - QEMU 端到端跑通且不崩，3 次一致：fv-done first=2000 iters=4000 nohit。
 - 教训：竞态实验不要挂 gdb（断点开销拖没窗口）。
 - 设备仍 ping FAIL。
+
+## round 1245（A603/A604）
+- 设备由用户手动断电重启后恢复（uptime=49s，boot_completed=1，uid=2000）。
+- real_cred 实验（p115 md5 核验 62d186ce）：/proc Uid 连续 24 次仍是 2000 2000 2000 2000；
+  marks: fv-first=2000 / w-verify getuid=2000 / fv-done first=2000 iters=4000 nohit；
+  ev: 475307d0 4f4b4f4b / 475307d0 4d41494e / 475307d0 57565756 / 475307d0 52454143
+  ⇒ 该次为"链干净返回但未落地"，但设备存活（可立即重试，无需重启）。
+- 新增 tmp/root/watch_device.sh：设备掉线 ≥10 分钟自动推微信
+  （http://192.168.31.12:10666/pushWechat，实测 http=200 success），恢复时也推一条；重复提醒间隔 30 分钟。
+- 后台常驻：watchdog pid 62601、刷样本 run_cred.sh pid 62634。
