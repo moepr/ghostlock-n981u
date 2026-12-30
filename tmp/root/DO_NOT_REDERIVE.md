@@ -7859,3 +7859,26 @@ marks（设备恢复后读到，证明喷涂落地且确认 TRIPLE 生效）：
        这样即使挂死，marks 也能留下"触发已发出"的证据；
    (3) 另一条更稳的取证：把 W 的 park 改成 sleep 循环并让 main 在触发后 2 秒读
        /proc/<tid>/stack（若内核已崩则整机重启，marks 仍在 /sdcard）。
+
+## A549（round 1207）★ 崩点再前进：现在卡在 +0x280 读 waiter->lock，而该栈页**未映射**
+```
+配置：p63 + LK_REL=0x10（lk=bits+0x10，val=fs+0x10=0、owner=fs+0x18=0，避开 DEBUG_QSPINLOCK_OWNER 的 owner 槽）
+marks（落地）：…|ps-fds=320/320 errno=0|ps bits=ffffff8024583cd8 waiter=ffffff8024583ce0 lk=ffffff8024583ce8 tgt=deadc0de ret=146
+KP1942（20:22:52）原始：
+  pc : rt_mutex_adjust_prio_chain+0x280/0x858
+  lr : rt_mutex_adjust_prio_chain+0x2ec/0x858
+  fault = ffffff8024583d18
+推导：
+  fault = sb+0x3d18 = waiter(0x3ce0) + 0x38 ⇒ 正是 +0x280 的 `ldr x8,[x25,#56]` 要读的地址
+  该地址落在 16KB 栈范围内（< 0x4000）却报"无法处理" ⇒ **该页未映射**
+  ⇒ **waiter 所属线程的内核栈已被释放**（线程已退出）
+⇒ 与 A529 的结论一致，且这次有明确落点。同时说明：
+  · LK_REL=0x10 + TRIPLE 让链不再把 prio 当锁（0x6e 消失）
+  · 但链在下一轮重试（lr=+0x2ec 表示已绕过一次 trylock 失败）后读到已释放栈 ⇒ 崩
+★ 下一步（A550）：确认"谁拥有这个 waiter"以及"它为什么退出"：
+   (1) marks 里从来没有 "park-forever" 这一项（A538 成功那次有），说明 W 线程在喷涂后**没有 park**，
+       而是 return/exit ⇒ 栈被回收 ⇒ 正好解释本次与 A529 的未映射；
+   (2) 在 w_thr 的 stamp 之后加"无条件 park"，并在 stamp 前 mark("w-pre-stamp")（已有）；
+       若无法加 mark（喷涂后不能有 syscall），就在 main 侧 2 秒后读 /proc/<tid_w>/stat 判断 W 是否还活着；
+   (3) 一旦 W 保持存活，waiter 的栈保持映射，+0x280 就能读到我们的 lock，
+       随后应走到 +0x2f8 → +0x314 → +0x318 → +0x324 → erase(parent=毒) ⇒ fault ≈ 0xdeadc0d6。

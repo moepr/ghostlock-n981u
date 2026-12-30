@@ -75252,3 +75252,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - p63（TRIPLE）喷涂落地（marks: lk=bits+0x00、320/320 fd、ret=153），随后整机挂死，KP 未落盘。
 - p62/p63 两轮都没留下 KP ⇒ 无法判定 x21；挂死型崩溃不写 dumpstate。
 - 下一轮：设备恢复后先拉最新 KP；若仍无，改用"必然 panic 的靶"取证。
+
+## round 1207（A549）★
+- lk=bits+0x10 + TRIPLE 生效：链不再把 prio(0x6e) 当锁。
+- 崩点移到 +0x280（读 waiter->lock），fault=sb+0x3d18（waiter+0x38）报未映射 ⇒ waiter 所属线程的栈已释放。
+- 关键线索：marks 里缺少 "park-forever" ⇒ W 线程喷涂后没 park 而是退出。
+- 下一轮：让 W 在喷涂后保持存活（park），使 waiter 的栈保持映射。
