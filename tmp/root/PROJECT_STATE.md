@@ -75077,3 +75077,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 完整路径确认：orig_waiter=NULL ⇒ 必进 +0x130 段 ⇒ 必过 +0x198 的 w28 清零。
 - 与实测冲突 ⇒ task->prio 可能不是 120，或 w28 被后续 csel 覆盖。
 - 下一步 A513：扫 prio 100/110/120/130/139 看崩点是否变化。
+
+## round 1182（A513）★★★
+- prio 扫描：100/110/120/130 全崩在 +0x838；**139 ALIVE**。
+- 结论：W 的 task->prio 实际是 139（nice 19），A510 的机制判断正确、常数猜错。
+- 存活但那轮 comm 仍是 'glfZ' ⇒ erase 未落到 target，需追查链在哪一步退出。
+- 新配置基线：waiter->prio=139 + leftmost=waiter + deadline 低0高非0。

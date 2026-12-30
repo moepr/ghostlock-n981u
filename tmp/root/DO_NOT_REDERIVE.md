@@ -7042,3 +7042,24 @@ p45 = 6a6ebede60f369f7277c18ea7f6ffbef（waiter->prio = 120）
    或 +0x130 段里的某次 csel（+0x154/+0x198）之后又被 +0x2bc 覆盖
 ⇒ 下一步（A513）：实测 task->prio —— 让 W 通过 getpriority/或者用 sched_setattr 前后对比；
    更直接：把 waiter->prio 依次扫 100/110/120/130/139，看崩点是否变化（若全不变，说明 prio 不是变量）
+
+## A513（round 1182）★★★ prio=139 ⇒ 设备 ALIVE（首次越过必崩分支）；但 comm 未被改写
+```
+扫描（p45=6a6ebede，G12_PS_PRIO 扫 5 组）：
+  P=100 CRASH pc=+0x838
+  P=110 CRASH pc=+0x838
+  P=120 CRASH pc=+0x838
+  P=130 CRASH pc=+0x838
+  P=139 **ALIVE**（无新 KP）
+⇒ 结论：**W 线程的 task->prio 实际是 139**（nice 19），不是 120
+  ⇒ waiter->prio 必须写 139 才能让 +0x170 的比较相等 ⇒ 到 +0x198 把 w28 清 0 ⇒ 不跳 +0x2f8
+  ⇒ 这验证了 A510 的机制判断完全正确，只是"task->prio=120"这个常数猜错了
+prio=139 那轮的完整 marks（本轮首次出现的新字段）：
+  …|ps bits=ffffff803036bcd8 waiter=…bce0 lk=…bd28 tgt=ffffffc122a49740 ret=121 L0=0
+   |trig-loop n=1 done|comm_self='glfZ|'|comm2='glfZ|'
+   |stamp-done ret=121 rr=0 errno=0 off=0x80 lock=ffffff8030368100|park-forever|
+⇒ 设备存活、触发循环执行完、park 成功（不再 panic）
+⇒ **但 comm_self / comm2 都还是 'glfZ'** ⇒ 目标 task->comm **没有被改写** ⇒ erase 仍未真正落到 target
+⇒ 下一步（A514）：在 prio=139 的稳定配置上，追查"为什么 erase 没发生"——
+   可能链在 +0x13c/+0x144（waiter->lock 一致性、pi_waiters 非空）或 +0x14c（leftmost-0x18 比较）就退出了；
+   先在 main 侧补 mark（记录 trig-loop 后的 g_stamp_ret 等），再考虑把 leftmost 调到与 x22 一致
