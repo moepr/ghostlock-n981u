@@ -75263,3 +75263,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - lk=bits+0x10 + TRIPLE 使 x21 变成我们的 lk（链路前进）。
 - 但 +0x280 重读 [waiter+0x38] 时该页必然未映射（两次复现，sb+0x3d18）⇒ 拥有该栈的线程确定性地退出。
 - 下一步：找出退出线程并让它 park。
+
+## round 1208（A553）★★★
+- SB_ABS 平移实验：x25(waiter) 由内核决定（0x…2569bce0），x21 仍是我们写的 lk ⇒
+  链读到了 waitter->lock（由某条自喷线程写入），但 lk 指向的栈地址未映射 ⇒ trylock fault。
+- 修复方向：lk 必须指向内核必然映射的地址（init_task+0x8c8），不能再指向线程栈。

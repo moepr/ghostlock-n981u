@@ -7933,3 +7933,24 @@ KP1943：sp=ffffff8027363cb0（base ffffff8027360000）                x25=fffff
    (c) 该 16K 区间属于**另一个**已退出线程，而它的基址恰好等于 marks 的 sb（因为泄漏值等于它）。
 ★ 下一轮取证：在 KP 里同时打印 x25 与 (x25 & ~0x3fff) 的 **任务归属**——用设备内核
    vmlinux.elf 的 init_task 偏移 + 任务表遍历（我们有 syms.txt），或直接看 KP 的 task 字段。
+
+## A553（round 1208）★★★ 解开长期困惑：waiter 位置由内核决定，lk 必须指向"必然映射"的地址
+```
+实验：G12_SB_ABS=0xffffff8014804000（= 上一轮泄漏值 + 0x4000，制造一个不存在的栈基）
+marks：sb-abs(w_thr)=ffffff8014804000 … ps bits=ffffff8014807cd8 waiter=ffffff8014807ce0 lk=ffffff8014807ce8
+KP1944 原始：
+  pc : _raw_spin_trylock+0x1c/0xa0
+  lr : rt_mutex_adjust_prio_chain+0x2d4/0x858
+  fault = ffffff8014807ce8        ← **就是我们算出的 lk 本身**
+  x21   = ffffff8014807ce8        ← next_lock = 我们的 lk
+  x25   = ffffff802569bce0        ← **waiter 在内核决定的地址（0x…2569b000 区），不受我们影响**
+⇒ 结论：
+  (1) 链**确实**从 waiter->lock 读到了我们写的值（x21 = 我们的 lk）—— 因为 waiter 属于某条
+      **自己喷过自己栈**的线程（T1/T2），它写入的 lk 常量是按 W 的 sb 算的；
+  (2) waiter 的地址由内核决定，与泄漏的 sb 无关；泄漏值只影响"写进字段里的指针内容"；
+  (3) 之前 KP1942/1943 里 x25 恰好等于 sb+0x3ce0，是因为那两次泄漏值恰好对上了，
+      一旦强迫 sb 改变就立刻暴露真身。
+★ 于是修复方向变得很明确：**lk 不能指向任何线程栈**（会随线程退出/漂移而未映射），
+   必须指向内核里必然映射、首字为 0、且 leftmost 可控的地址。首选 init_task+0x8c8（pi_lock）。
+   A529 曾用它在设备上跑到 ALIVE（不崩），说明 trylock 成功；当时没写入是因为 leftmost≠0
+   走了 +0x310/提前返回。现在需要同时保证 w28=1（prio 不等）与 leftmost=0。
