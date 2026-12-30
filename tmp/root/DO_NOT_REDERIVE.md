@@ -10396,3 +10396,24 @@ KP2127 (06:31:44)：fault=0x3f（= x13+0x40 ⇒ x13=0xffffffffffffffff）pc=chai
   同一时段 LAND_PROBE 的落地率约为 2/3（连续两次命中）。若 comm 配置 6 次开机全无变化，
   在"落地率与 LAND_PROBE 相同"的假设下，出现全 miss 的概率 < (1/3)^6 ≈ 0.14%，
   因此可以合理否证"g_task 正确"这一假设（这不是精确统计，只是给行动设一个不拖延的门槛）。
+
+## A647（round 1274）近期 KP 归类：绝大多数仍是 stamp-loss，落地是少数
+```
+KP2133  06:53:37  fault=0000000000000214  pc=rb_erase_cached+0x20            ← 双子树路径 = 未落地
+KP2135  06:59:42  fault=0000000000000041  pc=chain+0x35c ⇒ 树根=1            ← 未落地（fd_set/错位残留）
+KP2136  07:02:58  fault=000f8cc33957afdc  pc=rb_erase_cached+0x20            ← 未落地
+KP2137  07:06:02  fault=ffffffff00000040  pc=chain+0x35c ⇒ 树根=0xffffffff00000000  ← 典型的 fd_set 位图残留
+KP2138  07:09:09  fault=003dc030bdac4cfa  pc=rb_erase_cached+0x20            ← 未落地
+
+⇒ 近 5 条 KP 里 **0 条落地**。结合 P2085/2091/2092/2130/2131 的命中，
+  可以说落地率在"少数但可达"的量级（样本太少，不给具体百分比）。
+⇒ 结论：**当前瓶颈仍是样本量/落地率**，不是配置细节。任何"配置微调"在没有落地样本的前提下都无法验证。
+
+【本轮最终常驻配置（保留 p140）】
+  p140 + G12_FAKE_CRED_LOW + G12_TREE_ROOT + G12_COMM_SELF_CHECK + LEAK_IN_W + TASK_FROM_CUR
+  · 形如 KP2085（唯一验证"写真的发生"的形态）：leftmost=0、无 LM_FAKE2/LM_WAITER
+  · 靶 = task->cred(0x7f8)，写入值 = _bufa（页内假 cred，可映射 ⇒ 写后不乱崩）
+  · TREE_ROOT 仍开着（提供页内假根，避免树操作完全无根）
+★ 下一轮（A648）：先看自证行（selfcomm/maincomm）与外部扫 comm；
+   若仍无落地迹象，考虑"缩短单轮时间"（当前 MINUP=130 + T2_DELAY=500 + 泄漏，单轮 ~3.5 分钟），
+   或按公开笔记建议做冷启/静置后再刷，避免 churn。
