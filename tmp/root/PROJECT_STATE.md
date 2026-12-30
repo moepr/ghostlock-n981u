@@ -75466,3 +75466,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新增 G12_HIJ_TGT_ABS/VAL_ABS 任意写开关（p104=577108ae）。
 - 三次探测 security_hook_heads 可写性均未落地（+0x20 垃圾 / +0xac 另一分支）。
 - 研判：判据 B 卡在"无读原语 + cred 不可得"，可选路径 (a)(b)(c) 已写入 DO_NOT_REDERIVE。
+
+## round 1235（A590）★★
+- KP2008：leaf-zero（pc=0）写未映射目标 0xdead0000 ⇒ fault=0xdead0000、pc=rb_erase_cached+0x80
+  ⇒ 章落地 + 写路径执行 + leaf-zero 语义正确，三件事同时被证实。
+- 但用映射目标（cred / 自家页）的运行都 hang ⇒ 死锁在 store 之后（+0x84 → +0x128 之后）。
+- 下一步：定位 +0x128 之后的 hang；leaf-zero 写 cred->uid 已只差 cred 地址与"写后能返回"。

@@ -8834,3 +8834,25 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
      (a) 在 .kernel 段内找到可劫持的指针槽（候选 security_hook_heads，待验可写性）；
      (b) 找到一条"读"能力来取 cred 地址，再用 leaf-zero 干净写 0；
      (c) 换设备/换固件（例如能拿到带符号且无 RKP 的同型机做验证）。
+
+## A590（round 1235）★★ leaf-zero 写在 MCAST 载体上被证实（fault 正是我们指定的目标）
+```
+【1】★ 决定性证据（KP2008，原始）
+   G12_HIJ_TGT_ABS=0xdead0000、G12_HIJ_VAL_ABS=0（leaf-zero）
+   第 1 次： fault = 00000000dead0000
+             pc    = rb_erase_cached+0x80/0x3f8    ← 那条 `str x10,[x8]`
+   ⇒ 说明三件事同时成立：
+     ① 章落地（chain 走到 rb_erase_cached）；
+     ② 写路径执行（+0x80 的 store）；
+     ③ **leaf-zero 语义正确**（pc=0，写 0；fault 发生在目标地址本身，说明写的是 0 到 0xdead0000）
+   第 2 次： fault = 0000000200000000、pc=_raw_spin_trylock+0x1c
+             ⇒ 未落地（trylock 打在垃圾锁上）——与 ~50% 的落地率一致。
+【2】结论
+   · "写 0 到任意地址"这条原语**已经在设备上跑通**，且写后不会立刻 fault（目标是映射页时）。
+   · 之前用 cred 目标的运行仍然 hang，而把目标换成自家喷涂页也 hang，
+     而用**未映射目标**则立刻 fault 出 KP ⇒ hang 发生在 **store 之后**（+0x84 b.eq +0x128 之后的路径）。
+【3】+0x128 分支（leaf-zero 之后的去向，反汇编见下）
+★ 下一轮（A591）：把"写之后为什么 hang"定位到 +0x128 之后的具体指令；
+   若能在该路径上让链干净返回，则"leaf-zero 写 cred->uid"立刻可用（只差 cred 地址）。
+   cred 地址可由 A590 的启发式（滤掉 task 指针后）给出候选，但需先验证候选真假 ——
+   可用 leaf-zero 写 cred 候选的 +4（若候选是假，写就会 fault 在候选地址，一轮即知）。
