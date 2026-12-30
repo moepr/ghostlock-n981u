@@ -74954,3 +74954,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 结论：链的 requeue 分支执行了 rt_mutex_dequeue → rb_erase_cached，并使用我们喷涂的 parent=target-8。
 - 唯一问题：靶不可写（ESR=0x96000007 permission fault），因 g_task 用了 init_task fallback。
 - 下一步 A488：g_task 优先级改为 g_cur（同轮 g_cur=retry-ok），靶落到 glfZ 自己的 task_struct。
+
+## round 1159（A488）
+- g_task 改优先 g_cur（p33=022af413）；tgt 变成堆地址 ffffffc062965440 ✓ 靶可写。
+- 崩点从 "trylock NULL" 变成 "lr=+0x2d4 调 BUG 桩(+0x838)" ⇒ lock 有效，卡在 +0x2d4 的 BUG_ON。
+- 下一步：用 186 源码定位 +0x2d4 的断言。

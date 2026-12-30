@@ -2448,7 +2448,8 @@ static void stamp_waiter(void)
      * （重复写会把 STAMP_OFF(W_RIGHT) 的低 2 字节覆盖掉）。 */
     /* â2610: å IP_ADD_MEMBERSHIP å¥ç»ï¼å¦å ip_mc_source() ç´æ¥ -EADDRNOTAVAIL(99) */
     if (getenv("G12_CLEAN_PS")) {   /* ★A483: g_task 由 main 在 3698 行才赋值，W 的 stamp 更早 ⇒ 这里必须有 fallback */
-        if (!g_task) g_task = g_text + OFF_INIT_TASK;
+        if (g_cur) g_task = g_cur;                       /* ★A488: 优先 current —— 它在堆上，可写 */
+        else if (!g_task) g_task = g_text + OFF_INIT_TASK;
         /* ★A485: rq1(环成立)之后**禁止任何 mark/open/write** —— 它们会阻塞在 mutex 上并撞上悬垂 waiter */
         /* ★A468: pselect 紧凑载体 —— 全部字段落在三块 120B(0x00..0x78) 内
         * bits=栈基+0x3cd8 ⇒ waiter=bits+0x08(=栈基+0x3ce0，设备实测位置)

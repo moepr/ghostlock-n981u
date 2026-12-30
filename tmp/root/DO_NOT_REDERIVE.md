@@ -6480,3 +6480,21 @@ KP 文件：/data/log/dumpstate_lastkmsg_1898_20261230_154513_KP.log.gz（已拉
    注意同轮 marks 里 `g_cur=retry-ok` —— current 其实泄漏成功了，只是 CLEAN_PS 没用它
 ⇒ 下一步（A488）：CLEAN_PS 里 g_task 的优先级改成 g_cur > G12_TASK_ABS > g_text+OFF_INIT_TASK，
    让 target 落在 glfZ 自己的 task_struct（堆，可写）上，comm 靶就能真正被改写
+
+## A488（round 1159）靶改成 g_cur 后：坑从 "lock=NULL" 变成 "top_waiter 的 BUG_ON"
+```
+p33 = 022af4137fbbb620556c9721bd49958e（CLEAN_PS 里 g_task 优先取 g_cur）
+真机 marks：
+  ps bits=ffffff8035cd3cd8 waiter=ffffff8035cd3ce0 lk=ffffff8035cd3d30 **tgt=ffffffc062965440** ret=122
+  ⇒ tgt 从内核镜像区(0xffffff80…)变成堆区(0xffffffc0…)：g_task = tgt-0x800 = 0xffffffc062964c40 = glfZ 自己的 task_struct ✓
+但仍 CRASH；KP1900：
+  pc : rt_mutex_adjust_prio_chain+0x838/0x858     ← BUG 桩
+  lr : rt_mutex_adjust_prio_chain+0x2d4/0x858     ← 调用 BUG 的位置
+  Call trace: rt_mutex_adjust_prio_chain+0x838 → rt_mutex_adjust_pi+0xa0 → __sched_setscheduler+0x8f0
+⇒ 与 p26 的区分（重要）：
+   p26：pc=_raw_spin_trylock+0x1c、lr=+0x2d4  → trylock 内部 NULL 解引用（lock 无效）
+   p33：pc=+0x838(BUG 桩)、lr=+0x2d4          → **+0x2d4 处就是 BUG_ON 本身**，不是 trylock
+⇒ 说明 lock 已经是有效的 mirror（过了 trylock），现在卡在 +0x2d4 这条断言上
+⇒ 下一步（A489）：用 186 上的内核源码定位 rt_mutex_adjust_prio_chain 里 +0x2d4 对应哪条 BUG_ON
+   （候选：rt_mutex_top_waiter 的 BUG_ON(w->lock != lock)，即 rtmutex_common.h:60）
+   然后把该断言的两个操作数（w->lock 与 lock）在设备侧想办法分开验证
