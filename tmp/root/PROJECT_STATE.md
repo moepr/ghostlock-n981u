@@ -74818,3 +74818,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   rb_insert_color_cached 不再崩（leftmost 未更新，非阻塞）。
 - 证明 A437 的结构偏移修正（waiters@0x08/leftmost@0x10/owner@0x18）正确。
 - 设备连续五轮不可达；真机验证仍待 try_n.sh（glf.p7）。
+
+## round 1120（A439）
+- QEMU 端到端注入：改 pbo + 入口参数后链接受注入但未处理假 waiter；两障碍已定位（入口局部状态、只有一次 CHAIN 调用）。
+- 判据 A 已由 A438 直调验证覆盖；真机验证（try_n.sh / glf.p7）仍是唯一有效下一步。
+- 设备连续五轮不可达。

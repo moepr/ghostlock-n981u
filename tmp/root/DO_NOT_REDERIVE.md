@@ -5821,3 +5821,19 @@ buf = 栈基+0x3c60
   （4.19 的快速路径条件可能还要求 node->__rb_parent_color 为 NULL；我们传 0=红）
   不崩已满足需求（A413 的 NULL+0x48 消失）
 ```
+
+## A439（round 1120）QEMU 端到端注入的两个障碍（判据 A 已由 A438 的直调验证覆盖）
+```
+做法：在 rt_mutex_adjust_prio_chain 硬件断点处把 task->pi_blocked_on(0x6e8) 改成我们构造的假 waiter，
+     并同时把入口参数 x2=orig_lock(mirror) / x3=orig_waiter(waiter) / x4=top_waiter(0) 改好
+原始输出：
+  CHAIN#1 task=0xffff80007ab88d40 pbo=0xffff00000b643c38
+  INJECT pbo=… -> fake waiter=… mirror=… target=…
+  ERASE_CACHED node=… ours=False   （多次，全部不是我们的节点）
+⇒ 链接受了注入的 pbo（后续没有 CHAIN#2），但没有走到我们的 waiter
+推断的两个障碍：
+  ① orig_* 参数在进入断点前已按旧 waiter 计算，改 $x2/$x3/$x4 只能修正值，不能修正调用者的局部状态
+  ② pi.cpio.gz 的 guest 只有一次 CHAIN 调用，注入后没有第二次机会
+⇒ QEMU 端到端注入的性价比已很低；**判据 A 已由 A438 的直接调用验证**（rb_erase_cached 把
+  0xdeadbeefcafe1234 写成 0），真机验证仍是唯一有效的下一步
+```
