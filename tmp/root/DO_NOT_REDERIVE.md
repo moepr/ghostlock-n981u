@@ -7742,3 +7742,36 @@ p58 = eef4ebbb8d0b8004b2235ebee1f5e226（w-pre-stamp 诊断）
    每个值只跑一次，判据 = KP 里 rb_erase_cached 的 fault 地址是否变成 0xdeadc0d6/0xdeadc0e6 系
    （=我们的值到达树字段）或设备 ALIVE（=该基址下 tree 字段被清零）。
    四个值里应有一个让 fault 落在 0xdead 区 —— 那就是真实 sb。
+
+## A542（round 1202）★ 设备侧真身反汇编 + "waiter 后移 0x80"模型被实验否定
+```
+1) 找到设备内核本体：tmp/root/kernel_extract/vmlinux.elf（60MB，符号 syms.txt 里
+   rb_erase_cached T 0xffffff800996fa9c）。反汇编前段（原始）：
+     ffffff800996fa9c: a940a009  ldp  x9, x8, [x0, #8]     → x9=node->rb_right, x8=node->rb_left
+     ffffff800996faa0: b100202a  adds x10, x1, #0x8
+     ffffff800996faa8: f940014b  ldr  x11, [x10]            → root->rb_root.rb_node
+     ffffff800996fab4: b4000a88  cbz  x8, +0x168
+     ffffff800996fab8: b40002e9  cbz  x9, +0x78
+     ffffff800996fabc: f940092a  ldr  x10, [x9, #16]        ← **设备 +0x20 就是这句**
+   ⇒ 设备 +0x20 = `ldr x10,[x9,#16]`，x9 = node->rb_right ⇒ fault 地址 = rb_right + 0x10
+   ⇒ 现场 x9=0x0000000300000001、fault=0x0000000300000011 **完全对应** ✓
+   （之前用 QEMU 的 vmlinux 当代理是对的，两处结构一致）
+
+2) 假设 H：真实 stack_fds=sb+0x3c60、waiter=stack_fds+0x80（=sb+0x3ce0，与多份 KP 的 x25 一致），
+   据此实装 G12_PS_WREL（waiter 偏移可配，p60=d9038d73），配置 NFDS=576 / BUF_OFF=0x3c60 / WREL=0x80。
+   实跑（marks 完整，喷涂已落地）：
+     ps bits=ffffff803b25bc60 waiter=ffffff803b25bc68 lk=ffffff803b25bc70 tgt=deadc0de ret=156
+     KP1939：pc=_raw_spin_trylock+0x1c，**fault = 0000000000000000**
+   ⇒ 链读到的 waiter->lock 是 **0**，即我们写到 fw+0x40(=fs+0xB8) 的值内核没读；
+     内核读的是 fs+0x40 —— 正是 WREL=0x08（旧模型）的位置
+   ⇒ **H 被否定**：waiter 就在 stack_fds+0x08，WREL 应为 0x08（A538 的 x21=我们的 lk 也支持这点）
+⇒ 于是矛盾回到：A538 里 fs+0x10（rb_right）我们写 0，却在 +0x20 崩（rb_right=0x300000001）；
+  而 p58 写 0xdead0001 反而 ALIVE（rb_right=0）。
+  唯一自洽解释：**do_select 的写回把这几个字替换成了"就绪位图"**，
+  而哪些 fd 就绪在两次运行间不同（ret=118 vs 96 vs 102 各不同）⇒ 结果随机。
+★ 下一步（A543）：既然 in 块的最终内容 = "就绪位图"，那就**主动把它变成我们想要的位图**：
+   先 open 一组 fd 并只让特定 fd 就绪，使 fs+0x00..0x27 的写回结果等于我们需要的指针值
+   （指针的低位多为 0，高位可用"就绪位=1"拼出，但 fd 数上限 576 ⇒ 只能拼出低位）。
+   更现实的路：**绕开 in 块** —— 让 waiter 的 tree 字段落在 out 块：
+   把 fake lock 的 rb_leftmost（链在 +0x2f8 读的）指向 out 块内我们控制的字，
+   使 +0x304 的比较通过，erase 就会用 out 块的数据。需要重新读 +0x2f8..+0x310 的判据再设计。

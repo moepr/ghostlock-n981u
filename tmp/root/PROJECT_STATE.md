@@ -75226,3 +75226,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   而 p58 设 right=0xdead0001 却不崩 ⇒ 两次喷涂落点相对真实 stack_fds 偏移不一致，
   怀疑泄漏 sb 与真实 sb 差 0x80。
 - 下一步 A542：用 G12_SB_ABS 扫 sb 候选（泄漏值 / ±0x80 / −0x40），用 fault 是否落 0xdead 区判定真实 sb。
+
+## round 1202（A542）
+- 设备内核本体 vmlinux.elf 反汇编确认：rb_erase_cached+0x20 = ldr x10,[x9,#16]，x9=node->rb_right（与现场吻合）。
+- 假设"waiter=stack_fds+0x80"实装后（p60）实测 fault=0（链读到 lock=0）⇒ 该假设被否定，WREL 应为 0x08。
+- 矛盾收窄到 do_select 写回把 in 块替换为就绪位图（ret 每次不同 96/102/118 ⇒ 结果随机）。
+- 配置已回滚到 A538 成功几何（NFDS=320/BUF_OFF=0x3cd8/WREL=0x08）。
