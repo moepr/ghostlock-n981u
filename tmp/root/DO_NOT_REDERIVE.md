@@ -6219,3 +6219,16 @@ A467  用 G12_MCAST_OPT=48（MCAST_MSFILTER）跑 stage1（p23）：
 ⇒ 下一步：开 G12_STAMP_MARK 打印 bits/waiter/lk 三个实际值（喷涂后打点会覆盖，需先关 FASTPARK），
    并用 G12_FX1_L0=1 让 leftmost=0 验证 top_waiter=NULL 分支是否让它 ALIVE；
    再决定是"改 mirror 位置"还是"改 leftmost 指向"。
+
+## A469–A470（round 1146 末）BUG_ON 与 leftmost=0 无关，崩点固定
+```
+p25 = 498de589d64ae1369de00e1014ca7c1c（md5 已核验）
+stage3（CLEAN_PS + PS_L0=1 + PS_MARK）→ 仍崩；KP1889：
+  kernel BUG at kernel/locking/rtmutex_common.h:60!
+  pc : rt_mutex_adjust_prio_chain+0x838/0x858
+  lr : rt_mutex_adjust_prio_chain+0x2d4/0x858
+  sp : ffffff803329bcb0（=栈基+0x3cb0）
+⇒ leftmost=0 **没有**改变崩点 ⇒ 该 BUG_ON 不是 rt_mutex_top_waiter 的 w->lock != lock
+反汇编线索：函数体里可见的 brk 只有 +796（0x31c 偏移）；+0x838(=2104) 落在另一段（.cold / BUG 桩）
+⇒ 下一轮：objdump 直取 函数基址+0x800..0x858，并用源码确认 rtmutex_common.h:60 的断言语义
+```
