@@ -6622,3 +6622,34 @@ p35 = 524285b52a4ba2496da320e76ec43830（mirror.owner 固定 init_task，mirror 
    而 owner 是我们自己写的（A492 = init_task）⇒ 该条件必然不成立 ⇒ 必 BUG
 ⇒ 下一步（A494）：确认这条断言的源码语义（4.19 里哪个函数用 owner+0x38 与 lock 比较），
    据此反推 owner 应该填什么，或这条断言能否被完全绕开（例如让 owner=0 走 +0x2f8 的 cbz 分支）
+
+## A494（round 1164）★★★ 根因：CONFIG_DEBUG_QSPINLOCK_OWNER=y ⇒ raw_spinlock_t 16B ⇒ rt_mutex 整体错位 8
+```
+设备 /proc/config.gz 关键项：
+  CONFIG_QUEUED_SPINLOCKS=y
+  **CONFIG_DEBUG_QSPINLOCK_OWNER=y**      ← 决定性的这一条
+  # CONFIG_DEBUG_SPINLOCK is not set
+  # CONFIG_DEBUG_LOCK_ALLOC is not set
+  # CONFIG_LOCK_STAT is not set
+qspinlock 带 DEBUG_QSPINLOCK_OWNER 时：val(4) + owner_cpu(4) + owner(4) ⇒ 对齐后 **16 字节**
+⇒ struct rt_mutex 真实布局（设备）：
+     wait_lock           @ 0x00..0x10   （16B）
+     waiters.rb_root     @ 0x10
+     waiters.rb_leftmost @ 0x18
+     owner               @ 0x20
+  与设备反汇编 ch.s 完全吻合：
+     +0x1e0/+0x228/+0x234: ldr x8, [x21, #32]   ← owner@+0x20
+     +0x22c: cmp x8, #1 ; b.ls +0x828           ← owner<=1 另外处理
+⇒ 我们的 CLEAN_PS 把 mirror 当成 owner@0x18 布局来写 ⇒ **整体错位 8 字节**：
+     fs+0x58 → 实际只写到 wait_lock 的低 8B
+     fs+0x60 → 实际是 wait_lock 的高 8B（被当成 rb_root 吗？不，是 wait_lock 尾部）
+     fs+0x68 → 实际是 waiters.**rb_root**（我们以为是 leftmost）
+     fs+0x70 → 实际是 waiters.**leftmost**（我们以为是 owner）
+⇒ 于是 owner 读到的是「leftmost(=waiter 指针)」，`*(owner+0x38)` 自然不等于 lock ⇒ +0x30c 必 BUG
+⇒ 修正布局（A495，mirror 前移到 bits+0x50，正好塞进 120B 三块内）：
+     mirror = bits + 0x50
+       wait_lock   @ 0x50..0x60   → fs+0x50, fs+0x58 都写 0（会覆盖 waiter.deadline@0x50，换成 0 无害）
+       rb_root     @ 0x60         → fs+0x60
+       leftmost    @ 0x68         → fs+0x68
+       owner       @ 0x70         → fs+0x70 ✓（不再越界）
+     waiter 仍 @ bits+0x08（tree 0x08 / pi_tree 0x20 / task 0x38 / lock 0x40 / prio 0x48）

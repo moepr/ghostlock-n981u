@@ -74984,3 +74984,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 找到设备内核反汇编 tmp/root/kernel_extract/ch.s，精确定位 BUG：+0x30c，条件 *(lock->owner+0x38) != lock。
 - lr=+0x2d4 只是 trylock 的回填地址，不是崩点（b 不写 lr）。
 - 下一步：确认该断言语义，或让 owner=0 走 cbz 分支绕开。
+
+## round 1164（A494）★★★
+- 根因定位：CONFIG_DEBUG_QSPINLOCK_OWNER=y ⇒ raw_spinlock_t=16B ⇒ rt_mutex: wait_lock@0, rb_root@0x10, leftmost@0x18, owner@0x20。
+- 我们的 mirror 布局按 owner@0x18 写，整体错位 8B：owner 位置读到的是 leftmost(=waiter) ⇒ +0x30c 必 BUG。
+- 修正：mirror 前移到 bits+0x50，wait_lock@0x50..0x60 / rb_root@0x60 / leftmost@0x68 / owner@0x70。
