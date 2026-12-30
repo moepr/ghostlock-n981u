@@ -5710,3 +5710,18 @@ A431 ★ 根因：不能被"移动"的是 waiter，而不是 buffer 内的偏移
 二进制 /tmp/glf.p2 md5=f2be808f5c74d762b6789a0d6d5fe80d
 配置：FX1 + XMC + LK_OFF=0x50 + 绝对 timeout(2000) + RQ_DELAY=50（不造环）
 ```
+
+## A433（round 1114）组合载体落点自检：21/21 PASS
+```
+脚本 tmp/root/sim/combo_carrier.py（三个落点全部来自实测）：
+  waiter = 栈基+0x3ce0   bits = 栈基+0x3cd8   buf = 栈基+0x3c60
+  MCAST 写 [buf, buf+264) ；pselect 写 [bits, bits+240)
+⇒ 关键关系全部成立：
+  family@buf+0x88 == waiter+0x08（rb_right），且**被 pselect 覆盖** ⇒ rb_right 可重写为 0 ✓
+  waiter 的 tree.pc/rb_right/rb_left/task/lock/prio 全部由 pselect 覆盖 ✓
+  X(waiter-0x50) 的 pc/right/left/task/lock/prio **不被** pselect 覆盖 ✓
+  X.deadline 落在 pselect in[0]（值 0，less 只看 prio ⇒ 可接受）✓
+  mirror(bits+0x50) 的 wait_lock/rb_root/leftmost/owner 全部由 pselect 覆盖 ✓
+  X 区与 mirror 区不重叠 ✓
+⇒ 组合载体在偏移层面自洽，A431 的"字段错位"问题不再存在（我们没有移动任何相对偏移）
+```
