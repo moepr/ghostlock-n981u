@@ -75066,3 +75066,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 设备 task_struct 比 fidelity 大 0x1F0：pi_lock@0x8c8、pi_blocked_on@0x8f8、dl.deadline@0x430 全部吻合。
 - 撤回 A508 对 pc 精度的怀疑：%pS 精确，+0x838 来自 +0x310 可信。
 - deadline 已非 0 却仍走 +0x2f8 ⇒ w28 取值来源需做前驱闭包。
+
+## round 1180（A510）★★★ 突破
+- w28=1 的终极来源：+0x170 比较 task->prio(0xac) 与 waiter->prio(0x40)，不等则 b.ne +0x1a8 绕过 +0x198 的 w28 清零。
+- 我们写 prio=110、task=120 ⇒ 不等 ⇒ w28 恒 1 ⇒ 必跳 +0x2f8 ⇒ 必 BUG。
+- 修正：waiter->prio 写 120（fs+0x48，位于 outp 块，不污染 exp）。

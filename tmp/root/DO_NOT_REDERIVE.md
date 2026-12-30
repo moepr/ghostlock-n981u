@@ -6974,3 +6974,36 @@ gdb vmlinux.fidelity：
    但 pc 值本身可信（+0x838 来自 +0x310）
 ⇒ 下一步（A510）：把 w28 相关的两处 csel（+0x198 / +0x2bc）以及 +0x2f8 的所有前驱
    在设备反汇编里做**前驱闭包**（backward slice），列出全部到达路径
+
+## A510（round 1180）★★★ 找到 w28=1 的真正来源：**prio 不等就绕过 w28 设置**
+```
+设备反汇编 +0x130..+0x180（这是 requeue 判定的真正入口块）：
+  +134 ldr x8, [x25, #56]        ← waiter->lock 与 x21 比较（top_waiter 一致性）
+  +138 cmp x21, x8
+  +13c b.ne +0x710               （不等就退出）
+  +140 ldr x8, [x19, #2272]      ← task->pi_waiters.rb_root
+  +144 cbz x8, +0x710            （无 pi_waiters 则退出）
+  +148 ldr x8, [x19, #2280]      ← task->pi_waiters.rb_leftmost
+  +14c sub x8, x8, #0x18         ← leftmost - 0x18（= container_of pi_tree_entry，24B）
+  +150 cmp x22, x8
+  +154 csel w28, w28, wzr, eq    ← 第一次可能把 w28 清 0
+  +158 cmp w24, #1               ← chwalk == MIN_CHAINWALK?
+  +15c b.eq +0x168
+  +160 cmp x22, x8
+  +164 b.ne +0x710
+  +168 ldr w8, [x19, #172]       ← **task->prio**（设备偏移 0xac）
+  +16c ldr w9, [x25, #64]        ← **waiter->prio**（waiter+0x40）
+  +170 cmp w9, w8
+  +174 b.ne +0x1a8               ← **prio 不等 ⇒ 直接跳到 trylock，完全绕过下面的 w28 设置！**
+  +178 tbnz w8, #31, +0x184
+  +17c mov w8, #1
+  +180 b +0x194
+  +194 cmp w8, #0
+  +198 csel w28, w28, wzr, eq    ← **只有 prio 相等才会走到这里，并把 w28 清 0**
+  +1a8 mov x0, x21 ; +1ac bl _raw_spin_trylock ; +1b0 cbnz w0, +0x1d4
+  +1f8 tbnz w28, #0, +0x2f8      ← w28=1 就进必 BUG 的路
+⇒ 我们写的 waiter->prio = 110，而 task->prio = 120（普通进程 nice 0）
+  ⇒ **不等 ⇒ 走 +0x174 ⇒ w28 保持初值 1 ⇒ 必跳 +0x2f8 ⇒ 必 BUG**
+  ⇒ 这才是八轮同一现场的终极原因；deadline/leftmost/owner 全是次要变量
+★ 修正：把 waiter->prio（bits+0x48 = fs+0x48，在第二块 outp 内，不污染 exp）写成 **120**，
+  使 prio 相等 ⇒ 过 +0x174 ⇒ 走到 +0x198 把 w28 清 0 ⇒ 不跳 +0x2f8 ⇒ 进 requeue ⇒ rt_mutex_dequeue → rb_erase
