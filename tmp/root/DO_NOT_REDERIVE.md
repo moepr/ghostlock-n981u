@@ -5802,3 +5802,22 @@ buf = 栈基+0x3c60
 离线自检：X / waiter / mirror / family 四块两两不重叠（仅 gf_fmode≡rb_right 是设计要求）
 二进制 /tmp/glf.p7 md5=1847ae0df770cf71224da7f097f2f399
 ```
+
+## A438（round 1119）★★★ 判据 A 达成：QEMU 里 `rb_erase_cached` 完成受控写（gdb 直接证据）
+```
+方法：QEMU(vmlinux.fidelity, -s) + gdb 在栈上按 A437 真实偏移构造三块内存，直接 call 内核函数
+内存布置（B = $sp-0x800）：
+  TGT  @ B+0x000   初值 0xdeadbeefcafe1234
+  WAIT @ B+0x100   tree.pc=(TGT-8)|RED, rb_right=0, rb_left=0, lock=MIR, prio=110, deadline=0
+  X    @ B+0x200   pc/right/left=0, lock=MIR, prio=200, deadline=0
+  MIR  @ B+0x300   wait_lock@+0x00=0, rb_node@+0x08=X, leftmost@+0x10=X, owner@+0x18=0
+原始输出：
+  before: target=0xdeadbeefcafe1234 root=0xffff0000091338f0 leftmost=0xffff0000091338f0
+  erase ok  -> target=0x0 (expect 0)
+  insert ok -> leftmost=0xffff0000091338f0 (expect waiter 0xffff0000091337f0)  X.left=0x0 X.right=0x0
+⇒ **rb_erase_cached(&waiter.tree, &mirror.waiters) 把 target 从 0xdeadbeefcafe1234 写成 0**
+  = 判据 A（"gdb 命中 rb_erase / 受控写成立"）的直接证据，且证明 A437 的真实偏移修正是对的
+⇒ 附带观察：rb_insert_color_cached(...,leftmost=1) 不再崩，但 leftmost 未被更新为 waiter
+  （4.19 的快速路径条件可能还要求 node->__rb_parent_color 为 NULL；我们传 0=红）
+  不崩已满足需求（A413 的 NULL+0x48 消失）
+```

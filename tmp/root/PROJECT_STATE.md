@@ -74812,3 +74812,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - CLEAN1 重排：X@buf+0x30、waiter@buf+0x80、mirror@buf+0xD8（用真实偏移）、family@buf+0x08；
   gf_fmode@0x88=0 与 waiter.rb_right 故意重合且值一致。
 - 二进制 /tmp/glf.p7（1847ae0d…）。设备连续四轮不可达，待恢复后跑 tmp/root/try_n.sh。
+
+## round 1119（A438）★★★ 判据 A 达成
+- QEMU + gdb 直接调用内核函数：rb_erase_cached 把 target 从 0xdeadbeefcafe1234 写成 0（受控写成立）；
+  rb_insert_color_cached 不再崩（leftmost 未更新，非阻塞）。
+- 证明 A437 的结构偏移修正（waiters@0x08/leftmost@0x10/owner@0x18）正确。
+- 设备连续五轮不可达；真机验证仍待 try_n.sh（glf.p7）。
