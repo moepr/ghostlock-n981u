@@ -3198,7 +3198,9 @@ static int run_stage(uint64_t pc, uint64_t right)
                             r1, g_w_ret, g_w_returned,
                             (g_t0_ms ? now_ms() - g_t0_ms : 0ULL),
                             (g_t_wq ? now_ms() - g_t_wq : 0ULL)); mark(_b); }
-    if (r1 != -EDEADLK) { printf("[!] stage: requeue#1=%d\n", r1); ms(200); stage_cleanup(g_fs); return 1; }
+    if (r1 != -EDEADLK) { printf("[!] stage: requeue#1=%d\n", r1); ms(200); stage_cleanup(g_fs);
+        if (getenv("G12_NO_EXIT")) { mark("park:no-exit-rq1"); for (;;) __asm__ __volatile__("yield" ::: "memory"); }
+        return 1; }
     if (getenv("G12_PROC_LEAK")) {   /* ★A347: 此刻 W 正阻塞在 futex ⇒ /proc/<tid>/syscall 的第 8 个字段是内核 sp
                                       *   base = sp & ~0x3fff ⇒ 比 perf 采样可靠得多 */
         char _pn[64], _bb[256]; int _f, _n = 0;
@@ -3239,9 +3241,13 @@ static int run_stage(uint64_t pc, uint64_t right)
     ms(50);
     r2 = cmp_requeue_pi(&g_fs->L2, &g_fs->L);
     (void)r2;
-    if (!waitms(&g_w_returned, 3000)) { printf("[!] stage: W did not return\n"); stage_cleanup(g_fs); return 2; }
+    if (!waitms(&g_w_returned, 3000)) { printf("[!] stage: W did not return\n"); stage_cleanup(g_fs);
+        if (getenv("G12_NO_EXIT")) { mark("park:no-exit-wret"); for (;;) __asm__ __volatile__("yield" ::: "memory"); }
+        return 2; }
 
-    if (!getenv("G12_T2_FOREVER") && !waitms(&g_t2_done, T2_TIMEOUT_MS + 3000)) { printf("[!] stage: T2 timeout\n"); stage_cleanup(g_fs); return 2; }
+    if (!getenv("G12_T2_FOREVER") && !waitms(&g_t2_done, T2_TIMEOUT_MS + 3000)) { printf("[!] stage: T2 timeout\n"); stage_cleanup(g_fs);
+        if (getenv("G12_NO_EXIT")) { mark("park:no-exit-t2"); for (;;) __asm__ __volatile__("yield" ::: "memory"); }
+        return 2; }
     /* 2022: G12_T2_EXTRA_MS — extra settle time after T2 left, so its waiter is
      * really removed from W->pi_waiters before H_B triggers (§二〇二一). */
     if (getenv("G12_T2_EXTRA_MS")) ms(atoi(getenv("G12_T2_EXTRA_MS")));
@@ -3260,7 +3266,9 @@ static int run_stage(uint64_t pc, uint64_t right)
         g_w_stamped = 1; __sync_synchronize();
         mark("stamp-main-done");
     }
-    if (!waitms(&g_w_stamped, 3000)) { printf("[!] stage: W did not stamp\n"); stage_cleanup(g_fs); return 2; }
+    if (!waitms(&g_w_stamped, 3000)) { printf("[!] stage: W did not stamp\n"); stage_cleanup(g_fs);
+        if (getenv("G12_NO_EXIT")) { mark("park:no-exit-stamp"); for (;;) __asm__ __volatile__("yield" ::: "memory"); }
+        return 2; }
     if (getenv("G12_STAMP_FX2")) {   /* ★A293: 触发前只需等喷涂完成 */
         if (!waitms(&g_w_stamped, 3000)) mark("fx2-wait-stamped TIMEOUT");
         else mark("fx2-stamped ok");

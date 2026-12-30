@@ -6105,3 +6105,18 @@ main 侧（无条件）：if (!waitms(&g_w_stamped, 3000)) { …; stage_cleanup(
    又彻底消除 __fput panic 路径
 二进制 /tmp/root/bin/glf.p15  md5 见输出；三个脚本已切到 p15
 ```
+
+## A459（round 1142）把所有 stage 失败路径改成「失败也不退出」
+```
+A458 之后继续排查同类风险，发现 main 侧还有 4 处 false-exit：
+  3201  if (r1 != -EDEADLK) { …; return 1; }              ← requeue 非 EDEADLK 就退出（A424 那批 rq1=0 正是这条）
+  3242  W did not return   ⇒ return 2
+  3244  T2 timeout         ⇒ return 2
+  3263  W did not stamp    ⇒ return 2
+任一条命中 ⇒ 进程退出 ⇒ __fput(udp) 卡 180s ⇒ 内核 panic（看起来像"链崩了"，其实是自杀）
+修正：每处 return 之前插入
+  if (getenv("G12_NO_EXIT")) { mark("park:no-exit-xxx"); for(;;) yield; }
+⇒ 加上 G12_NO_EXIT=1 后，任何 stage 失败都会 park 而不是退出：
+   设备保住、marks 留下失败原因，可反复试而不用等 10 分钟重启
+二进制 /tmp/root/bin/glf.p16  md5 见输出；三个脚本已切到 p16 且带 G12_NO_EXIT=1
+```
