@@ -5850,3 +5850,19 @@ buf = 栈基+0x3c60
 新增 tmp/root/run_all.sh：设备回来自动等待 → push+校验 md5 → 跑 3 次 → 读 marks 判 rq1/getuid →
   崩则自动抓 KP 并判型（top_waiter / enqueue 慢路径 / 0x48 / softdog / DEFEX / RKP）
 ```
+
+## A441（round 1123）设备短暂回来的窗口：连跑 3 次全崩，marks 读不到
+```
+11:54 设备恢复（ping 5.289 ms）⇒ run_all.sh 自动开跑
+原始输出：
+  [2] md5=1847ae0df770cf71224da7f097f2f399
+      [x8] n=6819 nv=2 cred=0xffffffc031823f00 votes=253
+      [2] CRASH no-rq1 no-getuid     marks: （空）      [KP] none
+  [3] md5=1847ae0d…  [x8] n=7462 nv=4 cred=0xffffffc032054c40 votes=859
+      [3] CRASH no-rq1 no-getuid     marks: （空）      [KP] none
+⇒ marks 空是因为**读取时设备正在重启**（adb offline），不是程序没写
+⇒ KP 也读不到（同样时机问题）
+12:08 复检：ping 无响应、adb 无设备、`ip neigh` 显示 192.168.31.142 **FAILED**（不在网络）
+⇒ 结论：这 3 次的 marks/KP 都还没拿到；需要设备稳定在线后读 /sdcard/gl_marks.txt（持久）
+   下次恢复后**只跑 1 次**（N=1），跑完立刻（不等待）读 marks，再决定是否继续
+```
