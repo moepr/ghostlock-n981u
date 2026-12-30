@@ -75137,3 +75137,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - p49（boff=0x3c58 + lk=+0x18）：喷涂落地；崩点从 +0x838 推进到 **+0x7fc**，lr=+0x3f8 ⇒ rb_insert_color_cached 已执行。
 - +0x7fc = owner<=1 且 leftmost->lock != lock 的断言 ⇒ owner 字段（fs+0x38）疑似被 do_select 写回清零。
 - 新增保护：stamp-reject-align 标记 + 没喷涂就不触发（g_ps_bits 门）。
+
+## round 1193（A525）★
+- +0x7fc 语义解出：owner≤1 ⇒ leftmost(*(lk+0x18))=sb+0x3ce0 且其 lock 字段=0 ⇒ brk。
+- x3=x21=lk、x1=lk+0x10、lr=+0x3f8 ⇒ +0x324/+0x32c 一簇与 +0x3ec insert 均已执行。
+- p48/p49 对照：X25 不总是 waiter（+0x60c 会改写 x25），仍以 A131/A132 的 bits=栈基+0x3cd8 为准。
+- 真截断点是 stamp-pre 的 char _b[64]，已改 256。
+- 已启动 boff 扫描（0x3cd8/0x3c58/0x3c60/0x3c50）；QEMU wdepth.py 已就绪但 guest 无 PI 阻塞任务。

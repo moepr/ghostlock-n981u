@@ -7345,3 +7345,32 @@ p49 实机（boff=0x3c58 + lk=+0x18 + prio=110 + target=0xdeadc0de）：
   (2) 或者绕开 owner 检查：让链在 +0x428 之前就 return（把 owner 设成极小值的反面——即确保 owner>1）。
   (3) 判据 A 的近路：既然 insert 已经执行，说明 erase 也执行了；只要让 erase 那一步的 parent 是毒值
       （waiter->tree.parent_color = fs+0x08）并确认它没被 +0x334 的 str x25,[x25] 抢先覆盖即可。
+
+## A525（round 1193）★ 崩点语义解出（+0x7fc 的真实条件）+ p48/p49 的 waiter 位置对照 + 真·截断点
+```
+KP1922（p49）完整寄存器（原始）：
+  sp=ffffff803c0bbcb0 x0=ffffffc1b03ef388 x1=ffffff8036a93c80 x3=ffffff8036a93c70
+  x5=ffffffc1b03eeac0 x8=ffffff8036a93ce0 x9=ffffff8036a93ce0 x15=0x10 x19=ffffffc1b03eeac0
+  x21=ffffff8036a93c70 x22=0x8 x25=ffffff8036a93ce0 x26=ffffffc1b03ef388
+  相对 p49 的 sb（0xffffff8036a90000）：x1=sb+0x3c80  x3=x21=sb+0x3c70  x8=x9=x25=sb+0x3ce0
++0x7fc 的真实条件（本轮实测代入）：
+  +420 owner = *(x21+0x20) = *(sb+0x3c90) ≤ 1        ⇒ 走 +0x428 b.ls +0x7e4
+  +7e4 leftmost = *(x21+0x18) = *(sb+0x3c88) = sb+0x3ce0 （非 0，x8=x9=该值 ✓）
+  +7ec x10 = *(leftmost+0x38) = *(sb+0x3d18) = 0
+  +7f4 cmp x10,x21 ≠ ⇒ +0x7fc brk
+⇒ 即：本轮 leftmost 指向 sb+0x3ce0，而该处的 lock 字段是 0 ⇒ 断言命中
+★ x3 = x21 = lk 且 x1 = lk+0x10 ⇒ **+0x324 的 add x1,x21,#0x10 执行过**（紧接 +0x32c 的 erase）
+  lr=+0x3f8 又证明 +0x3ec insert 执行过 ⇒ 本轮的链路已经走过 "erase 一簇 → enqueue" 这一段
+p48 / p49 的 waiter 位置对照（关键）：
+  p48：bits=0x3cd8, spray waiter=0x3ce0, lk=0x3ce8 → KP 的 X25=0x3c60, X21=0x3c68（都比 spray 低 0x80）
+  p49：bits=0x3c58, spray waiter=0x3c60, lk=0x3c70 → KP 的 X25=0x3ce0（=p48 的 spray waiter）, X21=0x3c70(=lk ✓)
+⇒ 说明 x25 并不总是"waiter"：反汇编里 +0x60c 会 `ldr x25,[x8,#56]`（取某结构的 lock），
+  所以不能只凭 X25 断定 waiter 地址。
+⇒ 更可信的仍是 A131/A132 的原始测量：**waiter = bits+0x08，bits = 栈基+0x3cd8**（即 boff 原值）。
+★ 真正的 marks 截断点找到了：stamp-pre 那段是 `char _b[64]`（我上轮改 128→256 改错了地方，
+  实际是 64 字节缓冲），已改为 256 ⇒ 以后 stamp-pre 能完整打出 sb/D=/W=/build=。
+★ 已启动 boff 扫描（scan_boff.sh，后台）：0x3cd8 / 0x3c58 / 0x3c60 / 0x3c50 各跑一次，
+  判据 = KP 里是否出现毒值 0xdeadc0d6 / 崩点 pc 是否变化。
+★ QEMU 侧：写了 /root/glqemu/wdepth.py + wdrun.sh，在 rt_mutex_adjust_prio_chain 断点打印
+  task->stack / pi_blocked_on / DELTA 并遍历 init_task.tasks；但 guest 初始化走 "cred-only" 回退，
+  没有任何 PI 阻塞任务 ⇒ 断点未命中。要用它必须让 guest 造一个 PTHREAD_PRIO_INHERIT 阻塞线程。

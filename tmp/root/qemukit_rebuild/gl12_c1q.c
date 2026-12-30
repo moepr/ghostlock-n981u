@@ -2405,7 +2405,7 @@ static void stamp_waiter(void)
     /* ★1974：**mark 必须在 setsockopt 之前** —— mark 会 write+fsync，
      * 那是涂写之后的新 syscall，帧会把刚写进栈的 264 字节覆盖掉。*/
     {
-        char _b[64];
+        char _b[256];   /* ★A525: 64B 会把 sb 的末位 0 与 D=/W=/build= 截掉（A522 的假警报就是它） */
         snprintf(_b, sizeof _b, "stamp-pre off=0x%x lock=0x%llx sb=0x%llx D=%x W=%x sh=%d build=%s %s",
                  g_soff_base, (unsigned long long)g_lock,
                  (unsigned long long)g_stack_base,
