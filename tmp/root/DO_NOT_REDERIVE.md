@@ -6120,3 +6120,17 @@ A458 之后继续排查同类风险，发现 main 侧还有 4 处 false-exit：
    设备保住、marks 留下失败原因，可反复试而不用等 10 分钟重启
 二进制 /tmp/root/bin/glf.p16  md5 见输出；三个脚本已切到 p16 且带 G12_NO_EXIT=1
 ```
+
+## A460（round 1143）★★ CLEAN1 喷涂后没有 park ⇒ W 走进 pause() 把喷涂覆盖掉
+```
+代码事实（stamp_waiter 返回之后）：
+  if (getenv("G12_STAMP_FX1") || getenv("G12_STAMP_FX4")) { g_w_stamped = 1; for(;;) yield; }
+  ⇒ **只覆盖 FX1/FX4，不含 CLEAN1**
+⇒ CLEAN1 喷涂完成后，W 会继续执行到 for(;;) pause()（另有分支在 2815 行）
+  pause() 是 syscall ⇒ 内核会用调度器帧重压这段栈 ⇒ **刚喷进去的假 waiter/mirror/X 被覆盖**
+⇒ 这解释了为什么 CLEAN1 明明「mjoin r=0 / rq1=-35」都正常，链却仍然失败：
+   喷涂在 W 返回用户态后不久就被自己的 pause() 抹掉了
+修正：park 条件改为 (FX1 || FX4 || CLEAN1)
+⇒ 修复后 CLEAN1 链路的"喷涂时刻 → 触发时刻"之间不再有任何 syscall
+二进制 /tmp/root/bin/glf.p17  md5 见输出；三个脚本已切到 p17
+```

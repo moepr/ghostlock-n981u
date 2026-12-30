@@ -2822,7 +2822,7 @@ static void *w_thr(void *a)
     /* no syscall between the requeue and the deliberate stack write */
     waitv(&g_stamp_go);
     stamp_waiter();
-    if (getenv("G12_STAMP_FX1") || getenv("G12_STAMP_FX4")) {   /* ★A405: FX1/FX4 喷涂后纯自旋 */
+    if (getenv("G12_STAMP_FX1") || getenv("G12_STAMP_FX4") || getenv("G12_CLEAN1")) {   /* ★A460: CLEAN1 也必须喷涂后纯自旋，否则 pause() 的调度器帧会覆盖喷涂区 */
         g_w_stamped = 1; __sync_synchronize();
         for (;;) __asm__ __volatile__("yield" ::: "memory"); }
     /* A259: **stamp 之后绝不能有任何 syscall**（mark=open/write/fsync 会覆盖刚涂的栈区）
