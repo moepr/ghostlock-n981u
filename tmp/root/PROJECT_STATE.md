@@ -75232,3 +75232,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 假设"waiter=stack_fds+0x80"实装后（p60）实测 fault=0（链读到 lock=0）⇒ 该假设被否定，WREL 应为 0x08。
 - 矛盾收窄到 do_select 写回把 in 块替换为就绪位图（ret 每次不同 96/102/118 ⇒ 结果随机）。
 - 配置已回滚到 A538 成功几何（NFDS=320/BUF_OFF=0x3cd8/WREL=0x08）。
+
+## round 1203（A543/A544）
+- 诊断证明 320/320 fd 全部打开 ⇒ 写回保留输入；"位图覆盖"解释作废。
+- 关键实测：链读 waiter->lock 的落点 = 我们写 prio 的槽（fw+0x48），两次换 WREL 都跟着走 ⇒ lock 偏移是 fw+0x48。
+- 新增 G12_PS_SWAP=1（把 lk 写到 fw+0x48、prio 写到 fw+0x40），p62=412db567；已发跑但设备重启、KP 未落盘。

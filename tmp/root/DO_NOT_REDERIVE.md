@@ -7775,3 +7775,27 @@ p58 = eef4ebbb8d0b8004b2235ebee1f5e226（w-pre-stamp 诊断）
    更现实的路：**绕开 in 块** —— 让 waiter 的 tree 字段落在 out 块：
    把 fake lock 的 rb_leftmost（链在 +0x2f8 读的）指向 out 块内我们控制的字，
    使 +0x304 的比较通过，erase 就会用 out 块的数据。需要重新读 +0x2f8..+0x310 的判据再设计。
+
+## A543（round 1203）★ 诊断：320 个 fd **全部**打开成功，写回不会吃掉我们的值
+```
+在 open 循环后加诊断 mark，p61 = b2a4cad5fe3773be9d39e0ffd0500602，实机 marks：
+  …|w-pre-stamp|stamp-pre off=0x80 …|**ps-fds=320/320 errno=0**|
+   ps bits=ffffff8024193cd8 waiter=ffffff8024193ce0 lk=ffffff8024193ce8 tgt=deadc0de ret=113 L0=0
+⇒ 320/320 全开 ⇒ in/out 两块里"置位的 fd"全部就绪 ⇒ do_select 写回结果 = 输入 ⇒ **我们的值应被原样保留**
+⇒ 因此之前"写回把 in 块替换成就绪位图"的解释**站不住**；0x300000001 另有来源（见 A544）。
+```
+
+## A544（round 1203）★★ 链读 waiter->lock 的落点 = "我们放 prio 的那个槽"，两次实验都跟着 prio 走
+```
+实验 A（WREL=0x08，prio 写在 fw+0x48 = fs+0x48）：
+  KP1940：pc=_raw_spin_trylock+0x1c，lr=+0x2d4，**fault = 0x6e = 110 = 我们的 prio 值**
+实验 B（WREL=0x10，prio 写在 fw+0x48 = fs+0x50）：
+  KP1941：同样 pc/lr，**fault 仍是 0x6e = 110**
+⇒ 链把"我们写 prio 的那个槽"读成了 waiter->lock，并且这个槽的位置**随着我们的写入整体移动**
+⇒ 说明 rt_mutex_waiter 里 lock 相对我们坐标系的位置就是 fw+0x48（不是 fw+0x40）
+★ 处置（p62 = 412db5672e7444f39ec7b4621d8a1c99）：新增 G12_PS_SWAP=1
+   —— 把 lk 写到 fw+0x48（链真正读的槽），prio 改写到 fw+0x40。
+   已发跑（WRE8=0x08 + SWAP=1 + LK_REL=0x18），但设备随即重启，KP 未落盘。
+★ 若换位生效，预期链条：trylock(我们的 lk, 首字=0) 成功 → +0x2f8 leftmost=*(lk+0x18)=fs+0x30=0
+   → +0x314 → +0x318 *(waiter)=fs+0x10=? → +0x324 → erase(parent=该值) → fault 落在该值附近
+   ⇒ 下一次 KP 只要 fault 不是 0x6e 且不是垃圾，就说明 lock 已受控。
