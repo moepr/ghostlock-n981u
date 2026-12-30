@@ -7799,3 +7799,25 @@ p58 = eef4ebbb8d0b8004b2235ebee1f5e226（w-pre-stamp 诊断）
 ★ 若换位生效，预期链条：trylock(我们的 lk, 首字=0) 成功 → +0x2f8 leftmost=*(lk+0x18)=fs+0x30=0
    → +0x314 → +0x318 *(waiter)=fs+0x10=? → +0x324 → erase(parent=该值) → fault 落在该值附近
    ⇒ 下一次 KP 只要 fault 不是 0x6e 且不是垃圾，就说明 lock 已受控。
+
+## A545（round 1204）★★ 用 KP 寄存器定案：waiter->lock 偏移 = 0x40（不是 0x38）
+```
+原始（两个 KP 的寄存器，均取自 Oops 现场）：
+  KP1940（WREL=0x08 LK_REL=0x10）：x25 = ffffff8024193ce0（= sb+0x3ce0），x21 = 000000000000006e
+  KP1941（WREL=0x10 LK_REL=0x18）：x25 = ffffff80341cbce0（= sb+0x3ce0），x21 = 000000000000006e
+⇒ waiter 恒为 sb+0x3ce0 = bits+0x08（与 30/30 KP 一致）
+⇒ x21（next_lock = waiter->lock 的内容）在两轮都是 110 = 我们写的 prio
+⇒ WREL=0x08 时 prio 写在 fs+0x48 = waiter+0x40
+⇒ **rt_mutex_waiter 的 lock 字段偏移 = 0x40**（此前按 0x38 处理，整体错了一个 8 字节槽）
+修订后的字段表（相对 bits，bits = sb+0x3cd8，waiter = bits+0x08）：
+   fs+0x08 = tree.__rb_parent_color (= waiter+0x00)
+   fs+0x10 = tree.rb_right          fs+0x18 = tree.rb_left
+   fs+0x20 = pi_tree.__rb_parent_color
+   fs+0x38 = task
+   fs+0x48 = **lock**   ← 链读的就是这个槽（A544 的 G12_PS_SWAP 正是把 lk 写到这里）
+   fs+0x50 = prio       fs+0x58 = deadline
+⇒ 因此 p62（SWAP=1）的方向是对的：lk → fs+0x48、prio → fs+0x40。
+   换位后预期：x21 = lk（不再是 0x6e） ⇒ trylock 读 [lk]（fs+0x10 或 fs+0x18，我们写 0）成功
+   ⇒ +0x2f8 leftmost = *(lk+0x18) = 0 ⇒ +0x314 ⇒ +0x318 *(waiter)=fs+0x08=毒 ≠ waiter
+   ⇒ +0x324 → bl rb_erase_cached(parent=毒) ⇒ **fault ≈ 0xdeadc0d6 = 判据 A 的受控版**
+★ 设备当前 OFFLINE（19:26 起整机失联），恢复后先跑 p62 验证 x21 是否变成 lk。
