@@ -9783,3 +9783,22 @@ KP2056  fault = 0000000051ad0017
 
 ★ 下一轮（A625）：继续一开机一次的节奏刷 FAKE_CRED_LOW；若多次落地仍未变 root，
    则说明目标 task 不是本进程（g_task 来源问题），届时改用 comm 靶把身份钉死。
+
+## A625（round 1266）TRIG_N=2 实测：只消费了一次
+```
+配置：p127，FAKE_CRED_LOW + TGT_REL=0x8b8(comm) + LEAK_IN_W + LM_WAITER + TRIG_N=2，uptime=138s
+原始 gl12.log：
+  fakecredlow cred=ffffff8030173c60 tss=ffffff80317d50? tgt=ffffffc1b55da678
+  trig-verify uid=2000 (0=SUCCESS)
+  trig-ret=0 errno=0 done=0
+  fv-done first=2000 iters=4000 nohit
+  grep -c "trig-verify" = 1
+⇒ 设了 TRIG_N=2，但实际只产生了一次 trig-verify ⇒ 第二次触发没有发生
+  （要么代码里 TRIG_N>1 需要配合 G12_SPRAY_LOOP/边喷涂边触发那条路径，
+    要么第一次触发后状态已不可再消费）。
+⇒ umi 那份实现"一次跑三次写"依赖的是它自己的多轮 spray+trigger 结构，
+  不能只靠把 TRIG_N 调大来复现。
+
+★ 结论：本机要做多次写，必须把"喷涂→触发"做成循环（每次重新盖章），
+   这条留作后续任务；当前优先级仍是先把**单次落地**观测到（comm 靶 + GARBAGE-COMM）。
+```
