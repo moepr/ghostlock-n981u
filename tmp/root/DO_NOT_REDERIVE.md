@@ -8020,3 +8020,21 @@ A538（p56）那两次：x21 = 我们的 lk（lock 槽落在 fs+0x40）
 ★ 下一步（A557）：在 p64 组合上把 rb_right 写成哨兵（G12_PS_RIGHT_ABS=0xdead0001）：
    若 KP 出现 fault = 0xdead0011，说明**树字段已被我们控制**（rb_erase 会解引用它），
    那就可以把哨兵换成目标地址，走"任意地址读写"而不是依赖 parent_color。
+
+## A557（round 1209 续）TRIPLE+活堆假锁+RIGHT 哨兵：仍然"走完不崩、comm 不变"
+```
+p64 + G12_PS_RIGHT_ABS=0xdead0001，实机 marks（完整到 park-forever）：
+  …|ps bits=ffffff8021c63cd8 waiter=ffffff8021c63ce0 **lk=ffffffc0f06b5520** tgt=deadc0de ret=166|
+   trig-loop n=1 done|comm_self='glfZ|'|comm2='glfZ|'|stamp-done ret=166 rr=0 errno=0|park-forever|
+  （RIGHT 哨兵 = 0xdead0001 没有出现在任何 fault 里；没有内核崩）
+⇒ 说明链**根本没有走到 rb_erase**（连 +0x20 的子节点解引用都没发生）
+⇒ 于是问题从"字段不受控"变成"链在 erase 之前就返回了"
+   可能的提前返回点（按设备反汇编）：
+   +0x140/+0x144  task->pi_waiters 为空 ⇒ 直接 +0x710 返回
+   +0x284         waiter->lock != next_lock ⇒ +0x710
+   +0x288         （同上分支）
+   +0x2f8/+0x314  leftmost 相关
+★ 下一步（A558）：要判定是哪一处返回，**必须让程序在触发后仍能读内核状态**，
+   或改用"可观测的副作用"：把 pi_waiters/rb_root 相关的三个字段分别写成不同哨兵，
+   看哪一个哨兵导致崩溃模式变化；同时把 prio 扫 110/139 两个值（w28 翻转）。
+   本轮已把 A549~A557 的全部结论按时间顺序整理进 DO_NOT_REDERIVE.md（A1..A557）。

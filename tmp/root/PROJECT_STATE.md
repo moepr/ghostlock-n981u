@@ -75284,3 +75284,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 还原 A538 全部字段配置（去掉 ps-fds 与 w-pre-stamp 标记）后仍 fault=0x6e ⇒ 锁槽漂移是每次运行固有。
 - 唯一鲁棒组合：TRIPLE + lk=活堆地址（p64），实测完全不崩、链路走完、comm 未变。
 - 下一步：在 p64 组合上给 rb_right 写哨兵，验证树字段是否已被我们控制。
+
+## round 1209（A557）
+- TRIPLE+活堆假锁+RIGHT 哨兵：走完不崩、comm 不变 ⇒ 链根本没到 rb_erase（连子节点解引用都没发生）。
+- 问题重新定性为"链在 erase 之前返回"，候选 +0x144(pi_waiters 空)/+0x284(lock 不符)/+0x2f8(leftmost)。
+- 下一步：用不同哨兵定位返回点，并扫 prio 110/139 翻转 w28。
