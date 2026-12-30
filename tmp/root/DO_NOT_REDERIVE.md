@@ -5766,3 +5766,39 @@ opt=46 = MCAST_MSFILTER 对应 struct group_filter：
 改动：waiter 段从 0x90 回滚到 0x80（A430 的偏移假设作废）；family@0x88 改成 0
 二进制 /tmp/glf.p5 md5=60ad3cee23279ffcd1cb0d774754ba31；脚本 tmp/root/try_n.sh
 ```
+
+## A437（round 1118）★★★ QEMU 实测 struct rt_mutex 真实偏移 —— 我们一直错了 0x08
+```
+gdb(pahole 风格) 读 vmlinux.fidelity 的 ptype /o：
+  struct rt_mutex {
+      raw_spinlock_t        wait_lock;   /* 0x00 */
+      struct rb_root_cached waiters {    /* 0x08 */
+          struct rb_node *rb_node;       /* 0x08 */
+          struct rb_node *rb_leftmost;   /* 0x10 */
+      };
+      struct task_struct   *owner;       /* 0x18 */
+  };
+  struct rt_mutex_waiter {
+      tree      @0x00 (parent_color 0x00 / rb_right 0x08 / rb_left 0x10)
+      pi_tree   @0x18
+      task      @0x30
+      lock      @0x38
+      prio      @0x40
+      deadline  @0x48
+  };
+⇒ **rt_mutex 的 waiters 在 0x08 而不是 0x10，leftmost 在 0x10 而不是 0x18，owner 在 0x18 而不是 0x20**
+  A-记录 与 我们所有 mirror 写入都整体偏了 0x08 ⇒ leftmost 读到的其实是别的字段 ⇒ 之前大量崩因之一
+  （rt_mutex_waiter 的偏移与我们用的一致，没有问题）
+```
+
+## A437 布局重排（CLEAN1，单 MCAST 264B）
+```
+buf = 栈基+0x3c60
+  family   @ buf+0x08          （padding，无害）
+  X        @ buf+0x30..0x80    pc/right/left=0, task=g_task, lock=mirror, prio=200, deadline=0
+  waiter   @ buf+0x80..0xD0    pc=(cred+4-8)|RED, rb_right=0, rb_left=0, task=g_task, lock=mirror, prio=110
+    ★ gf_fmode@0x88 = 0 ⇒ 正好等于 waiter.tree.rb_right = 0（故意重叠，值一致）
+  mirror   @ buf+0xD8..0xF8    wait_lock@+0x00=0, rb_node@+0x08=X, leftmost@+0x10=X, owner@+0x18=0
+离线自检：X / waiter / mirror / family 四块两两不重叠（仅 gf_fmode≡rb_right 是设计要求）
+二进制 /tmp/glf.p7 md5=1847ae0df770cf71224da7f097f2f399
+```

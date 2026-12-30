@@ -74805,3 +74805,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - xmc_spray 的两处 setsockopt 返回值回传到 marks（A434）；二进制 glf.p3（7c3f19ae…）。
 - 设备 192.168.31.142 连续两轮完全不可达（ping 无响应 / adb not found），需人工恢复；
   恢复后直接 `bash tmp/root/try_m.sh`（BIN 已指向 glf.p3）。
+
+## round 1118（A437）
+- ★★★ QEMU gdb ptype 实测：struct rt_mutex 的 waiters@0x08 / rb_leftmost@0x10 / owner@0x18，
+  我们一直用的 0x10/0x18/0x20 整体偏 0x08 —— 这是长期崩因之一（rt_mutex_waiter 偏移无误）。
+- CLEAN1 重排：X@buf+0x30、waiter@buf+0x80、mirror@buf+0xD8（用真实偏移）、family@buf+0x08；
+  gf_fmode@0x88=0 与 waiter.rb_right 故意重合且值一致。
+- 二进制 /tmp/glf.p7（1847ae0d…）。设备连续四轮不可达，待恢复后跑 tmp/root/try_n.sh。
