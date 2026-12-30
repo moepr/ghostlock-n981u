@@ -75435,3 +75435,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 绑核+紧自旋后哨兵落地率 2/2（此前约 1/3）⇒ 官方缓解有效。
 - 修掉 g_task 用错的 bug：修前目标是内核镜像地址（pte=0 必崩），修后是堆内 task+0x7f8。
 - cred 配置仍未见 getuid 行：设备在 200ms 窗口内已 panic；rb_right=0 时的 +0x20 崩溃可能是写成功后的二次遍历。
+
+## round 1230（A585）★
+- 毫秒级 getuid 取证实现（p98=15caac02）；p98 首次出现 ALIVE（设备未崩）。
+- 但 4000 次 getuid 全为 2000 ⇒ 写未落在 task->cred；怀疑 g_task 与读 uid 的 task 不是同一个。
+- p99 观测到 trig-ret=-777 done=0 ⇒ 触发线程的 sched_setattr 在链里挂住（随后设备崩）。
+- 下一步：判 g_task 身份；把 cred 目标固定到 main 的 task，或改用外部 /proc 视角取证。

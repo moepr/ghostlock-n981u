@@ -8684,3 +8684,32 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    ① 把 main 的等待从 200ms 缩到 ~5ms（写落地后立刻 getuid），并在 marks 里同时记录时间戳；
    ② 若仍拿不到，就改为"写后自杀式取证"：让 main 在 1ms 内连读 20 次 getuid 并逐次 mark，
       取第一次为 0 的记录 —— 这样即使随后 panic，marks 里也已有证据。
+
+## A585（round 1230）★ 首次拿到"设备存活"的运行；并确认触发线程在链里挂住
+```
+【1】毫秒级取证已实现（p98=15caac02）
+  main 在触发后立刻 getuid 并落盘，然后连读 4000 次：
+  p98 实测 marks（原始）：
+     trig-thread-start
+     fv-first=2000 (0=SUCCESS)
+     fv-done first=2000 iters=4000 nohit
+  且 stage7 报 **ALIVE U0=88 U1=122**（设备没有崩！）
+  ⇒ 这是本项目第一次"跑完触发流程而设备存活"的样本，迭代成本从"每次等重启"降为"可直接重跑"。
+
+【2】但写没落在 task->cred 上（4000 次 getuid 全是 2000）
+  可能原因（待判）：
+    (a) 链提前返回，没走到 erase；
+    (b) 走到了、也写了，但写的是**另一个 task** 的 cred —— 因为 g_task 来自 perf 泄漏的 g_cur，
+        泄漏发生在线程 X，而 getuid 是在 main 里读的；若两者不是同一 task，读到 2000 就完全自洽。
+
+【3】加了触发返回值观测（p99=d27c2548）
+  p99 实测 marks：
+     trig-thread-start
+     trig-ret=-777 errno=0 done=0      ← g_trig_done 始终为 0
+  ⇒ 触发线程的 sched_setattr **没有返回**（链在里面挂住），随后设备崩了
+  ⇒ 与 p98 的 ALIVE 对照：链有时返回、有时挂住 —— 这也是"写是否发生"难以判定的原因。
+★ 下一轮（A586）：
+   ① 先判 (b)：让**触发线程自己**（或它所在 task）去读 uid —— 例如把改 cred 的目标改成
+      "W 的 task"或"触发线程的 task"，再看对应线程读到的 uid；
+      或在 main 里同时记录 /proc/self/status 的 Uid 行（外部视角，不依赖 g_task 身份）。
+   ② 若确认是 (b)，则把 g_task 固定为 main 的 task（在 main 里做一次 perf current 泄漏）。
