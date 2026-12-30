@@ -75672,3 +75672,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 反汇编读出 erase 前置判据：leftmost->lock==lock（否则 BUG），且 waiter->pc==waiter 时跳过 erase。
 - 由此得到天然"对照开关"：pc=waiter ⇒ 不写；可用于把落地率与写入成功解耦。
 - 刷样本已完成 2 次 reboot，GARBAGE-COMM 仍 0（按 7%-17% 属正常）。
+
+## round 1268（A627）
+- 新增 G12_PC_WAITER（p128=16c29ca2）：pc=waiter ⇒ chain 跳过 erase，作为"不写对照组"。
+- 设备本轮 ping FAIL，未跑；刷样本累计 2 次 reboot、GARBAGE-COMM 0。
+- 检索无新信息（仍只有 umi 的 r1/r2/r3 三写线索）。
