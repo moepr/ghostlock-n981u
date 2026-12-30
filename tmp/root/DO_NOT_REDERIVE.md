@@ -10462,3 +10462,28 @@ KP2138  07:09:09  fault=003dc030bdac4cfa  pc=rb_erase_cached+0x20            ←
 ★ 下一轮（A650）：重点不再是"能不能写"，而是"让写入落在本进程 W 线程的 task 上"：
    - 检查 g_task 的来源链（main 的 leak vs W 的 leak）到底取到了哪个 task；
    - 若无法保证，就改用"先写 comm 自证身份，再写 cred"的两步法（同一套几何，只需命中两次）。
+
+## A651（round 1276）★★ 两个关键事实被确认：cred 泄漏成功、LEAFZERO 已武装
+```
+【设备原始日志（grep -aE，注意设备 grep 是 toybox，不支持 \|）】
+  leak-start
+  x8-cred-ok
+  leafzero cred=ffffffc1cf2a5b80 tgt=ffffffc1cf2a5b84
+⇒ ① G12_LEAK_X8 的 cred 指针泄漏**成功**（x8-cred-ok），得到真实的 cred 对象地址
+     0xffffffc1cf2a5b80（0xffffffc1… 属线性映射/slab，符合 kmalloc 的 cred）
+⇒ ② G12_LEAFZERO 分支**确实生效**（此前以为没跑，其实是我又用 toybox 不支持的 `\|` 去 grep）
+     target = cred+4 = **cred->uid**，写入值 pc = 0
+
+【这条组合为什么理论上最优】
+  · 不需要假 cred ⇒ 彻底绕开"假 cred 位于内核栈、线程退出后失效"的问题（A649 的崩点）
+  · pc = 0 ⇒ rb_erase 写完 +0x80 后 `ands x9,pc,#~3 ⇒ 0` 直接 b.eq +0x128 干净返回，
+    不再拿 pc 当 parent 指针（避免 KP2099/2083 那类"写完必崩"）
+  · 目标 cred->uid 是**所有线程共享**的 cred 结构 ⇒ 一旦写中，本进程任何线程 getuid() 都变 0
+
+【当前唯一未解的两点】
+  ① 落地率仍是少数（LAND_STATS 累计 LANDED 5+ / notlanded 20+）；单轮已压到 ~2 分钟
+  ② 已落地样本里有死在"erase 之后的 pi 插入"的：KP2150 fault=0x8 pc=rb_insert_color_cached+0x44
+     （A612 的结论：leftmost 指向 waiter 自身会触发 pi 插入；改指页内假节点可跳过 ⇒ 现用 LM_FAKE2）
+★ 下一轮（A652）：继续跑 LEAK_X8 + LEAFZERO + LM_FAKE2，盯 fv-HIT / selfcomm；
+   若仍在 rb_insert_color_cached 崩，按 A608b 让假根自指并把 rb_node 与 leftmost 统一。
+```
