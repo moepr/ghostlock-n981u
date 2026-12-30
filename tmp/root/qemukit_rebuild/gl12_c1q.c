@@ -157,6 +157,9 @@ static volatile int g_fx2_go2, g_fx2_ok2;
 static volatile int g_pause_go;   /* ★A375: gdb 暂停点（guest 验证用） */
 static volatile uint64_t g_fx_bits;
 static volatile int g_stamp_go, g_w_stamped, g_stamp_ret, g_stamp_errno, g_stamp_rr;
+/* ★A469: CLEAN_PS 喷涂参数取证（main 侧打印，避免覆盖 W 的栈） */
+static volatile unsigned long long g_ps_bits, g_ps_waiter, g_ps_lk, g_ps_tgt; static volatile int g_ps_ret;
+
 /* ★A173: rt_sigreturn 512B FP/SIMD 喷涂载体（sigframe.vregs 在 user uc+0x1e0） */
 static int g_sig_fill = 0;
 static unsigned long g_sig_payload[64];
@@ -2445,8 +2448,11 @@ static void stamp_waiter(void)
         * bits=栈基+0x3cd8 ⇒ waiter=bits+0x08(=栈基+0x3ce0，设备实测位置)
         * waiter 0x08..0x58（tree/pi_tree/task/lock/prio/deadline）
         * mirror 0x58..0x78（wait_lock/rb_node/leftmost/owner，**全字段用户可控**） */
-        long nfds = 320;
-        size_t szf = (size_t)(((nfds + 63) / 64) * 8);      /* 40 ⇒ 6*40=240 ≤ 256 ⇒ 走栈 */
+        long nfds = getenv("G12_PS_NFDS") ? atol(getenv("G12_PS_NFDS")) : 320;
+        size_t szf = (size_t)(((nfds + 63) / 64) * 8);      /* 40 ⇒ 6*40=240 ≤ 256 ⇒ 走栈
+                                                             * ★A472: nfds=128 ⇒ szf=16 ⇒ 仅覆盖 bits+0x00..0x30
+                                                             *   = waiter.tree(pc/right/left) + pi_tree(pc/right)
+                                                             *   ⇒ task@0x38 / lock@0x40 / prio@0x48 **保留内核原值** */
         unsigned char *fs = (unsigned char *)calloc(1, szf * 3);
         uint64_t boff = getenv("G12_BUF_OFF") ? strtoull(getenv("G12_BUF_OFF"), NULL, 0) : 0x3cd8UL;
         uint64_t bits = (uint64_t)g_stack_base + boff;
@@ -2470,7 +2476,8 @@ static void stamp_waiter(void)
         *(uint64_t *)(fs + 0x50) = 0;                  /* waiter.deadline */
         *(uint64_t *)(fs + 0x58) = 0;                  /* mirror.wait_lock */
         *(uint64_t *)(fs + 0x60) = waiter;             /* mirror.waiters.rb_node  = waiter */
-        *(uint64_t *)(fs + 0x68) = waiter;             /* mirror.waiters.leftmost = waiter */
+        *(uint64_t *)(fs + 0x68) = getenv("G12_PS_L0") ? 0 : waiter;   /* ★A469: leftmost=0 对照 */
+        g_ps_bits = bits; g_ps_waiter = waiter; g_ps_lk = lk; g_ps_tgt = target;
         *(uint64_t *)(fs + 0x70) = (uint64_t)g_task;   /* mirror.owner = g_task (>1) */
         { struct rlimit rl; rl.rlim_cur = rl.rlim_max = (rlim_t)(nfds + 1024); setrlimit(RLIMIT_NOFILE, &rl); }
         { int k; for (k = 0; k < (int)nfds; k++) if (open("/dev/null", O_RDONLY) < 0) break; }
@@ -2480,6 +2487,7 @@ static void stamp_waiter(void)
               long r = syscall(SYS_pselect6, (int)nfds, fs, fs + szf, fs + 2 * szf, &tv0, (void *)0);
               g_stamp_ret = (r < 0) ? -errno : (int)r; g_stamp_errno = errno;
           } }
+        g_ps_ret = g_stamp_ret;
         g_w_stamped = 1; __sync_synchronize();
         /* 喷涂后绝不能有 syscall（mark/printf 都会覆盖）：由 main 侧读 g_stamp_ret 输出 */
         for (;;) __asm__ __volatile__("yield" ::: "memory");
@@ -2560,6 +2568,10 @@ static void stamp_waiter(void)
     { int _on = MCAST_BLOCK_SOURCE;
       const char *_oe = getenv("G12_MCAST_OPT");
       if (_oe && _oe[0]) _on = (int)strtol(_oe, NULL, 0);
+      if (getenv("G12_SKIP_SPRAY")) {   /* ★A477: 完全不喷涂 —— 用来判 CLEAN1 时序是否造出"干净悬垂" */
+          mark("skip-spray");
+          r = 0;
+      } else
       { const char *_rp = getenv("G12_STAMP_REPEAT");
         long _n = (_rp && _rp[0]) ? strtol(_rp, NULL, 0) : 1;
         if (_n < 1) _n = 1;
@@ -3351,6 +3363,9 @@ static int run_stage(uint64_t pc, uint64_t right)
         g_w_stamped = 1; __sync_synchronize();
         mark("stamp-main-done");
     }
+    if (getenv("G12_PS_MARK")) { char _b[144]; snprintf(_b, sizeof _b,
+        "ps bits=%llx waiter=%llx lk=%llx tgt=%llx ret=%d L0=%d",
+        g_ps_bits, g_ps_waiter, g_ps_lk, g_ps_tgt, g_ps_ret, getenv("G12_PS_L0") ? 1 : 0); mark(_b); }
     if (!waitms(&g_w_stamped, 3000)) { printf("[!] stage: W did not stamp\n"); stage_cleanup(g_fs);
         if (getenv("G12_NO_EXIT")) { mark("park:no-exit-stamp"); for (;;) __asm__ __volatile__("yield" ::: "memory"); }
         return 2; }

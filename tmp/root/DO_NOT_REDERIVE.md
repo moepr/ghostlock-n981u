@@ -6353,3 +6353,25 @@ KP1891：
 ⇒ 修正方向：喷涂必须保证「任何真实锁的 leftmost 指向的 waiter，其 lock 字段 == 那把锁」；
    要么把 lock 写回真实锁指针（未知），要么先让该 waiter 离开锁树再改 tree
    —— 单纯"改 lock=mirror"在任何情况下都会把内核打死
+
+## A478（round 1153）★★★ 不喷涂也崩 ⇒ CLEAN1 时序本身就把内核置于"随时 BUG_ON"状态
+```
+p27 = 181498074f200b9bdf9a8b2905e573dd（新增 G12_SKIP_SPRAY：完全跳过 setsockopt 喷涂）
+stage5 = CLEAN1 + SKIP_SPRAY + TRIG_N + PARK_FOREVER + NO_EXIT
+真机：
+  md5=181498074f200b9bdf9a8b2905e573dd
+  [+] stack leak confirmed 0xffffff8035498000 x2
+  [stage5] CRASH  U0=120 U1=（设备重启过）
+⇒ **一次喷涂都没做，设备照样崩**
+⇒ 结合 A476（崩溃发生在别的线程的 task_blocks_on_rt_mutex 路径）：
+   CVE 一旦被触发（rq1=-EDEADLK 环成立 → W 的 waiter 被 remove_waiter 用 current 摘除，
+   而不是 waiter->task），内核就进入「某个真实 rt_mutex 的 waiters 树里挂着一个
+   lock 字段已失效的 waiter」的不一致状态
+   ⇒ 之后任何任务阻塞到那把锁上，rt_mutex_top_waiter() 的 BUG_ON(w->lock != lock) 必然命中
+⇒ 结论：**这不是喷涂/布局问题，而是漏洞触发后的内核状态本身不可持续**
+⇒ 利用窗口必须极短：在"链成立"与"别的任务阻塞"之间完成 erase 写；
+   任何多余的 syscall / 等待（例如 main 等 g_w_stamped 的 3 秒超时）都会错过窗口
+⇒ 方向修正（A479）：
+   1) 去掉 main 侧一切等待（W 完成喷涂后由 W 自己立即触发，不经 main）
+   2) 或让 T1/T2 在关键期不阻塞（park 在用户态而非内核锁上）
+   3) 目标写入必须靠"这一次 erase"，不能期待第二次机会（第二次之前设备已经 BUG）
