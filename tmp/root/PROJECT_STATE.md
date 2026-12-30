@@ -75568,3 +75568,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 反汇编定位：0x8 来自 chain+0x5dc 的 insert，它插的是 waiter->pi_tree 到 **task->pi_waiters** 树，
   与我们假锁的 waiters 树无关；+0x44 会读 [parent_parent+8]，parent_parent=0 就 fault。
 - 下一步：设法让 task->pi_waiters 自洽（或用一次 leaf-zero 把它清成空树）。
+
+## round 1251（A609）
+- 定位 task->pi_waiters.rb_node = task+0x8E0（rb_leftmost@0x8E8，pi_blocked_on@0x8F8）。
+- PIW_EMPTY（p119=4c7c7be8）未能消除 fault=0x8（KP2049）。
+- 提出关键怀疑：LM_WAITER=1 可能让 erase 走 +0x64 分支而跳过 +0x80 的 store；
+  下一轮用"未映射目标 + LM_WAITER"的决定性实验来验证写到底有没有发生。

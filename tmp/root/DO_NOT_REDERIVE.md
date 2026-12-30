@@ -9316,3 +9316,30 @@ attempt 计数 = 20，ev 命中 0x47530000 的次数 = 0
    task->pi_waiters 在 task_struct 里是 rb_root_cached（rb_node + rb_leftmost），
    而 task 是 g_task（我们用 perf 泄漏/ABS 指定）——可以考虑先用一次 leaf-zero 写把
    task->pi_waiters.rb_node 清 0（+ 保持 leftmost=0），这样 ② 走空树分支、node->pc 被显式清零。
+
+## A609（round 1251）定位 pi_waiters 偏移；PIW_EMPTY 未奏效 ⇒ 先验证"LM_WAITER 下写到底有没有发生"
+```
+【1】task->pi_waiters 偏移（原始反汇编，chain 里的 root 参数）
+     +494  add x1, x19, #0x8e0   ; task->pi_waiters.rb_node = task+0x8E0
+     +49c  bl rb_erase_cached
+     +514  add x1, x19, #0x8e0
+     +520  bl rb_erase_cached
+     +534/57c add x1, x19, #0x8e0
+     +5dc  bl rb_insert_color_cached
+   ⇒ task->pi_waiters = {rb_node@0x8E0, rb_leftmost@0x8E8}；pi_blocked_on@0x8F8（2296，之前已证）
+
+【2】PIW_EMPTY（p119=4c7c7be8）：leaf-zero 写 0 到 task+0x8E0
+   两次设备跑都崩：
+     KP2049  fault=0x8  pc=rb_insert_color_cached+0x44   ← 没变！
+     KP2050  fault=垃圾  pc=rb_erase_cached+0x20
+   ⇒ 要么这次写根本没发生，要么崩的 insert 用的既不是 lock->waiters 也不是 task->pi_waiters。
+
+【3】★ 关键怀疑（必须先证伪/证实）
+   LM_WAITER=1 会把 erase 导到 leftmost==node 的那个分支（+0x64），
+   而 **+0x80 的 store 属于另一条分支（+0x78 入口）**。
+   若如此，则"开着 LM_WAITER 时那次写压根没有发生"——之前 KP2012 的写成功可能来自另一处 erase。
+★ 下一轮（A610）决定性实验：
+   用 **未映射目标** + LM_WAITER=1 + leaf-zero：
+     G12_HIJ_TGT_ABS=0xdead0000 G12_HIJ_VAL_ABS=0
+   · 若 KP 是 fault=0xdead0000 且 pc=rb_erase_cached+0x80 ⇒ 写发生了（LM_WAITER 不挡 store）
+   · 若 KP 是别的 ⇒ 写没发生，说明 LM_WAITER 与"写"互斥，必须换一条不靠 LM_WAITER 的活路
