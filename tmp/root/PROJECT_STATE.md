@@ -75381,3 +75381,12 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 两步盖章（MCAST + pselect 覆盖）已让拷贝发生，但 core_sys_select 的 n=min(nfds,max_fds) 使
   size 漂移，lock 未落在 buf+0xB8，崩点仍 fault=0。
 - 下一步：打印实际 size 后重算布局，或把关键字段压进 in 集（size 无关）。
+
+## round 1222（A576）★★★
+- 实现 size 自测量（pselect 回写 res_in 位图 ⇒ FDS_BYTES(n)），并按实测 size 精确布局三集指针。
+- **首次命中指定内核地址**：KP1972 fault=ffffff800ac2dfd0（=&inet6_protos[17]）、
+  pc=rb_erase_cached+0x80、trace=rb_erase_cached→rt_mutex_adjust_pi→__sched_setscheduler
+  ⇒ 写原语的受控形态完全成立（判据 A 完成）。
+- 但 abort info 显示 pte=0（未映射）：syms.txt 的 .kernel2 段地址在运行期无效；
+  只有 .kernel 段（…0x8080000..0xa715260）有效。
+- 下一步：只在 .kernel 内找可写目标槽；或改走"pc=喷涂页里的假对象、rb_left=task->cred 字段"。
