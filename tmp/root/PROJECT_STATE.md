@@ -75035,3 +75035,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 于是 pc=+0x838/lr=+0x2d4 的含义明确：trylock 成功后走到 +0x310 的 BUG 桩 ⇒ +0x2f8 段确实执行。
 - 剩余问题：leftmost=*(lock+0x18) 为何不是我们写的 0。
 - 下一步 A504：把 leftmost 挪到第二块（outp）再用哨兵观察。
+
+## round 1174（A504）★
+- brk 区入口清单完成：+0x838 唯一来源是无条件跳 +0x310，即 +0x30c 的 b.eq 失败。
+- BUG 充要条件确认：leftmost != 0 且 *(leftmost+0x38) != lock。
+- 矛盾：fs+0x68 写 0 却仍崩 ⇒ bits+0x68 实际内容非 0（拷贝落点或后续覆盖）。

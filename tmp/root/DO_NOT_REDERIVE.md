@@ -6831,3 +6831,27 @@ KP1909：
 ⇒ 下一步（A504）：把 leftmost 写成**另一个可分辨的哨兵**且不破坏 exp 位图 ——
    做法：不用第三块，把 mirror 整体前移，使 leftmost 落到**第二块（outp，fs[40..80)）**，
    那样它的值不会影响 do_select 的 exp 扫描，同时能用 0xdead1111 之类值观察是否被读到
+
+## A504（round 1174）★ 完整 BUG 桩清单：+0x838 的唯一入口是【无条件跳】
+```
+ch.s（基址 0xffffff8008146ca4）里跳到 brk 区的**全部**指令：
+  +0x310  b    +0x838    ← **无条件**（前面 +0x30c 的 b.eq +0x318 不成立才会落下来）
+  +0x474  b.ne +0x83c
+  +0x4c0  b    +0x840
+  +0x4d8  b.ne +0x848    ← 另一份同语义检查（入口 +0x264 cbnz → +0x4c4）
+  +0x630  b.ne +0x844
+  +0x81c  b.ne +0x84c
+⇒ KP 报 pc=+0x838 ⇒ **崩在 +0x310**，即 +0x30c 的 b.eq 没成立
+   +0x2f8: ldr x8, [x21, #24]   ⇒ x8 = leftmost = *(lock+0x18)
+   +0x2fc: cbz x8, +0x314       ⇒ leftmost==0 就该跳走
+   +0x304: ldr x8, [x8, #56]    ⇒ w->lock
+   +0x308: cmp x8, x21
+   +0x30c: b.eq +0x318
+   +0x310: b   +0x838           ⇒ BUG
+⇒ 即 BUG 的充要条件是：**leftmost != 0 且 *(leftmost+0x38) != lock**
+⇒ 而 A501 把 fs+0x68 写 0，理论上 leftmost 必为 0 ⇒ 该走 cbz
+⇒ 仍崩 ⇒ **bits+0x68 的实际内容不是 0**，尽管 fs[104] 确实是 0 且在拷贝区间内
+⇒ 下一步（A505）：同一轮里把 leftmost 写成 waiter 指针、lock 写成 mirror（A499 做过，仍崩），
+   这次额外把 **waiter->lock 也写成同一 mirror** 并让 mirror 的 leftmost 再次指向 waiter，
+   形成"leftmost→waiter→lock→mirror→leftmost"的闭环，再用 lock 哨兵法确认
+   （若闭环仍崩在 +0x310，说明 *(leftmost+0x38) 读的位置与 waiter+0x38 不同）
