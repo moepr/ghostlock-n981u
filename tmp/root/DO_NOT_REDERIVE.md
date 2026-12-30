@@ -6777,3 +6777,19 @@ KP1907 崩点**完全不同**：
    那些值还没等到链读到，就已经在 do_select 阶段改变了 select 的行为或让现场崩在别处
 ⇒ 修正方向（A501）：**第三块（exp）必须保持全 0**，所有指针类字段只能放在前两块（inp/outp，共 80 字节）
    或者把 exp 参数改成 NULL 并不再用第三块
+
+## A501（round 1171）第三块清零后 select 稳定，但链里仍 BUG（+0x838 / 同一 Code 行）
+```
+p41 = 2150f767595766a0c2b84da47a8a01cd（第三块 fs+0x58/0x60/0x68 全 0，owner 仍 0）
+真机 marks：bits=ffffff80323e3cd8 waiter=…bce0 lk=…bd28(=bits+0x50) ret=123
+KP1908：kernel BUG at rtmutex_common.h:60!
+  pc=+0x838  lr=+0x2d4  Code: aa1503e0 9460ec3b 2a1f03f4 17ffffdb (d4210000)   ← 第四次逐字节相同
+⇒ 收获：**第三块清零后 do_select 不再出事**（A500 那次崩在 queued_spin_lock_slowpath，这次没有）
+   ⇒ A500 的"exp 位图被消费"结论成立，且"第三块全 0"确实是必要条件
+⇒ 但仍未解决：owner 写 0、leftmost 写 0，按 +0x1f8 的 tbnz 与 +0x2fc 的 cbz 两条路都该跳过 BUG
+   实际两处都没生效 —— 说明 w28(requeue 标志) 与 x8 的来源仍猜错了
+⇒ 重要考古：p32（A487，曾经走到 rb_erase_cached）的 osition 是 **mirror=bits+0x58 的错位布局**，
+   那次 owner 落在 bits+0x78（未写=栈垃圾）却走到了 erase ⇒ 说明 p32 走的是另一条分支，
+   不能用它反推"owner 该填什么"
+⇒ 下一步（A502）：不再猜寄存器语义，改用**参数扫描**——owner ∈ {0, 1, init_task, g_cur}
+   与 leftmost ∈ {0, waiter} 各跑一遍，用"崩点是否改变"作判据，直接锁定哪一组能越过 +0x838

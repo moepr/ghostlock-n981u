@@ -2488,10 +2488,14 @@ static void stamp_waiter(void)
         *(uint32_t *)(fs + 0x48) = 110;                /* waiter.prio   */
         *(uint64_t *)(fs + 0x50) = 0;                  /* waiter.deadline */
         *(uint64_t *)(fs + 0x58) = 0;                  /* mirror.wait_lock */
-        *(uint64_t *)(fs + 0x60) = waiter;            /* ★A499: rb_root = waiter（自洽：top_waiter 应返回 waiter） */
+        /* ★A501: 第三块（fs+0x50..0x78）= exp 位图，do_select 会消费其中每个置位 bit.
+         * 指针值会点亮大量 bit ⇒ 在 select 内部出事。故第三块必须全 0。 */
+        *(uint64_t *)(fs + 0x58) = 0;
+        *(uint64_t *)(fs + 0x60) = 0;
         *(uint64_t *)(fs + 0x68) = getenv("G12_PS_LM_SENTINEL")
             ? (uint64_t)strtoull(getenv("G12_PS_LM_SENTINEL"), NULL, 0)
-            : waiter;   /* ★A500: 哨兵实验 —— 判断 fs+0x68 是否真的落到 bits+0x68 */
+            : 0;
+        if (getenv("G12_PS_LM_SENTINEL")) *(uint64_t *)(fs + 0x68) = 0;   /* A501: 实验阶段也强制 0 */
         *(uint64_t *)(fs + 0x70) = getenv("G12_PS_OWNER_ABS")     /* ★A497: 哨兵实验 */
             ? (uint64_t)strtoull(getenv("G12_PS_OWNER_ABS"), NULL, 0)
             : (getenv("G12_PS_OWNER_REL")

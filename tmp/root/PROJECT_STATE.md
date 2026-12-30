@@ -75019,3 +75019,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - leftmost 哨兵 0x42424242（p40=f7f924d6）→ 崩点变为 do_select 内部的 queued_spin_lock_slowpath(NULL+0x48)。
 - 证明 fs+0x68 确实落盘（排除"落点可疑"），但第三块是 exp 位图，do_select 会消费其中的位。
 - 结论：指针类字段不能放第三块；A501 方向 = 第三块全 0 / exp 传 NULL，只用前两块 80B。
+
+## round 1171（A501）
+- 第三块全 0（p41=2150f767）⇒ do_select 稳定，回到链里的 rtmutex_common.h:60。
+- 但 owner=0/leftmost=0 两条 cbz 都没生效，寄存器语义仍猜错。
+- p32 曾到 rb_erase 但那是错位布局，不能反推 owner。
+- 下一步：owner × leftmost 参数扫描，用崩点变化作判据。
