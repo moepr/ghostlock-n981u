@@ -9526,3 +9526,37 @@ KP2056  fault = 0000000051ad0017
    利用"不 panic"的特性做**单开机多次尝试**：每轮 8 秒、失败即杀进程重来，
    并记录每次的 marks 阶段（trig-thread-start / trig-verify / fv-*），
    以此判断"链是否返回"以及"目标 task 身份"是否需要重新标定。
+
+## A615（round 1257）★★★ 决定性：写原语完整执行（fault 精确落在 init_cred+8）
+```
+配置：p123=29da6944，G12_LEAK_IN_W=1 + TASK_FROM_CUR=1 + CREDHACK=init_cred + CRED_REAL=1，uptime 147s
+实测（原始）：
+  KP2061  fault = ffffff800a4e50d8   pc = rb_erase_cached+0x94
+  KP2062  fault = ffffff800a4e50d8   pc = rb_erase_cached+0x94
+  0xffffff800a4e50d0 = init_cred，+8 = 0xffffff800a4e50d8
+
+对照反汇编：
+  +80  str x10,[x8]        ; ★ 把 pc(=init_cred) 写进 *(node->rb_left) = task->cred/real_cred —— **已经发生**
+  +84  b.eq +0x128         ; pc!=0 ⇒ 不走 leaf
+  +88  ldr x10,[x9,#16]    ; x9 = pc&~3 = init_cred（可读）
+  +8c  cmp x10,x0
+  +90  b.eq ...
+  +94  str x8,[x9,#8]      ; ★ 副作用：写 init_cred+8 ⇒ **只读页 ⇒ fault**
+
+⇒ 结论（三条同时成立，全部有原始证据）：
+  ① 印章落地（pc 用的是我们填的 init_cred）；
+  ② erase 走到了 +0x80，**写入已发生**；
+  ③ 崩的不是写本身，而是"把 pc 当作可写 parent"的副作用。
+
+⇒ 这解释了公开实现为什么要写完后"用 leaf-zero 把 init_cred+8 修回来"：
+   他们的 init_cred 落在**可写**段；我们的 init_cred 在**只读**页（A572 已证），
+   所以这条路在本机不能直接照搬。
+
+★ 由此得到两条可选路线：
+  (A) 用"可写的假 cred"当写入值（我们的栈页），并把假 cred 补全：
+      假 cred 放在 buf+0x00 ⇒ cred->security(0x78) 落在 buf+0x78（264B 窗口内 ✓），
+      让它指向页内的 fake tss（sid=1/SECINITSID_KERNEL），
+      SELinux 就不会再因 security=NULL 打死 mark()，exit 也不会 put_cred 崩。
+  (B) 找一条 +0x88/+0x94 不会写坏的第二分支：查阅 +0x64（leftmost==node）分支，
+      看它是否跳过副作用（该分支在 +0x104 之后走另一条路）。
+★ 下一轮（A616）：实现 (A) —— G12_FAKE_CRED_LOW=1。

@@ -75608,3 +75608,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   失败形态从整机崩变成挂住 ⇒ 可单开机快速重试。
 - 检索确认 lock->owner bit0 = HAS_WAITERS，owner<=1 即"无 owner"分支（+0x7e4 出口）。
 - 刷样本已切到 LM_WAITER+owner=0+CREDHACK 的安全配置并缩短单轮时间。
+
+## round 1257（A615）
+- KP2061/2062：fault=ffffff800a4e50d8（init_cred+8），pc=rb_erase_cached+0x94
+  ⇒ 写入（+0x80 把 init_cred 写进 task->cred/real_cred）已经发生，崩的是副作用（写只读页 init_cred+8）。
+- 因此"写原语"至此完整证实（不只是叶子写 0，指针写也成立）。
+- 公开实现的 init_cred 在可写段，本机在只读页 ⇒ 不能照搬；改走"可写假 cred + fake tss(sid=1)"路线。
+- 新增 G12_LEAK_IN_W（p123=29da6944）：在 W 线程内做 current 泄漏，使 g_task = 链遍历的那个 task。
