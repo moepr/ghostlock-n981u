@@ -75472,3 +75472,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   ⇒ 章落地 + 写路径执行 + leaf-zero 语义正确，三件事同时被证实。
 - 但用映射目标（cred / 自家页）的运行都 hang ⇒ 死锁在 store 之后（+0x84 → +0x128 之后）。
 - 下一步：定位 +0x128 之后的 hang；leaf-zero 写 cred->uid 已只差 cred 地址与"写后能返回"。
+
+## round 1236（A591）
+- waiter.prio=139 未能跳过 requeue（仍 hang）。
+- main pin 到 CPU3 做跨 CPU 取证也失败：连 fv 行都没出现 ⇒ 挂死会连带堵死取证通道（mark 的文件 IO）。
+- 修掉 stage7.sh 里重复的开关键。
+- 结论：必须读懂 +0x330 之后循环的退出条件，而不是继续试参数。

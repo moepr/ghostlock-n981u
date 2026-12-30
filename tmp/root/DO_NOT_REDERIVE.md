@@ -8865,3 +8865,26 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
    +0x12c ret               ; **直接返回，不做再平衡、不碰 parent**
    ⇒ 所以"写之后 hang"不可能在 erase 内部，只能在 **链的 requeue/循环段**（+0x330 之后）。
    ⇒ 这也解释了为什么把目标换成未映射地址会立刻 fault（+0x80），而换成映射地址就 hang。
+
+## A591（round 1236）requeue 抑制与跨 CPU 取证均未奏效；发现"挂死会把取证也一起卡住"
+```
+【1】waiter.prio 实验（p107=00dd7587）
+   把 waiter.prio 从 110 改成 139（与 SCHED_BATCH nice=19 的 task->prio 相等，期望跳过 requeue）
+   实测：仍 hang（marks 停在 trig-thread-start）
+   ⇒ wheter prio 相等并不改变结局；rtmutex 这条路径的 requeue 与 prio 的关系比 A558 的结论更复杂。
+
+【2】跨 CPU 取证实验（p108=b11fd384）
+   动机：链在触发线程上挂死时，其他 CPU 仍可运行 ⇒ 把 main（取证方）pin 到 CPU3，
+         触发线程 pin 到 CPU0，这样即使链挂死，main 也能读 uid 并落盘。
+   实测：marks 仍停在 trig-thread-start，**连 main 的 fv/trig-ret 行都没有出现**。
+   ⇒ 说明链挂死后把 mark() 依赖的内核资源也卡住了（f2fs/文件写入需要它持有的锁），
+      **"挂死"会连带把取证通道一起堵死** —— 这是一条重要的负面结论：
+      不能用"另一颗 CPU 去取证"来绕过挂死。
+
+【3】顺手修掉 stage7.sh 里重复的开关键（G12_TASK_FROM_CUR / G12_PIN_CPU 出现两次），
+   避免后续读到歧义配置。
+
+★ 现状（诚实）：判据 B 的剩余障碍是"写之后链必须返回"。目前三条尝试（owner、waiter.task、
+  waiter.prio）都没能让链返回；跨 CPU 取证也被证明无效。下一步需要真正读懂
+  rt_mutex_adjust_prio_chain 在 +0x330 之后那条循环的退出条件（逐条指令对照 4.19 源码），
+  而不是继续试参数。
