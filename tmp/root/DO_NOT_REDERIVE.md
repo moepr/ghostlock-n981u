@@ -6285,3 +6285,27 @@ KP1890：
    1) 用 pselect 的 res 区回写（copy_to_user(outp, bits+4*size)）验证 bits 观测点；
    2) 或让 W 在喷涂后 park，用 G12_PS_MARK 打印 bits/waiter/lk 三个值 + 与 Oops 的 sp 对齐；
    3) 同时修 QEMU tasks 遍历（scanned=2 提前退出），拿到 pbo-stack 的真实 delta 作交叉验证
+
+## A474（round 1148 续）★ 反转 A471：悬垂 waiter 的 lock 本来就是 NULL ⇒ 必须写 mirror
+```
+pselect 源码（fs/select.c 4.19.113 实证）：
+  603  long stack_fds[SELECT_STACK_ALLOC/sizeof(long)];      ← 每调用固定栈位置
+  623  bits = stack_fds;
+  624  if (size > sizeof(stack_fds) / 6)  ⇒ kvmalloc（堆）
+  638  fds.res_in = bits + 3*size; res_out = bits + 4*size; res_ex = bits + 5*size;
+  646-648 zero_fd_set(n, res_in/res_out/res_ex)               ← 只清后半 3*size，不动前三块
+  661  set_fd_set(...) 仅当 do_select 返回 >0 才写 res_*
+⇒ (a) nfds=320 ⇒ size=40 ≤ 42 ⇒ 走栈 ✓（nfds ≥ 336 会走堆，别超）
+   (b) 前三块 3*size 是纯用户数据、内核不改 ⇒ 是干净写载体
+   (c) res 区回写不能当"读原语"（返回 0 时是清零值，返回 >0 时是就绪位）
+★ 反转点：p26 (nfds=128) **没有覆盖 bits+0x40**，而 KP1890 显示 lock == NULL
+   ⇒ 这个 NULL 就是内核原值：悬垂 waiter 已被 rt_mutex_init_waiter() 置 lock=NULL
+   ⇒ 目标形态本来就是 "pi_blocked_on 指向一个 lock=NULL 的已释放 waiter"（GhostLock 的核心）
+   ⇒ 所以 A471 说"别改 lock、保留原值"在这台目标上不成立；**必须显式写入 mirror**
+⇒ 于是 p24/p25 的方向是对的（写 mirror + leftmost），BUG_ON 只剩一种解释：
+   leftmost 指向的节点 w 与 lock 不是同一个 mirror ⇒ 要么 waiter 地址算错，要么 mirror 位置/字段错
+下一轮方案（A475，二选一并行）：
+ 方案1  用 G12_PS_MARK 打出 bits/waiter/lk/tgt 实际值，与 Oops 的 sp(栈基+0x3ca0) 对齐，
+        确认 bits 到底是 0x3cd8 还是别的（若 bits 变，waiter=bits+0x08 也随之变）
+ 方案2  用 G12_FX1 那条早已验证过的等价路径（bits+0x80 当 X、owner=g_text 相对值），
+        它自带 G12_FX1_X / FX1_L0 / FX1_LK_OFF 三个可调项，可直接扫参数空间

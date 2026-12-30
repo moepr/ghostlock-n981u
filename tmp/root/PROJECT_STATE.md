@@ -74907,3 +74907,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - p26（nfds=128 最小喷涂）真机 → NULL 解引用（lock==NULL），与 p25 的 BUG_ON 分叉。
 - 两种解释待排除：bits 偏移错（覆盖区打在某 waiter 的 lock 上）或 pi_blocked_on 指向已释放 waiter。
 - 下一步：先做无破坏的偏移测量（res 区回写 / PS_MARK + Oops sp 对齐），并修 QEMU tasks 遍历。
+
+## round 1148 续（A474）
+- pselect 源码边界确认：nfds≤320 走栈（size≤42），前三块 3*size 是纯用户数据。
+- 反转 A471：p26 未覆盖 lock 却读到 NULL ⇒ 悬垂 waiter 的 lock 本来就是 NULL ⇒ 必须写 mirror。
+- p25 的 BUG_ON 只剩"waiter 地址或 mirror 字段算错"一种解释。
