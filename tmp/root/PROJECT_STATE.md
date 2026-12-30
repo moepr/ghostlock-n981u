@@ -74917,3 +74917,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 造出 QEMU 可跑 CLEAN_PS 的启动器（t80/init_ps.c）与 initrd_ps.cpio.gz，gl12g 已进 mode 28。
 - 但 QEMU perf 采样拿不到 SP（W stack leak failed），g_stack_base 恒为 0 ⇒ CLEAN_PS 在 QEMU 不可运行。
 - R3 判定不可行（平台缺能力，非脚本问题）；偏移验证全部回到真机。
+
+## round 1152（A476）★★
+- PARK 模式（不触发链）也崩：BUG_ON 在 task_blocks_on_rt_mutex 路径触发。
+- 崩溃线程栈基(0x28c10000) ≠ W 泄漏栈基(0x28638000) ⇒ 崩溃发生在别的线程的阻塞路径。
+- 机制：W 的旧 waiter 仍被某真实锁 leftmost 指着，改 lock 后别的任务一阻塞即 BUG。
+- 方向：喷涂必须保持"leftmost 指向的 waiter 的 lock == 那把锁"。

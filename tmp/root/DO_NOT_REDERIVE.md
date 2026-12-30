@@ -6329,3 +6329,27 @@ pselect 源码（fs/select.c 4.19.113 实证）：
    （tasks/tasks2/tasks3/tasks4 四版都试过：tb 零命中、pbo 全 0、栈泄漏恒失败）
 ⇒ 后续所有偏移验证只能在真机做；QEMU 仅保留"反汇编/符号/源码"这三类离线用途
 可用产物：/root/glqemu/initrd_ps.cpio.gz（含 p26 + init_ps.c 启动器，给将来有 PMU 的环境用）
+
+## A476（round 1152）★★★ 崩溃发生在**别的线程**的阻塞路径上，不是 W 自己
+```
+stage4（PARK 模式，**不触发链**，p26 = 5811092b）真机日志：
+  md5=5811092b7cdbdbda22642344e79c7fc5
+  [!] current v4/v2 failed；current unavailable - cred-only path
+  [+] stack leak confirmed 0xffffff8028638000 x2      ← W 的栈基（leak_own_stack_verify 在 w_thr 内，已核实）
+  [stage4] CRASH
+KP1891：
+  kernel BUG at kernel/locking/rtmutex_common.h:60!
+  pc : rt_mutex_adjust_prio_chain+0x838/0x858
+  lr : rt_mutex_adjust_prio_chain+0x10c/0x858
+  sp : ffffff8028c13920            ⇒ 该线程栈基 = 0xffffff8028c10000
+  Call trace:
+    rt_mutex_adjust_prio_chain+0x838
+    task_blocks_on_rt_mutex+0x190/0x340      ← 内核"任务要阻塞在 rt_mutex 上"的正常路径
+关键对照：泄漏的 W 栈基 0x...28638000  ≠  崩溃线程栈基 0x...28c10000（差 0x5D8000）
+⇒ 崩溃**不在** W 的栈上，而是在 T1/T2/main 之类**另一个线程**的阻塞路径里
+⇒ 机制：W 的旧 waiter 仍被某个真实 rt_mutex 的 waiters.leftmost 指着（这正是 GhostLock 的悬垂形态），
+   而我们把它的 lock 改成了 mirror/NULL ⇒ 别的任务一阻塞就 BUG_ON(w->lock != lock)
+⇒ 这解释了为什么 PARK（不主动触发）也会崩：**触发者是内核对其它线程的正常调度**
+⇒ 修正方向：喷涂必须保证「任何真实锁的 leftmost 指向的 waiter，其 lock 字段 == 那把锁」；
+   要么把 lock 写回真实锁指针（未知），要么先让该 waiter 离开锁树再改 tree
+   —— 单纯"改 lock=mirror"在任何情况下都会把内核打死
