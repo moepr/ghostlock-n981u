@@ -75305,3 +75305,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - leak_cred() 失败（G12_CRED=1 时程序提前退出，marks 只有 leak-start|g_cur=retry-ok）。
 - 改路线：用受控任意写把 task->cred(g_task+0x7f8) 指向喷涂区里的假 cred（uid=0），再 getuid 取证。
 - 需新增 G12_PS_VAL_BITSREL 让写入值可用 bits+off 计算。
+
+## round 1212（A562）
+- 写 task->cred（WADDR_TASKREL=0x7f8 / VAL_BITSREL=0x60）本轮：内核无 fault，但设备重启。
+- 核对 KP1953 的 pc=0x40b360 实为 stamp_waiter 的忙等 park 循环（yield 紧循环）⇒ 重启疑似 watchdog。
+- cred 写入可能已成功但无法在进程内验证（DEFEX 禁止换 cred 后再 syscall）。
+- 下一步：park 改阻塞式 + 由 adb 外部读 /proc/<pid>/status 的 Uid 取证。

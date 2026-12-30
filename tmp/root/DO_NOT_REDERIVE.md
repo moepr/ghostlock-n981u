@@ -8101,3 +8101,23 @@ G12_CRED=1（触发 g12_c1q.c:3817 的 leak_cred()）实机 marks 只有两行�
    风险：写完后 rb_erase 会拿 fake_cred 当 parent 继续走，可能崩；但写已经在 +0x80 那条
         str 里完成，只要 getuid 在崩前执行即可（G12_FX4_VERIFY 的 fx4 就在触发后立刻执行）。
 ★ 需要新增：G12_PS_VAL_BITSREL=<off> —— 让 parent_color 槽写入 bits+off（而不是绝对常量）。
+
+## A562（round 1212）写 task->cred 这轮：没有内核 fault，但设备重启了 —— 元凶疑似"忙等 park"
+```
+配置：p70 + G12_PS_WADDR_TASKREL=0x7f8（目标=task->cred）+ G12_PS_VAL_BITSREL=0x60（值=bits+0x60 假 cred）
+      + NO_PRIO + TRIPLE + T2_FOREVER + FX4_VERIFY
+实机：stage7 报 CRASH（uptime 197→51，设备重启），marks 只到 "ps … ret=234"
+KP1953 原始：
+  pc : 000000000040b360       ← **不是内核 fault**，是 I（info）级别的栈转储
+  lr : 000000000040b324
+  反汇编核对：0x40b360 正是 `stamp_waiter+0x3140` 的
+    40b360  yield ; 40b364  yield ; 40b368  b 40b360
+  ⇒ **这是 W 线程的忙等 park 循环**，不是崩溃现场
+⇒ 由此推断：这轮设备重启很可能是**多条线程的忙等 park（yield 紧循环）把 CPU 打满触发 watchdog**，
+   而不是 exploit 造成了内核崩（没有任何 oops）。
+⇒ 同时说明：cred 写入可能已经完成（写目标是合法地址、无 fault），但我们没有任何手段验证，
+   因为 cred 换掉之后 main 不能再发 syscall（DEFEX），而 fx4 的 getuid 本身就是 syscall。
+★ 下一步（A563）：把"忙等 park"换成**阻塞等待**，并让验证走外部观察：
+   (1) 用 futex wait（FUTEX_WAIT，非 PI）做 park —— 这是 syscall，但发生在 cred 交换**之前**的线程；
+   (2) 主线程在触发后不再 syscall，改由 adb shell 读 /proc/<pid>/status 的 Uid（外部观察，不需要进程内 syscall）；
+   (3) 判据 B：/proc/<pid>/status 的 Uid 行出现 0。
