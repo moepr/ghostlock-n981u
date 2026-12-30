@@ -7374,3 +7374,16 @@ p48 / p49 的 waiter 位置对照（关键）：
 ★ QEMU 侧：写了 /root/glqemu/wdepth.py + wdrun.sh，在 rt_mutex_adjust_prio_chain 断点打印
   task->stack / pi_blocked_on / DELTA 并遍历 init_task.tasks；但 guest 初始化走 "cred-only" 回退，
   没有任何 PI 阻塞任务 ⇒ 断点未命中。要用它必须让 guest 造一个 PTHREAD_PRIO_INHERIT 阻塞线程。
+
+## A525b（round 1193）boff 扫描第 1 组结果：0x3cd8 是**用户态崩溃**，不是内核崩
+```
+scan_boff.sh 第 1 组（BUF_OFF=0x3cd8，p49=04af3b09，LK_REL=0x18）：
+  uptime0=227 → 运行后 device offline（uptime1=none），marks 为空
+  KP1923(17:26:49) 原始：
+    pc : 000000000040b070        ← **用户态地址**
+    lr : 000000000040b034
+    sp : 00000078502cf0c0        ← 用户态栈
+    BUG at => none ; Unable to handle => none ; 毒值 deadc0d6 命中 0
+⇒ 该组是 glfZ 自己在用户态 SIGSEGV，内核没有进入链 ⇒ 本轮无判据 A 信息
+⇒ 说明 LK_REL=0x18 与 boff=0x3cd8 的组合会让程序自己先崩（与 A524 的 0x3c58 组合行为不同）
+⇒ 扫描剩下的组（0x3c58 / 0x3c60 / 0x3c50）继续在后台跑，结果下轮汇总
