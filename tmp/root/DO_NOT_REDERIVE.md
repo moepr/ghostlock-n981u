@@ -8003,3 +8003,20 @@ p64 = 56474e6b6deafc9b2b9cca0da4d651b1（新增 G12_PS_LK_TASKREL）
    (2) 在 w_thr 里确认喷涂后 park（已有）；并把 stage7 的 `timeout 25` 去掉，
        避免 25s 后被 timeout 杀掉导致所有线程栈释放；
    (3) 判据：KP 出现 fault ≈ 0xdeadc0d6（说明毒值真的落在 waiter 上并被 erase 使用）。
+
+## A556（round 1209 续）★ 锁槽漂移与我的诊断标记无关；TRIPLE + 活堆假锁是唯一"不崩"的组合
+```
+p65 = 97690ea4（ps-fds 标记改成开关后，A538 原配置）：fault=0x6e（prio 被当锁）
+p66 = 4a02e008（再把 w-pre-stamp 标记也改成开关，只剩 A538 的字段配置）：fault 仍=0x6e
+A538（p56）那两次：x21 = 我们的 lk（lock 槽落在 fs+0x40）
+⇒ 结论：**锁槽漂移是每次运行固有的**（与 mark/诊断无关）；
+   A538/A539 只是恰好落在 fs+0x40 的幸运样本。
+⇒ 唯一鲁棒组合是 "TRIPLE 三槽同写 lk + lk 指向活的堆地址（g_task+0x8e0）"（p64）：
+   那一次**完全不崩**（链路走完、comm 未变），说明锁已受控、waiter 页也可读。
+⇒ 于是剩下唯一问题：为什么 p64 里 erase 被跳过（comm 未变）。
+   两条候选：
+   (a) +0x318 的 *(waiter) 等于 waiter 自身（内核在这之前写了 RB_CLEAR_NODE）；
+   (b) 链在 +0x2f8 之前就返回（w28/prio 判据）。
+★ 下一步（A557）：在 p64 组合上把 rb_right 写成哨兵（G12_PS_RIGHT_ABS=0xdead0001）：
+   若 KP 出现 fault = 0xdead0011，说明**树字段已被我们控制**（rb_erase 会解引用它），
+   那就可以把哨兵换成目标地址，走"任意地址读写"而不是依赖 parent_color。

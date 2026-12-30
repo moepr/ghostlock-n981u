@@ -2557,7 +2557,8 @@ static void stamp_waiter(void)
         { struct rlimit rl; rl.rlim_cur = rl.rlim_max = (rlim_t)(nfds + 1024); setrlimit(RLIMIT_NOFILE, &rl); }
         { int k, _ok = 0; for (k = 0; k < (int)nfds; k++) { if (open("/dev/null", O_RDONLY) < 0) break; _ok++; }
           /* ★A543: 诊断 —— 实际打开了多少 fd。写回结果 = 输入 ∩ 就绪；只有 fd 全开才原样保留我们的值 */
-          { char _m[96]; snprintf(_m, sizeof _m, "ps-fds=%d/%ld errno=%d", _ok, (long)nfds, errno); mark(_m); } }
+          if (getenv("G12_PS_FDS_MARK")) { char _m[96];
+            snprintf(_m, sizeof _m, "ps-fds=%d/%ld errno=%d", _ok, (long)nfds, errno); mark(_m); } }
         { long rep = getenv("G12_SPRAY_LOOP") ? strtol(getenv("G12_SPRAY_LOOP"), NULL, 0) : 3; long k2;
           for (k2 = 0; k2 < rep; k2++) {
               struct timeval tv0; tv0.tv_sec = 0; tv0.tv_usec = 0;
@@ -3012,7 +3013,7 @@ static void *w_thr(void *a)
 
     /* no syscall between the requeue and the deliberate stack write */
     waitv(&g_stamp_go);
-    mark("w-pre-stamp");      /* ★A540: 定位 W 是否走到喷涂点（喷涂后不能再有 syscall，故只标记之前） */
+    if (getenv("G12_PRE_STAMP_MARK")) mark("w-pre-stamp");   /* ★A556: 默认关闭——它会改变喷涂前的栈/syscall 序列 */
     stamp_waiter();
     if (getenv("G12_STAMP_FX1") || getenv("G12_STAMP_FX4") || getenv("G12_CLEAN1")) {   /* ★A460: CLEAN1 也必须喷涂后纯自旋，否则 pause() 的调度器帧会覆盖喷涂区 */
         g_w_stamped = 1; __sync_synchronize();
