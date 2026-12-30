@@ -6575,3 +6575,25 @@ void rt_mutex_adjust_pi(struct task_struct *task)          // 1126 行
    · 早退点①：waiter->prio 必须 != task->prio（我们设 110，W 默认 120 ⇒ 不等 ✓）
 ⇒ 下一步（A492）：mirror.owner 固定成一个**确定不等于 W、也大于 1**的值（例如 init_task，或 g_text+OFF_INIT_TASK），
    并把 target 仍放在 g_cur 上（可写）——即"owner 用 init_task、靶用 W 的 comm"，两者解耦
+
+## A492（round 1162）owner 解耦后仍 BUG_ON；但排除了三处布局嫌疑
+```
+p35 = 524285b52a4ba2496da320e76ec43830（mirror.owner 固定 init_task，mirror 空树，靶 = g_cur+0x800 = 堆）
+真机：tgt=ffffffc19071b288（堆 ✓）、sb=ffffff803365000、waiter=sb+0x3ce0、lk=sb+0x3d30
+结果：CRASH；KP1902：
+  kernel BUG at kernel/locking/rtmutex_common.h:60!
+  pc : rt_mutex_adjust_prio_chain+0x838/0x858
+  lr : rt_mutex_adjust_prio_chain+0x2d4/0x858
+  x25: ffffff8033653ce0 (=我们的 waiter)  x21: ffffff8033653d30 (=我们的 mirror)
+  x19: ffffffc0cf824c40（堆，疑似 g_cur 的 task_struct）  x20: ffffff800adf6000
+本轮排除的嫌疑（都有原始输出）：
+  1) CONFIG_DEBUG_RT_MUTEXES 未开（A489）⇒ waiter 字段偏移正确
+  2) CONFIG_DEBUG_SPINLOCK / PROVE_LOCKING / DEBUG_MUTEXES 全部 is not set
+     ⇒ raw_spinlock_t 只有 4 字节 ⇒ rt_mutex = wait_lock@0x00 / waiters@0x08 / owner@0x18 ✓
+  3) 空树 mirror 的 leftmost 写在 fs+0x68 = bits+0x68 = sb+0x3d40 = mirror+0x10 ✓
+⇒ 三条嫌疑全排除，但 BUG_ON 照旧 ⇒ **必须知道 +0x2d4 究竟对应哪条语句**
+⇒ 障碍：本地 vmlinux.fidelity 的 +0x2d4 是 `ldr x19,[x28,#24]`，与设备行为不符
+   （A470 已证两者不同源）⇒ 需要设备侧的绝对地址或设备内核镜像才能正确反汇编
+⇒ 下一步（A493）：从 KP 的寄存器/Call trace 提取 pc 的绝对地址，
+   或用设备 /proc/kallsyms 取 rt_mutex_adjust_prio_chain 的运行地址 + 0x2d4，
+   再对照 tmp/root/kernel_extract/kernel.bin 反汇编，确认 +0x2d4 的真身

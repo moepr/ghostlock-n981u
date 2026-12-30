@@ -74974,3 +74974,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 源码给出两个早退点：waiter_equal(prio/deadline) 与 rt_mutex_owner(lock)==top_task(-EDEADLK)。
 - 解释了 p32(owner=init_task) 能走到 rb_erase，而 p33/p34(owner=g_cur) 到不了。
 - 下一步 A492：owner 固定为 init_task（≠W、>1），target 仍用 g_cur（可写），两者解耦。
+
+## round 1162（A492）
+- owner 固定 init_task + 空树 mirror（p35=524285b5）仍触发 rtmutex_common.h:60。
+- 排除三处布局嫌疑：DEBUG_RT_MUTEXES / DEBUG_SPINLOCK / PROVE_LOCKING 均未开，rt_mutex 偏移确认正确。
+- 障碍：本地 vmlinux 与设备不同源，+0x2d4 无法对；下一步用设备 kallsyms/kernel.bin 反汇编。
