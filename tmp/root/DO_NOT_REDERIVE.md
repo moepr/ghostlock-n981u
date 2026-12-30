@@ -6675,3 +6675,28 @@ p37 = 7a384916100ea80fc8d870d290b1ce52（lk 从 bits+0x58 改为 bits+0x50）
 ⇒ 下一步（A496）：把 owner 写成一个**唯一可识别**的值（例如 0x41414141），
    并在同一轮同时观察 BUG 是否消失/地址是否变化，以此判断 owner 到底有没有生效；
    同时把 ch.s 里 +0x1f8..+0x2f0 整段读完，确认 x8 在这段里是否被重写
+
+## A496（round 1166）设备反汇编里有两个 BUG 桩，必须分清是哪一处
+```
+ch.s（设备内核）rt_mutex_adjust_prio_chain 内的两个 brk：
+  (1) +0x7f8  ← rt_mutex_top_waiter 的 BUG_ON(w->lock != lock)
+        +0x7e0: ldr x8, [x21, #24]      ⇒ x8 = leftmost = *(lock+0x18)   ← 注意是 0x18，不是 0x10！
+        +0x7e4: cbz x8, +0x800
+        +0x7e8: ldr x10, [x8, #56]      ⇒ w->lock
+        +0x7f0: cmp x10, x21
+        +0x7f4: b.eq +0x804
+        +0x7f8: brk #0x800
+  (2) +0x834/+0x838/+0x83c ← 另一组桩；**+0x838 只被 +0x30c 跳入**
+        +0x228: ldr x8, [x21, #32]      ⇒ owner = *(lock+0x20)
+        +0x22c: cmp x8, #1
+        +0x230: b.ls +0x828             ⇒ owner<=1 ⇒ bl unlock_irq; return（干净退出）
+        +0x234..+0x238: and x19, x8, ~1 ⇒ 取 owner
+        +0x27c: ldr x8, [x25, #56]      ⇒ owner->pi_blocked_on（x25 = owner+0x8c8）
+        +0x280: mov x21, x8             ⇒ **x21 在此被换成"下一把锁"**（不是我们的 mirror）
+⇒ 重要修正：leftmost 在 rt_mutex+0x18，与 owner@0x20、rb_root@0x10 一起构成
+   wait_lock(16B) + rb_root@0x10 + leftmost@0x18 + owner@0x20 的布局 ✓ 与 A494 一致
+⇒ 本轮 KP1904 显示 pc=+0x838（不是 +0x7f8）⇒ 崩的是 (2) 号桩，即 +0x30c 那条
+   而按 +0x228/+0x230，owner<=1 应当走 +0x828 干净返回 —— 实测没走到
+⇒ 尚未解释的矛盾：owner 我们写的是 0（G12_PS_OWNER_REL 未设），却像 owner>1 一样崩
+⇒ 下一步（A497）：哨兵实验——owner 写 0x41414141（G12_PS_OWNER_ABS），
+   若崩点变成访问 0x41414179 附近的野指针，说明写入生效、是别的逻辑；若完全不变，说明 fs+0x70 根本没落盘

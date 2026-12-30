@@ -74994,3 +74994,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - mirror 前移 bits+0x50（p37=7a384916），x21 实测=bits+0x50 ✓，但 BUG 位置未变。
 - owner 写 0 但 +0x2f8 的 cbz 未生效，三种候选待查。
 - 下一步：owner 写哨兵值 + 读完 +0x1f8..+0x2f0 确认 x8 是否被重写。
+
+## round 1166（A496）
+- 设备反汇编有两个 BUG 桩：+0x7f8（top_waiter 的 w->lock!=lock）与 +0x838（+0x30c 跳入）。
+- KP1904 的 pc=+0x838 ⇒ 崩在 (2) 号桩；而 owner<=1 本应走 +0x828 正常返回，未发生。
+- 下一步：owner 哨兵 0x41414141 判断 fs+0x70 是否真的落盘。
