@@ -75353,3 +75353,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - p77 本轮第一次走完 erase 进入 requeue：KP1961 pc=rb_insert_color_cached+0x44、fault=0x8，
   lr=rt_mutex_adjust_prio_chain+0x3f0 ⇒ erase 已执行，随后 requeue 插入崩。
 - 下一步：prio=139 抑制 requeue，或把假锁树根写成自环让 insert 有父节点。
+
+## round 1217/1218（A572）
+- sel_read_enforce 反汇编确认 getenforce 也读 0xffffff800a4e5200（RKP 只读页）⇒ Permissive 彻底不可行。
+- 新增 G12_PS_MAPCAL / G12_PS_WADDR_SLOT（多槽 WADDR，值可为 cred+4）；p80=e1ac7c3f。
+- KP1964 实测喷涂区映射：0x08/0x10/0x40 受控；0x18/0x20/0x38/0x48/0x50 被内核数据覆盖。
+- ⇒ 之前"rb_left=bits+0x18"的几何假设失效；下一步先建立"受控槽白名单"，再重排假锁。

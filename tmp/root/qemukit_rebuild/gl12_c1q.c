@@ -2571,6 +2571,13 @@ static void stamp_waiter(void)
                 fs ? 1 : 0, (unsigned long long)g_task, (unsigned long long)g_stack_base,
                 (unsigned long long)bits, (unsigned long long)waiter, (unsigned long long)lk); mark(_b); }
             if (fs) free(fs); g_w_stamped = 1; __sync_synchronize(); return; }
+        /* ★A572: 映射标定 —— 一次写 16 个互不相同的哨兵 0x5a5a0000+i，
+         * 让 trylock 崩在未映射地址触发 panic，再从 KP 栈转储读出每个哨兵的落点。 */
+        if (getenv("G12_PS_MAPCAL")) {
+            int _i; for (_i = 0; _i < 16; _i++)
+                *(uint64_t *)(fw + (uint64_t)_i * 8ULL) = 0x5a5a0000ULL + (uint64_t)_i;
+            mark("mapcal-written");
+        }
         *(uint64_t *)(fw + 0x08) = (target - 8ULL) | (getenv("G12_MC_BLACK") ? 1ULL : 0ULL);
         if (getenv("G12_PS_VAL_BITSREL"))
             *(uint64_t *)(fw + 0x10) = bits + (uint64_t)strtoull(getenv("G12_PS_VAL_BITSREL"), NULL, 0);
@@ -2606,6 +2613,22 @@ static void stamp_waiter(void)
         if (getenv("G12_PS_WADDR_TASKREL") && g_task) {
             *(uint64_t *)(fw + (_tri ? 0x20 : (_sw ? 0x40 : 0x48))) =
                 (uint64_t)g_task + (uint64_t)strtoull(getenv("G12_PS_WADDR_TASKREL"), NULL, 0);
+        } else if (getenv("G12_PS_WADDR_SLOT") &&
+                   (getenv("G12_PS_WADDR_ABS") || (getenv("G12_PS_WADDR_MYCRED") && g_my_cred))) {
+            /* ★A572: WADDR 写到指定代码槽（可逗号分隔多个），并把 0x18/0x20 之类按需覆盖 */
+            const char *_sl = getenv("G12_PS_WADDR_SLOT"); char _buf[128]; int _k = 0;
+            strncpy(_buf, _sl, sizeof _buf - 1); _buf[sizeof _buf - 1] = 0;
+            { char *_t = _buf, *_comma;
+              while (_t && *_t) {
+                  _comma = strchr(_t, ',');
+                  if (_comma) *_comma = 0;
+                  *(uint64_t *)(fw + (uint64_t)strtoull(_t, NULL, 0)) =
+                      getenv("G12_PS_WADDR_ABS") ? (uint64_t)strtoull(getenv("G12_PS_WADDR_ABS"), NULL, 0)
+                                                 : (uint64_t)g_my_cred + 4ULL;
+                  _k++;
+                  if (_comma) _t = _comma + 1; else break;
+              } }
+            { char _b2[96]; snprintf(_b2, sizeof _b2, "waddr-slot=%s n=%d", _sl, _k); mark(_b2); }
         } else if (getenv("G12_PS_WADDR_ABS")) {
             *(uint64_t *)(fw + (_tri ? 0x20 : (_sw ? 0x40 : 0x48))) = (uint64_t)strtoull(getenv("G12_PS_WADDR_ABS"), NULL, 0);
         } else if (getenv("G12_PS_WADDR_MYCRED") && g_my_cred) {
