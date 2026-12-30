@@ -75004,3 +75004,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 哨兵 owner=0x41414141（p38=8909e0b6）未出现在 KP ⇒ owner 路径未被触发。
 - 与"+0x838 只能由 +0x30c 到达"冲突；怀疑 KP 的 pc 符号化把 +0x7f8 / +0x838 弄混。
 - 下一步：从 KP 取 pc 绝对地址，用 ch.s 基址 ffffff8008146ca8 算真实偏移。
+
+## round 1168（A498）★★
+- objdump 符号口径校正：函数基址 0xffffff8008146ca4，所有偏移 +4；BUG 条件确认为 leftmost->lock != lock。
+- A490 的"空树无效"作废——当时 mirror 布局错位 8B，空树写进了 rb_root。
+- 下一步 A499：恢复 leftmost=waiter + rb_root=waiter 的自洽布局（p32 曾以此走到 rb_erase）。

@@ -6719,3 +6719,24 @@ KP1905：pc=+0x838、lr=+0x2d4，**全文找不到 41414141**（哨兵未出现�
 ⇒ 判定办法：KP 里取 pc 的**绝对地址**（Call trace 段的十六进制），
    用 rt_mutex_adjust_prio_chain 基址（ch.s: ffffff8008146ca8）算出真实偏移，
    再决定是改 owner 还是改 leftmost/mirror 其它字段
+
+## A498（round 1168）★★ 偏移基准修正 +0x4；A490 的"空树"结论作废（当时布局是错位的）
+```
+关键修正：objdump 的符号 `<...+0x838>` 说明函数真正基址是 **ffffffff?** 更正为 0xffffff8008146ca4
+（ch.s 首行 0xffffff8008146ca8 其实是 +0x4 处）⇒ 之前所有反汇编偏移都应 +4
+用正确基址重算 BUG 现场：
+  +0x2f8: ldr x8, [x21, #24]      ⇒ x8 = leftmost = *(lock+0x18)
+  +0x2fc: cbz x8, +0x314          ⇒ leftmost==0 就跳过
+  +0x304: ldr x8, [x8, #56]       ⇒ w->lock
+  +0x308: cmp x8, x21
+  +0x30c: b.eq +0x318
+  +0x310: b +0x838                ⇒ **BUG（leftmost->lock != lock）**
+  +0x314/+0x318: str xzr,[sp] / ldr x8,[x25] / cmp x8,x25   ← 之后的 RB_EMPTY_NODE 检查
+OopS Code 行（aa1503e0 9460ec3b 2a1f03f4 17ffffdb (d4210000)）与 ch.s +0x824..+0x834 逐条吻合
+⇒ 确认代码同源，且故障指令就是 +0x834(+0x838) 的 brk；KP 报的 +0x838 与 objdump 口径一致
+重要推论：A490 那次"mirror 空树仍崩"是在 **mirror 布局错位 8 字节** 的前提下做的，
+  空树实际写进了 rb_root，leftmost 反而被写成了 waiter ⇒ 那次的"空树无效"结论**不成立**
+⇒ 恢复自洽布局（A499）：
+   mirror = bits+0x50；waiters.rb_root = waiter；waiters.leftmost = waiter；owner 待定
+   ⇒ rt_mutex_top_waiter(mirror) 返回 waiter，且 *(waiter+0x38)=mirror == lock ⇒ 断言应通过
+   （这正是 p32 曾经走到 rb_erase_cached 的形态，见 A487）
