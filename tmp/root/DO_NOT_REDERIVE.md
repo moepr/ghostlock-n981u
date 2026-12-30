@@ -5524,3 +5524,29 @@ leftmost = 0（G12_FX1_L0=1）：
    bits+0x38: X->rb_right = 0
    bits+0x40: X->rb_left  = 0   （注意 0x40 同时是 waiter->lock！冲突 ⇒ X 需挪位，见下）
 ```
+
+## A418–A420（round 1106）pselect 载体到此为止：空间不足，换 MCAST 264B
+
+### A418 G12_W_TIMEOUT_MS（remove_waiter 路线）架构上不成立
+```
+代码 2577-2590：G12_W_TIMEOUT_MS 只影响 W 的 FUTEX_WAIT_REQUEUE_PI 的 timeout
+时序要求「超时发生在喷涂之后」，但现有流程里 W 正是因为超时才返回用户态、返回后才喷涂
+⇒ remove_waiter() 执行时 waiter 还是内核原值 ⇒ 没有写发生
+⇒ 这条路要成立必须重新设计时序（两次等待），成本高于换载体
+
+### A419 pselect 载体的硬上限（已算清）
+```
+受控区 = bits+0x00..0x78 = 120 字节（in/out/ex 三组各 40B，全部是用户数据）
+必须装：waiter(0x08..0x58, 80B) + 假锁(0x50..0x78, 40B) = 120B ⇒ 已满
+requeue 的 rb_insert_color_cached 还需要一个「假节点 X」(parent/left/right/lock/prio ≈ 0x48B)
+⇒ 无空间。A413 的 NULL+0x48 就是缺 X 的直接后果
+```
+
+### A420 下一步：MCAST 264 字节连续区
+```
+已知（早期实测）：MCAST 的 group_filter(264B) 落在 gsr = W 栈基+0x3c60，而 waiter = 栈基+0x3ce0 ⇒ waiter = gsr+0x80
+冲突：family 字段强制=2 位于 gsr+0x88 = waiter+0x08（waiter->tree.rb_right）
+目标：让 family 落在 waiter 结构外（> waiter+0x50），即改变两者的相对偏移（换 futex 调用路径/深度），
+     或者接受 family 覆盖某个无害字段
+下轮：先用现有开关标定 gsr↔waiter 的实测差值，再决定偏移调整量
+```
