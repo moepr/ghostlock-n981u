@@ -5550,3 +5550,43 @@ requeue 的 rb_insert_color_cached 还需要一个「假节点 X」(parent/left/
      或者接受 family 覆盖某个无害字段
 下轮：先用现有开关标定 gsr↔waiter 的实测差值，再决定偏移调整量
 ```
+
+## A421（round 1107）★★ 参考实现给出干净退出的完整构型（slide.c:500-560 原文要点）
+```
+① 悬垂怎么来：50ms futex timeout + requeue 竞争
+   - requeue 因 PI 环（owner 持 f_pi_target 且阻塞在 waiter 持有的 f_pi_chain 上）拿 -EDEADLK
+   - remove_waiter() 清的是 **current（requeue 调用者）** 的 pi_blocked_on，不是 waiter task 的
+   - waiter task 自己的 timeout 路径（handle_early_requeue_pi_wakeup）**不碰** pi_blocked_on
+   ⇒ waiter 返回用户态时 pi_blocked_on 仍指向栈上 rt_waiter = 悬垂
+② 写点：一次 sched_setattr(waiter tid) → rt_mutex_adjust_chain[7] → rt_mutex_dequeue(lock=waiter->lock)
+   ⇒ rb_erase_cached 跑在涂抹过的 tree_entry 上（他们称 W1/W2 gadget pair）
+③ 干净退出：链把 waiter 重新 enqueue 进 mirror 的树，在 [9] 退出（mirror 无 owner），
+   wake_up_process(waiter->task = init_task) —— idle 恒在跑 ⇒ benign no-op
+④ ★ 关键：mirror 必须**全零**（root=0/leftmost=0/owner=0）
+   我们之前用 leftmost=waiter ⇒ top_waiter 非 NULL ⇒ requeue 的 less 判断成立
+   ⇒ 插入走慢路径 ⇒ A413 的 NULL+0x48 崩
+⑤ 另一个坑（他们标注）：若 waiter->lock 指向"有 owner 的真实锁"，
+   [11] 的 rt_mutex_dequeue_pi(owner, prerequeue_top_waiter=NULL) 会解引用 0x18 崩
+⇒ 我们的 RQ1 流程与他们的 requeue-race 流程不同，这就是 [6]/[11] 行为差异的根源
+⇒ 立即验证：G12_W_TIMEOUT_MS=50 + 全零 mirror（G12_FX1_L0=1）+ FX1(CREDREL)
+```
+
+## A422（round 1107）★ 参考构型首次做到「4/4 不崩」，但 rq1=0（requeue 成功）⇒ 没有悬垂
+```
+配置：G12_W_TIMEOUT_MS=50 + G12_FX1_L0=1 + FX1(CREDREL) + FX4_VERIFY
+原始输出（4 次）：
+  [1] ALIVE w_ret=-110   marks: …|rq1=0 w_ret=-110 w_retd=1 dt0=960 dtw=250|…
+  [2] ALIVE w_ret=-110   同上（dt0=965）
+  [3] ALIVE w_ret=-110   同上（dt0=974）
+  [4] ALIVE
+  完整 marks 尾部：…|rq1=0 w_ret=-110 w_retd=1 dt0=974 dtw=250|cal-noack|r1-failed|
+  uptime 414 / getenforce Enforcing（设备健康）
+⇒ **设备一次都没崩**（此前同配置必崩）⇒ 超时构型在退出路径上是对的
+⇒ 但 rq1=0 = requeue **成功**；参考实现要的是 requeue **失败**（-EDEADLK）：
+   他们的 PI 环 =「owner 持 f_pi_target 且阻塞在 waiter 持有的 f_pi_chain 上」
+   ⇒ start_proxy_lock 返回 -EDEADLK ⇒ remove_waiter 清 current 的 pbo（不是 waiter 的）⇒ 悬垂
+   我们 rq1=0 ⇒ 内核正常清理 ⇒ 无悬垂 ⇒ cal-noack/r1-failed（校准收不到 ack）
+⇒ 下一步：构造 PI 环（让某个线程持有 target 锁并阻塞在 W 持有的 BF 上），使 requeue 返回 -EDEADLK
+   现有标记显示：W 拥有 BF（w:w_owns_bf）、T2 拥有 M1（w:t2_owns_m1）、T1 阻塞在 M1（w:t1_blocked_m1）
+   ⇒ 缺的是「持有 target 的线程阻塞在 BF 上」这一环
+```

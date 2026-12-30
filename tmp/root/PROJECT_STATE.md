@@ -74763,3 +74763,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 正解构型（既有注释 2373 行）：假节点 X@bits+0x30、X->prio=50 < waiter 110、root=X、X 为叶 ⇒
   插入用我们控制的 X 作 parent，top_waiter 检查也通过。下轮实现。
 - 已加 G12_FX1_PRIO（m/n5 = c3832d9e…→最新 md5 见上）。
+
+## round 1107（A421–A422）
+- ★ 读参考实现 slide.c:500-560：悬垂靠 requeue 竞争 -EDEADLK；干净退出靠**全零 mirror**（leftmost=0/owner=0）
+  + wake 目标是 init_task；并警告 waiter->lock 指向有 owner 的真实锁会在 [11] 解引用 0x18 崩。
+- 用 W_TIMEOUT_MS=50 + L0=1 复现其构型：**4/4 设备存活**（此前必崩），但 rq1=0（requeue 成功）⇒ 无悬垂 ⇒ r1-failed。
+- 下一步：构造 PI 环让 requeue 返回 -EDEADLK（缺「持 target 的线程阻塞在 W 持有的 BF 上」这一环）。
