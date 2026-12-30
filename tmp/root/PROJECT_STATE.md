@@ -75739,3 +75739,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - comm 身份测试开跑（TGT_REL=0x8b8）：1 次干净返回、1 次新崩型（KP2095 queued_spin_lock_slowpath 写内核数据段）、
   1 次 stamp-loss（KP2096），GARBAGE-COMM 仍 0 ⇒ 身份未定。
 - 下一轮把写入值改成可打印魔数，避免"非可打印"判据漏判/误判。
+
+## round 1271（A641/A642）
+- KP2099（fault=魔数+0x10, pc=rb_erase_cached+0x88）证明 comm 靶下 +0x80 的 store 确实执行了；
+  但不可映射写值必然导致写完即崩、重启抹证据 ⇒ comm 测试必须用可映射的 _bufa 写值。
+- 新增进程内 comm 自证（selfcomm/maincomm），不依赖外部扫描时序；burst 支持一次开机连跑多次。
+- 首个 burst（10 次）多轮干净返回但 comm 行被 tail -3 截掉；已修为显式 grep。
+- 常驻配置：p138 + comm 靶 + LM_FAKE2 + TREE_ROOT + COMM_SELF_CHECK。

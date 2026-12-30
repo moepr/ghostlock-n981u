@@ -10250,3 +10250,29 @@ KP2099 (05:09:05)：fault=0041414141414150  WnR=0  pc : rb_erase_cached+0x88/0x3
   · pc=可打印魔数 ⇒ comm 一目了然，但链必崩、重启抹掉证据
 【结论：comm 身份测试必须用 pc=_bufa，并靠"非可打印 comm"判据；已切回该配置继续累计样本。】
 ```
+
+## A642（round 1271）进程内 comm 自证 + 单开机多次尝试（burst）
+```
+【问题】之前的判定链有两个自伤点：
+  ① 靠"外部每轮扫 /proc/*/comm"，扫描时序与设备存活都不稳（设备常在之后挂掉，重启即抹掉证据）；
+  ② 拍摄日志只用 tail -3，把 maincomm/selfcomm 这类关键行截掉了（本轮实际就栽在这里）。
+
+【A642 改动】
+  · G12_COMM_SELF_CHECK=1：触发返回后由**进程自己**读
+      - 触发线程：/proc/thread-self/comm
+      - 主线程  ：/proc/self/comm（= 线程组 leader 的 comm）
+    并 mark 成 `selfcomm=[...]` / `maincomm=[...]`。
+    落地则 comm 变成指针字节 ⇒ 日志里直接出现非可打印内容，不依赖外部扫描。
+  · burst_comm.sh：**一次开机内连跑 N 次**（该配置落地也不崩：写值 _bufa 可映射，
+    链能走完 ⇒ 不受"panic 后 churn"限制），每轮先 killall+清日志，再抓 trig-ret 与两项自证。
+
+【实测（p138=5f6297c8，burst 10 次）】
+  多轮都是 `trig-ret=0 ... fv-done first=2000 iters=4000 nohit`（干净返回、uid 未变、设备撑到最后才挂）
+  但 comm 自证行**没被拍到** —— 因为 burst 当时只 `tail -3` 日志。判据本身没失效，是采集漏了。
+  已修：burst 现在显式 `grep -a "selfcomm|maincomm"`。
+
+【当前常驻配置】p138 + FAKE_CRED_LOW + TGT_REL=0x8b8(comm) + LM_FAKE2 + TREE_ROOT
+                  + COMM_SELF_CHECK + LEAK_IN_W + TASK_FROM_CUR（无 LM_WAITER、无 CRED_REAL）
+★ 下一轮（A643）：读 selfcomm/maincomm 行。
+   · 出现非可打印 ⇒ 落地且 g_task 命中了某个我们看得见的线程 ⇒ 身份问题解决，改回 cred 靶即可
+   · 一直是 [glfZ]  ⇒ 落地但 g_task 不是本进程任何线程 ⇒ 必须换 task 泄漏来源
