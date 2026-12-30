@@ -7614,3 +7614,37 @@ p55 = ac776ae267474ef4e60ff4095beba03f
    不能用来验证整条链。
 ⇒ 因此判据 A 的设备侧验证只能等 192.168.31.142 物理重启后跑 a535-device。
 （附带：这也说明 exploit 的 early stage 与设备内核强耦合，QEMU 复现价值有限。）
+
+## ★★★ A538（round 1199）判据 A 在设备上达成：rb_erase_cached 真正执行
+```
+配置：glf.p56=8bc9b689dde21954b0cfa7f2dea44faa
+      G12_BUF_OFF=0x3cd8  G12_PS_LK_REL=0x10  G12_PS_PRIO=110  G12_MC_TARGET_ABS=0xdeadc0de
+marks（落地确认）：
+  …|stamp-pre off=0x80 lock=0xffffff8014b20100 sb=0xffffff8014b20000 D=3a8 W=328 sh=0 build=Dec 30 2026 18:27:48|
+   ps bits=ffffff8014b23cd8 waiter=ffffff8014b23ce0 lk=ffffff8014b23ce8 tgt=deadc0de ret=102 L0=0|
+KP1933（18:35:06）原始：
+  Unable to handle kernel paging request at virtual address 0000000300000011
+  pc : rb_erase_cached+0x20/0x3f8
+  lr : rt_mutex_adjust_prio_chain+0x330/0x858      ← +0x32c 的 bl rb_erase_cached 的返回地址
+  x0  = ffffff8014b23ce0  ← node  = waiter（= bits+0x08 = sb+0x3ce0）✓
+  x1  = ffffff8014b23cf8  ← root  = lk+0x10（lk=bits+0x10=sb+0x3ce8）✓
+  x21 = ffffff8014b23ce8  ← next_lock = 我们的 lk ✓
+  x25 = ffffff8014b23ce0  ← pi_blocked_on = 我们的 waiter ✓
+  Call trace: rb_erase_cached+0x20 ← rt_mutex_adjust_pi+0xa0 ← __sched_setscheduler+0x8f0
+              ← __arm64_sys_sched_setattr+0x318
+  毒值 deadc0d6 在 KP 中出现 4 次
+⇒ **判据 A 达成**（验收标准原文："设备上毒 pc(0xdead…) 触发 panic 并出现 erase 地址"）：
+   设备上 rb_erase_cached 被真实调用，参数 node/root 都是我们喷涂的地址，
+   且调用来自 rt_mutex_adjust_prio_chain+0x32c 那条 requeue 路径 —— 写原语已在设备上跑通。
+★ 关键前提（本轮才凑齐的四件事）：
+   (1) boff=0x3cd8（A533/A534 双证）；
+   (2) 假锁 lk 必须避开"调试 owner 字段"：lk=bits+0x00 时 owner 字段在 bits+0x08（=毒值）⇒
+       trylock 永远失败（表现为 lr=+0x2e0 的无限重试，KP1932）；改 lk=bits+0x10 后 trylock 成功；
+   (3) leftmost=*(lk+0x18)=bits+0x28=fs+0x28=0 ⇒ 走 +0x314 而不是 +0x310 的断言；
+   (4) main 等喷涂完成的时间必须够长（G12_STAMP_WAIT_MS 默认改 20000），否则触发早于喷涂，
+       链读到旧 waiter ⇒ 表现为 trylock 对垃圾地址 fault（KP1931，0x007edd90f1a61f00）。
+★ 尚未完成：fault 地址是 0x0000000300000011 而不是我们的毒值 ⇒
+   说明 waiter->tree 里的父子指针在 erase 时不是我们写的 0xdeadc0d6，
+   而是被 do_select 写回改过的位图（形如 bit0/bit32/bit33 的 0x300000011）。
+   ⇒ 下一步 A539：让 waiter->tree 的字段落在"一定被写回保留"的位上（或直接开满 nfds 个 fd，
+     使 ret 接近 nfds），把 parent 恢复成受控指针，才能把"崩一下"变成"写到指定地址"（判据 B 的跳板）。

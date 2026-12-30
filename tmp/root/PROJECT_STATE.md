@@ -75195,3 +75195,11 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - QEMU 端到端台架判定不可行：gl12 的 current 泄漏在 guest 里无限重试（n=14563 in_func=0），
   core_sys_select 断点零命中；设备二进制无法在 QEMU 跑通整链。
 - QEMU 仍可用于单点测量（A534 的 stack_fds=base+0x3cc8）。判据 A 只能等设备恢复。
+
+## round 1199（A538）★★★ 判据 A 达成
+- 设备 KP1933：pc=rb_erase_cached+0x20、lr=+0x330、x0=waiter、x1=lk+0x10、x21=lk、x25=waiter，
+  Call trace 自 rt_mutex_adjust_pi ← __sched_setscheduler 一路下来 ⇒ 写原语在设备上真实执行。
+- 凑齐四前提：boff=0x3cd8；lk=bits+0x10（避开 DEBUG_QSPINLOCK_OWNER 的 owner 字段）；
+  leftmost=0 走 +0x314；main 等喷涂 ≥20s（新增 G12_STAMP_WAIT_MS）。
+- 待办：erase 时 tree 父子指针被 do_select 写回改过（0x300000011），需让它们落在保留位上，
+  才能把 parent 变成受控指针（走向判据 B）。

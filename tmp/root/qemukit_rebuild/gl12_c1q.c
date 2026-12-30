@@ -3430,18 +3430,18 @@ static int run_stage(uint64_t pc, uint64_t right)
         g_w_stamped = 1; __sync_synchronize();
         mark("stamp-main-done");
     }
-    if (!waitms(&g_w_stamped, 3000)) { printf("[!] stage: W did not stamp\n"); stage_cleanup(g_fs);
+    if (!waitms(&g_w_stamped, getenv("G12_STAMP_WAIT_MS") ? atoi(getenv("G12_STAMP_WAIT_MS")) : 20000)) { printf("[!] stage: W did not stamp\n"); stage_cleanup(g_fs);
         if (getenv("G12_NO_EXIT")) { mark("park:no-exit-stamp"); for (;;) __asm__ __volatile__("yield" ::: "memory"); }
         return 2; }
     if (getenv("G12_PS_MARK")) { char _b[144]; snprintf(_b, sizeof _b,
         "ps bits=%llx waiter=%llx lk=%llx tgt=%llx ret=%d L0=%d",
         g_ps_bits, g_ps_waiter, g_ps_lk, g_ps_tgt, g_ps_ret, getenv("G12_PS_L0") ? 1 : 0); mark(_b); }
     if (getenv("G12_STAMP_FX2")) {   /* ★A293: 触发前只需等喷涂完成 */
-        if (!waitms(&g_w_stamped, 3000)) mark("fx2-wait-stamped TIMEOUT");
+        if (!waitms(&g_w_stamped, getenv("G12_STAMP_WAIT_MS") ? atoi(getenv("G12_STAMP_WAIT_MS")) : 20000)) mark("fx2-wait-stamped TIMEOUT");
         else mark("fx2-stamped ok");
     }
     if (getenv("G12_FX1_VERIFY")) {   /* ★A291: 等 W 喷涂完成再触发（否则链读到未喷涂的锁/waiter） */
-        if (!waitms(&g_w_stamped, 3000)) mark("fx1-wait-stamped TIMEOUT");
+        if (!waitms(&g_w_stamped, getenv("G12_STAMP_WAIT_MS") ? atoi(getenv("G12_STAMP_WAIT_MS")) : 20000)) mark("fx1-wait-stamped TIMEOUT");
         else mark("fx1-stamped ok");
     }
     if (getenv("G12_WALK_SCHED") && !g_cur) { mark("skip-walk g_cur=0"); }
