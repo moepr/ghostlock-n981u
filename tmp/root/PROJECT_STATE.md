@@ -75182,3 +75182,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - QEMU 实测：core_sys_select 的 stack_fds = base+0x3cc8（waiter=base+0x3cd0），与 A133 一致。
 - 设备 30/30 KP：waiter = base+0x3ce0 ⇒ boff = 0x3cd8。两法互证，0x3c60 正式作废。
 - 设备仍 ping FAIL（硬 hang），毒靶实验待物理重启。
+
+## round 1198（A535）
+- 写回审计：ps 路径在 pselect 前把 nfds 个 fd 全开成 /dev/null，其 poll=noop 恒就绪
+  ⇒ in/out 两块原样保留、exp 块必清零。
+- 逐字段核对当前几何：fs+0x00=0（lk 首字）、fs+0x08=毒、fs+0x18=0（leftmost 落点）、fs+0x40=lk 全部存活
+  ⇒ 应能走到 +0x32c 的 rb_erase_cached 并解引用毒 parent。
+- 设备仍 OFFLINE，等物理重启后执行 a535-device。

@@ -7564,3 +7564,27 @@ ENVS 变更：G12_W_TIMEOUT_MS=3000 → **30000**；G12_PS_LK_INITPI 移除 → 
 ⇒ 与 QEMU 相差 0x10（帧深不同，target_c1q.h 已注明设备与 QEMU 不同）
 ⇒ 彻底否定 A528 的 0x3c60：那会让 waiter 落在 base+0x3c68，与 30/30 实测直接矛盾
 ★ 设备仍硬 hang（ping FAIL），无法跑毒靶；本轮交付的是"几何双重确认"+最小 pselect 测量方法。
+
+## A535（round 1198）★ 写回审计：fs+0x08（毒）与 fs+0x40（lk）都能存活，块 3 必被清零
+```
+问题：tv0={0,0} ⇒ pselect 立即返回并做 do_select 写回；写回会把"未就绪 fd"的位清掉，
+      那么我们的毒值/假锁还能活到链读到它们吗？
+代码事实（原件，line 2495-2537 附近）：
+  { struct rlimit rl; rl.rlim_cur = rl.rlim_max = (rlim_t)(nfds + 1024); setrlimit(RLIMIT_NOFILE, &rl); }
+  { int k; for (k = 0; k < (int)nfds; k++) if (open("/dev/null", O_RDONLY) < 0) break; }
+  …
+  long r = syscall(SYS_pselect6, (int)nfds, fsp, fsp + szf, fsp + 2 * szf, &tv0, (void *)0);
+⇒ **pselect 之前把 nfds 个 fd 全部打开成 /dev/null**，因此 0..nfds-1 的每一位都对应一个真实文件
+  而 /dev/null 的 poll 返回 noop(=DEFAULT_POLLMASK=EPOLLIN|EPOLLOUT|EPOLLRDNORM|EPOLLWRNORM)，
+  与 open 模式无关 ⇒ in/out 两块里"输入为 1 的位"在写回后仍为 1，"输入为 0 的位"仍为 0
+  ⇒ **块1(in)=fs+0x00..0x27 与块2(out)=fs+0x28..0x4f 全部原样保留**
+  而块3(exp)=fs+0x50..0x77 没有 EPOLLPRI ⇒ 整块被清零（与 A501 的结论一致）
+⇒ 对我们当前几何（boff=0x3cd8, waiter=bits+0x08）逐字段核对：
+   fs+0x00 = 0        （lk 首字，in 块）⇒ trylock 成功 ✓
+   fs+0x08 = 毒 0xdeadc0d6（in 块，waiter->tree.parent_color）⇒ **写回后仍在** ✓
+   fs+0x18 = 0        （leftmost = *(lk+0x18) 落点，in 块）⇒ 走 +0x314 ✓
+   fs+0x40 = lk       （out 块，waiter->lock）⇒ **写回后仍在** ✓
+⇒ 于是链应完整走到：+0x2f8 (leftmost=0) → +0x314 → +0x318 (*(waiter)=毒≠waiter)
+   → +0x324 (x1=lk+0x10) → +0x32c bl rb_erase_cached(waiter, &lk->waiters)
+   → rb_erase 读 node->__rb_parent_color=毒 ⇒ 解引用 0xdeadc0d6 ⇒ **KP 出现该地址 = 判据 A**
+★ 这也解释了 A503 为什么 0xdead0000 哨兵能生效（它落在 out 块，未被清）。
