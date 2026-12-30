@@ -75338,3 +75338,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - lk=g_task+0x7e0（借 leftmost 泄 cred）实测设备存活、无 BUG ⇒ 链提前返回。
 - 对照 KP1950（lk=task+0x8e0 能进 erase）⇒ 能否进 erase 与 lk 取值强相关。
 - cred 地址仍是唯一瓶颈；下一步在 QEMU 里让 guest 进程进任务表做 ground truth。
+
+## round 1216（A568）★
+- 设备 __arm64_sys_getuid = 0xffffff80080d4bfc，正确采样窗口 = 0x54c08/0x54c0c；
+  leak_cred 里写死的是别的构建的 0x5cb94 系列 ⇒ 设备上必然采不到。
+- 已修窗口（p73=895fcdb6），但仍失败 ⇒ 剩余原因应是"采样期间没人调 getuid"。
+- 下一步：起一条死循环 getuid 线程 + collect_tid 采样它。

@@ -8224,3 +8224,24 @@ marks：ps-cred=ffffffc1ceb22dc0（g_task） mycred=0
    ⇒ 现实结论：cred 地址已成为唯一瓶颈，而 perf 泄漏在设备侧不可用。
       下一轮应优先在 QEMU 里把 guest 进程跑进任务表（之前几次都只看到内核线程），
       用 gdb 直接读 current->cred 做 ground truth，再据此改进设备侧的泄漏。
+
+## A568（round 1216）★ cred 采样窗口修正（原来一直是错的），但泄漏仍失败 —— 缺"采样期间有人调 getuid"
+```
+设备内核真身（tmp/root/kernel_extract/vmlinux.elf，syms.txt 第 1974 行）：
+  ffffff80080d4bfc T __arm64_sys_getuid
+反汇编：
+  +0x00  mrs  x8, sp_el0
+  +0x08  ldr  x8, [x8, #2040]     ← x8 = task->cred（0x7f8）
+  +0x10  ldr  w8, [x8, #4]        ← 此时 x8 仍 = cred
+⇒ 正确采样窗口（相对 g_text=0xffffff8008080000）= **0x54c08 / 0x54c0c**
+而 leak_cred() 里写死的是 {0x5cb94, 0x5cb98, 0x5cbb4, 0x5cbb8, 0x5cbd4, 0x5cbd8}
+  —— 那是**别的构建**的窗口 ⇒ 在设备上永远采样不到 ⇒ leak_cred() 一直失败（A561 的"cred leak failed"）
+已修（p73 = 895fcdb614edca6b8e46e2276398bd4d）：win[] 改成 {0x54c08, 0x54c0c, 0x54c04, 0x54c10, 0x54c14, 0x54c18}
+实测（G12_CRED=1，md5 已核验为 p73）：
+  marks 仍只有 `leak-start|g_cur=retry-ok|`，设备 ALIVE ⇒ 程序依旧在 cred 泄漏失败后 return 1
+⇒ 窗口不是唯一原因。剩余最可能原因：**采样期间没有任何线程在调 getuid**，
+   所以窗口里根本不会有样本（perf 只能采到实际执行过的 ip）。
+   代码里 leak_cred() 调 collect(rs,N,4) 采样**调用线程**，而 main 在那段时间并不调 getuid。
+★ 下一步（A569）：在 G12_CRED 分支里先起一条**死循环调 getuid 的线程**，
+   再用 collect_tid(该 tid, …) 采样它（代码里已有 collect_tid 实现），
+   命中窗口后即可拿到 cred；拿到后立刻走"写 0 到 cred+4"（parent=0 安全路径，指针不变不触 RKP）。
