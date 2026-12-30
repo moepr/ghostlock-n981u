@@ -5985,3 +5985,17 @@ KP1880 真实死因：
      QEMU 已实测 WAITER_DEPTH=0x3c38 / 设备 0x3ce0，可改用"多次采样取众数 + 16K 对齐"或
      用 MCAST 侧已知落点反推栈基）
 ```
+
+## A450（round 1132）栈基泄漏确认逻辑重写：8 轮采样 + 只收对齐 + 众数≥2
+```
+旧实现（A330）：连续两次独立采样必须给出**同一个** base，否则全盘作废
+  ⇒ 中间只要有一次采样失败/偏 0x800，就白跑（正是 A446/A448 里 sb 非对齐的来源之一）
+新实现（leak_own_stack_verify）：
+  for t in 0..7:
+     抽样 → v
+     若 !v 或 (v & 0x3fff) != 0  ⇒ 丢弃（只收 16KB 对齐）
+     记入候选表；某候选累计 >= 2 次 ⇒ 立刻采用并 break
+  成功 ⇒ mark("stack-confirmed")；失败 ⇒ g_stack_base=0 + mark("stack-unreliable")
+⇒ 与 A449 的 stamp 保险配合：不可信就不喷，避免用错位地址崩设备白吃 10 分钟重启窗口
+二进制 /tmp/root/bin/glf.p12  md5=45a6d9dff95b15e522a3b3fdc50bbaad
+```
