@@ -5669,3 +5669,23 @@ KP1872: Unable to handle kernel paging request at virtual address 002b1b750cc912
 ⇒ 下轮：统一在 CLEAN1 分支内直接用 target/child 计算（target=g_my_cred+4，child=0），
    不再依赖 g_pc/g_right 的跨分支传递；并打印实际写入值以便核对
 ```
+
+## A430–A431（round 1112）MCAST 的 family 冲突无解（在固定偏移下），必须改栈帧深度
+```
+A430 尝试：把 waiter 在 buffer 内从 0x80 移到 0x90（让 family@0x88 落到 waiter-0x08），
+          并把 tree.pc 直接由 g_my_cred+4 计算、rb_right=0、去掉不可信的 _zp(g_text+0x2462100)
+结果：KP1875  Unable to handle kernel paging request at virtual address 4ecf8ec3232b3f00
+      Internal error: Oops: 96000004  →  Kernel panic: Fatal exception
+      rtmutex_common: none
+⇒ 仍是垃圾指针
+
+A431 ★ 根因：不能被"移动"的是 waiter，而不是 buffer 内的偏移
+   _bufa = g_stack_base + 0x3c60 是**实测的 MCAST 落点**（由 setsockopt 的栈帧决定，不可改）
+   而 waiter 固定 = g_stack_base + 0x3ce0 ⇒ 关系恒为 waiter = buf + 0x80
+   我在 buffer 里把字段写到 +0x90 ⇒ 等于假设 waiter = buf+0x90 ⇒ 与事实差 0x10 ⇒ 全字段错位 ⇒ 读垃圾 ✓
+   而 family 强制 2 落在 buf+0x88 = waiter+0x08 = rb_right ⇒ "写入值恒为 2" 且 rb_right≠0 会写地址 2 ⇒ 崩
+⇒ 结论：MCAST 264B 想要可用，必须让 **waiter 相对 setsockopt 帧下移 0x10**（改 futex 调用路径的栈深度），
+   而不是改 buffer 内的偏移
+⇒ 下一轮实现：W 在调用 FUTEX_WAIT_REQUEUE_PI 之前用内联汇编把 sp 压下 0x10（固定、不可优化），
+   使 waiter = buf + 0x90，family 自然落在 waiter-0x08
+```

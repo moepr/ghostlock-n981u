@@ -74787,3 +74787,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - MCAST 全假树两处修正：X.prio 默认 200（使 requeue=1 让写发生）、mirror.owner 默认 0（躲 [11]）。
 - ★ 自造持久 PI 环 ⇒ 内核真死锁 ⇒ softdog 100s 后 panic（不是 -EDEADLK）。不要再维持 G12_T1_BF。
 - 下一轮：MCAST 假树 + 不造环（rq1=0 成功）+ 绝对 timeout ⇒ 期望 dequeue 写成功且 enqueue 插到 X 子树不崩。
+
+## round 1112（A430–A431）
+- 尝试把 waiter 在 MCAST buffer 内后移 0x10 以避开 family@0x88 ⇒ 崩在垃圾指针（KP1875: 4ecf8ec3232b3f00）。
+- ★ 根因：buf 落点(waiter-0x80)由 setsockopt 帧决定、waiter 由 futex 帧决定，两者都是定值；
+  在 buffer 内改偏移只会让所有字段错位。要避开 family 冲突必须改 futex 帧深度（让 waiter 下移 0x10）。
+- 下一步：W 调 futex 前用内联汇编压 sp 0x10（固定不可优化），使 waiter = buf+0x90。
