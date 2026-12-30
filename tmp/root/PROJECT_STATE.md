@@ -74938,3 +74938,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - T2_DELAY 扫描（SKIP_SPRAY）：D=200 CRASH/rq1=1；D=500 CRASH/rq1=-35；D=1000 ALIVE/rq1=1。
 - 结论：ALIVE 与 rq1=-35 不共存；"环成立后再触发"路线无窗口。
 - 下一步：拉 D=500 的 KP 确认崩点归属。
+
+## round 1156（A481）
+- D=500 的 KP：NULL 解引用，lr=rt_mutex_adjust_prio_chain+0x2d4，调用链来自 main 的 sched_setattr。
+- 结论：main 触发确实进了链；lock=NULL 是因为本轮 SKIP_SPRAY（未喷涂）。
+- 下一步：D=500 窗口 + 喷涂版 + PS_MARK，验证 leftmost 与 waiter 起点是否对齐。

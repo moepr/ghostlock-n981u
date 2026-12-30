@@ -6408,3 +6408,30 @@ stage5 = CLEAN1 + SKIP_SPRAY + TRIG_N + PARK_FOREVER + NO_EXIT
    下一步：拉 D=500 那次运行的 KP（崩点在 /data/log 里），确认翻底是 task_blocks_on_rt_mutex
    还是 rt_mutex_adjust_prio_chain 自己
 ```
+
+## A481（round 1156）D=500 的 KP：崩在 **main 的触发路径**，因为没喷涂 ⇒ lock=NULL
+```
+KP 文件：/data/log/dumpstate_lastkmsg_1893_20261230_153232_KP.log.gz（已拉到 tmp/root/kp/）
+  Unable to handle kernel NULL pointer dereference at virtual address 0000000000000000
+  ESR = 0x96000006
+  pc : _raw_spin_trylock+0x1c/0xa0
+  lr : rt_mutex_adjust_prio_chain+0x2d4/0x858
+  sp : ffffff8024ae3ca0
+  Call trace:
+    _raw_spin_trylock+0x1c
+    rt_mutex_adjust_prio_chain+0x2d4
+    rt_mutex_adjust_pi+0xa0
+    __sched_setscheduler+0x8f0
+    __arm64_sys_sched_setattr+0x318
+    el0_svc_common+0xd8
+⇒ 崩点归属结论：
+   · 这次是 **main 的 sched_setattr → __sched_setscheduler → rt_mutex_adjust_pi → 链**
+     （不是 A476 里 T2 的 task_blocks_on_rt_mutex）
+   · 链在 +0x2d4 取 `lock->wait_lock` 时 lock == NULL ⇒ 因为本轮是 SKIP_SPRAY，waiter->lock 保持悬垂原值 NULL
+   · 说明 **main 的触发确实走进了 rt_mutex_adjust_prio_chain**（判据 A 的执行路径确认）
+⇒ 因此喷涂的意义被明确：把 waiter->lock 从 NULL 换成有效 mirror，
+   才能过掉 +0x2d4 这一关（`_raw_spin_trylock(&mirror->wait_lock)`，mirror.wait_lock=0）
+⇒ 而 p25（喷了 mirror）崩在 +0x838 的 BUG_ON ⇒ 说明过了 trylock，卡在 top_waiter 一致性检查
+⇒ 下一步（A482）：在 D=500 窗口下跑**喷涂版**并开 G12_PS_MARK，
+   拿到实测 bits/waiter/lk 三个值，与 sb（marks 里已有）对齐，
+   确认 leftmost 指向的地址是否正好是 waiter 的 tree 起点（偏移错就必 BUG_ON）
