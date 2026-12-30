@@ -10143,3 +10143,26 @@ KP2090 (04:31:15)：fault=0x8c8，栈：wake_up_process+0x1c → try_to_wake_up+
   ⇒ 0x8c8 的唤醒崩溃消失（链路已能走完），但 uid 仍未变 ⇒ 该枪未落地。
   （注意：这次 w-verify 也没打印，因为同一版里还带着 A635 的回读，W 死了 —— p134 已删。）
 ```
+
+## A637（round 1270 终）★★ 靶必须写 task->cred(0x7f8) —— 我之前一直写 real_cred(0x7f0)，getuid() 根本不看它
+```
+【1】cred 几何已证明能落地（grinder 自动裁决，LAND_STATS 原始行）
+   LANDED 00000000dead0000 1 dumpstate_lastkmsg_2085_20261231_040733_KP.log.gz   ← 无 LM_WAITER 的纯 probe
+   LANDED 00000000dead0000 1 dumpstate_lastkmsg_2091_20261231_043854_KP.log.gz   ← ★ LM_FAKE2+TREE_ROOT（cred 同几何）
+   notlanded 00000000000008c8 …（KP2087/2090：收尾唤醒 NULL task，已由 A636 修掉）
+   notlanded 0000000000000214 …（KP2086：stamp-loss）
+   ⇒ 同一套几何在真机上**确实会落地**，落地率与公开数据同量级（这两次样本里 2/6）。
+
+【2】★ 致命选择错误：`getuid()` 读的是 `current_cred()` ⇒ **task->cred(0x7f8)**
+   而我这些轮一直用 `G12_CRED_REAL=1` 把假 cred 写进 **real_cred(0x7f0)**（内核真实凭证路径）。
+   两者在 Linux 里是不同的字段：
+     task->cred      —— 当前生效凭证，getuid()/geteuid() 读这个
+     task->real_cred —— 真实（用于 ptrace/权限提升判定等）
+   公开实现（umi）是 r2 写 cred、r3 写 real_cred **两个都写**，所以它两边都对；
+   我们只写了 real_cred ⇒ 即使落地，进程内 getuid() 仍然是 2000。
+   ⇒ 这解释了一直以来的"链干净返回但 uid 不变"，且与"落地率低"是两个独立原因叠加。
+
+【3】本轮最终配置（已送进刷样本）
+   p134 + G12_FAKE_CRED_LOW + G12_LM_FAKE2 + G12_TREE_ROOT + LEAK_IN_W + TASK_FROM_CUR
+   **不带 G12_CRED_REAL** ⇒ 靶 = g_task + 0x7f8 = task->cred
+   写入值 = _bufa（页内假 cred：usage=1、uid/euid/gid=0、security→页内 fake tss{sid=1}）

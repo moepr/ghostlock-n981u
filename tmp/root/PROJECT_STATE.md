@@ -75727,3 +75727,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   判落地只能用 LAND_PROBE（未映射魔数）或目标本身副作用。
 - A636：收尾唤醒用的是 waiter->task(buf+0xB0) 而非 leftmost->task；补上后 0x8c8 崩溃消失。
 - p134=b052b088 已删回读；刷样本切到 LAND_PROBE+LM_FAKE2+TREE_ROOT（cred 同几何）量落地率。
+
+## round 1270 终（A637）
+- KP2091 fault=dead0000 WnR=1 pc=rb_erase_cached+0x80 ⇒ cred 几何（LM_FAKE2+TREE_ROOT）在真机上确实落地。
+- 致命选择错误：getuid() 读 task->cred(0x7f8)，而我多轮用 CRED_REAL 写的是 real_cred(0x7f0) ⇒ 落地也不会变 uid。
+- 循环配置已改为靶=task->cred(0x7f8) + FAKE_CRED_LOW + LM_FAKE2 + TREE_ROOT（不带 CRED_REAL）。
