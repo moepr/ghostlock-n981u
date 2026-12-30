@@ -8425,3 +8425,39 @@ marks：ps-cred=ffffffc1ceb22dc0（g_task） mycred=0
      waiter.rb_right = 0
      waiter.rb_left  = &inet6_protos[17] = 0xffffff800ac2dfd0（写目标）
    触发后发回环 IPv6 UDP，判据 = KP 的 pc 等于我们设的毒 PC。
+
+## A575（round 1221）★★ 哨兵标定成功：waiter = buf+0x80 确认；两步盖章已打通到"拷贝发生"，但 size 随 max_fds 漂移
+```
+【1】哨兵标定（p86，G12_STAMP_PATTERN=1，264B 填 0x51AD0000+i）
+  实测 marks: pattern n=33 base=ffffff8031d13c60 ... 崩
+  KP1967 原始：
+     fault = 0000000051ad0017      ← 哨兵 #23
+     pc    = _raw_spin_trylock+0x1c/0xa0
+     lr    = rt_mutex_adjust_prio_chain+0x2d4
+  哨兵 #23 在 buf 内的偏移 = 23*8 = 0xB8
+  ⇒ 链把 buf+0xB8 当成 waiter->lock 读 ⇒ **waiter+0x38 = buf+0xB8 ⇒ waiter = buf+0x80**（A432 几何复证）
+  ⇒ 结论：43/46 强制 family@0x88 = AF_INET，而 0x88 = waiter+0x08 = rb_right
+     ⇒ rb_right 被迫为 2 ⇒ 走不进 `str pc,[rb_left]` 分支。必须把 0x88 改回 0。
+
+【2】两步盖章方案（p87/p88/p89）
+   Step1 MCAST(43/46) 盖 buf+0x00..0x107（含 buf+0x28 处的全零假锁，family@0x88 被迫=2）
+   Step2 pselect(320) 把 bits = waiter-0x08 = buf+0x78 起的 3 个 fd_set 覆盖成我们的值：
+         in  → buf+0x78..0x9F（waiter.pc@0x80 / rb_right@0x88 / rb_left@0x90）
+         out → buf+0xA0..0xC7（task@0xB0 / lock@0xB8 / prio@0xC0）
+         ex  → buf+0xC8..0xEF（假 inet6_protocol：handler=毒 / err_handler / flags=0x0A）
+   这样 0x88 被改回 0，且写目标 rb_left = &inet6_protos[17] = 0xffffff800ac2dfd0。
+
+【3】本轮修掉的三个真实 bug（都有原始输出）
+   (a) MCAST_MSFILTER=48 走 memdup_user ⇒ 堆，盖不到栈（A574 已记）
+   (b) group_source_req 少 4 字节对齐填充：gsr_group 必须在 +0x08
+       ⇒ p88: ssm-join r=-1 errno=22(EINVAL)
+       ⇒ 修成 {u32 ifi; u32 pad; u8 grp[128]; u8 src[128];} 后 p89: **ssm-join r=0 errno=0** ✓
+   (c) core_sys_select 会 `n = min(nfds, fdt->max_fds)`，size = FDS_BYTES(n) 随 max_fds 变
+       ⇒ p87: ps-fix r=-1（没开 fd，n 被截）→ p88/p89: 预开 360 个 fd 后 ps-fix r=161 ✓
+       但 p89 崩点仍是 fault=0（waiter->lock 读到 0）⇒ 说明 size 仍不是我们假设的 0x28，
+       用户偏移→内核槽的映射漂了，lock 没落在 buf+0xB8。
+★ 下一轮（A576）：
+   先打印 RLIMIT_NOFILE / max_fds 与 pselect 实际 n，再据实际 size 重算用户缓冲布局；
+   或者干脆**只用 in 集**（第一集，偏移与 size 无关）：把 waiter 全部关键字段压进 buf+0x78..0x9F，
+   即 pc/rb_right/rb_left 都在 in 集里（0x80/0x88/0x90），lock/task/prio 用第二步之外的
+   另一条 syscall 补（或把假锁放到 buf+0x88 之后不方便，需重算）。

@@ -75374,3 +75374,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 正解：把 setsockopt 帧深加 0x10，使 waiter=buf+0x90、family 落 waiter-0x08。
 - 已实现 G12_HIJACK 布局（假锁 buf+0x28、pc=假 proto、rb_left=&inet6_protos[17]）与触发后回环 IPv6 发包；
   触发闸门已放行 CLEAN1（p84=a6255a9d）。
+
+## round 1221（A575）
+- 哨兵标定：KP1967 fault=0x51ad0017 ⇒ waiter=buf+0x80 复证（buf+0xB8 被当 waiter->lock）。
+- 修 group_source_req 对齐（+4B pad）⇒ ssm-join r=0；预开 360 fd ⇒ pselect n 不截断（r=161）。
+- 两步盖章（MCAST + pselect 覆盖）已让拷贝发生，但 core_sys_select 的 n=min(nfds,max_fds) 使
+  size 漂移，lock 未落在 buf+0xB8，崩点仍 fault=0。
+- 下一步：打印实际 size 后重算布局，或把关键字段压进 in 集（size 无关）。
