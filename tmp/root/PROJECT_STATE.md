@@ -75652,3 +75652,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - comm 靶（task+0x8B8）跑 3 次：全为干净返回、无乱码 comm ⇒ 均未落地（符合 ~1/3 落地率）。
 - 进程定位改用 /proc/*/cmdline（不依赖 comm），实测抓到 pid=14685。
 - 刷样本升级：固定 G12_TGT_REL=0x8b8 + 每轮全盘扫 comm，发现乱码即写 "★★★ GARBAGE-COMM" 到日志。
+
+## round 1264（A623）
+- 检索到落地率实证：单次开机 7%-17%，连续 panic 后 churn 会显著降低命中率，应"一次开机只试一次"。
+- 并确认 "armed pid" 之类崩溃前就打印的标记不能当落地判据。
+- 刷样本改为每轮后主动 adb reboot，拿干净 boot 再试。
