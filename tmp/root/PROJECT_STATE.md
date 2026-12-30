@@ -75367,3 +75367,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 三星限制（SVE-2020-18610）：cred 结构不可覆盖/伪造 ⇒ 我们 A565 的 panic 得到解释。
 - 本设备 inet6_protos=0xffffff800ac2df48，[16..19] 镜像里为 0（运行时填），三约束天然满足。
 - 下一步：控制流劫持路线；劫持后在内核态原地写 cred->uid（指针不变，避 RKP）。
+
+## round 1220（A574）
+- 确认 MCAST_MSFILTER(48) 走 memdup_user（堆），盖不到栈；43/46 才是栈拷贝。
+- 43/46 要求 gsr_source.ss_family=AF_INET 落在 buf+0x88，与 waiter.rb_right 冲突（A430 老坑）。
+- 正解：把 setsockopt 帧深加 0x10，使 waiter=buf+0x90、family 落 waiter-0x08。
+- 已实现 G12_HIJACK 布局（假锁 buf+0x28、pc=假 proto、rb_left=&inet6_protos[17]）与触发后回环 IPv6 发包；
+  触发闸门已放行 CLEAN1（p84=a6255a9d）。

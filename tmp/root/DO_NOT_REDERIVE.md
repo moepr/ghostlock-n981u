@@ -8389,3 +8389,39 @@ marks：ps-cred=ffffffc1ceb22dc0（g_task） mycred=0
   "（a）用受限指针写把 inet6_protos[17] 指向我们受控的内核页并做控制流劫持；
    （b）劫持后在内核态原地把 cred->uid/euid/gid 写 0（指针不变 ⇒ 不触 RKP）"。
   载体依旧是 pselect/MCAST 喷涂，但需要一块**在触发后仍存活、地址已知**的受控内存（W 的内核栈页即可）。
+
+## A574（round 1220）★★ 单一 MCAST 载体：只有 43/46 走栈拷贝；48 是 memdup_user（堆）；且 0x88 必须是 AF_INET
+```
+【1】setsockopt 各 optname 的拷贝位置（据源码 + 本轮实测）
+  42 MCAST_JOIN_GROUP        / 43 MCAST_BLOCK_SOURCE / 46 MCAST_JOIN_SOURCE_GROUP
+     → 用**栈上** struct group_source_req greqs + copy_from_user  ⇒ 能盖章 ✓
+  48 MCAST_MSFILTER
+     → do_ip_setsockopt 里 memdup_user(optval, optlen) ⇒ **kmalloc 到堆** ⇒ 盖不到栈 ✗
+  实测（p83/p84）：
+     G12_MCAST_OPT=48 → stamp-done ret=0 rr=0（**成功但落在堆**），
+     KP1965：pc=_raw_spin_trylock+0x1c、lr=rt_mutex_adjust_prio_chain+0x2d4、
+             fault=00026dcecf1f3def，且 KP 里我们的假 proto 地址/目标槽出现 **0 次**
+     ⇒ 链读到的是垃圾 waiter->lock ⇒ 章确实没落栈
+【2】43/46 的结构布局与 A430 老坑
+   struct group_source_req { u32 gsr_interface@0x00; sockaddr_storage gsr_group@0x08(128B);
+                             sockaddr_storage gsr_source@0x88(128B); }  = 260B（传 264）
+   内核要求 gsr_group.ss_family == AF_INET 且 gsr_source.ss_family == AF_INET
+   ⇒ **0x88 必须写 2**。而 waiter@buf+0x80 时 0x88 = waiter.rb_right = 2（非 0）
+   ⇒ rb_erase 的 `cbz x9`（rb_right==0）走不到 +0x78 的 `str pc,[rb_left]` 分支，
+      会去 +0x20 解引用 2+0x10 ⇒ 崩（A430/A431 当年同因）
+【3】A430 给出的正解（本轮确认仍然成立）
+   把 waiter 相对 setsockopt 栈帧**下移 0x10**：让 waiter = buf+0x90（当前是 0x80），
+   使 family@0x88 落到 waiter-0x08（废弃字段），waiter 的 pc/rb_right/rb_left/task/lock/prio
+   就全部落在 buf+0x90..0xD0，且完全由我们控制（264B 覆盖到 0x107）。
+   实现方式：在调用 setsockopt 的栈帧里增加 0x10 字节局部变量（帧深变化 ⇒ 拷贝落点下移）。
+【4】本轮其它实测
+   · IP_ADD_MEMBERSHIP（ip_mreqn, ifindex=9）→ r=0 ✓（mjoin）
+   · MCAST_JOIN_SOURCE_GROUP(46, group_source_req) → r=-1 errno=22(EINVAL)
+     ⇒ 因 gsr_source.family 未设为 AF_INET（我们布局里 0x88 是 rb_right=0）
+   · 触发闸门 `!g_ps_bits` 会拦掉 CLEAN1 载体（已加 `&& !G12_CLEAN1` 放行，p84）
+★ 下一轮（A575）：按 A430 正解把帧深加 0x10（waiter→buf+0x90），
+   用 43 或 46（真栈拷贝）盖章，family 落 waiter-0x08，然后：
+     waiter.pc = 假 inet6_protocol 地址（写入值）
+     waiter.rb_right = 0
+     waiter.rb_left  = &inet6_protos[17] = 0xffffff800ac2dfd0（写目标）
+   触发后发回环 IPv6 UDP，判据 = KP 的 pc 等于我们设的毒 PC。
