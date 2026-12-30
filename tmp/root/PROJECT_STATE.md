@@ -75333,3 +75333,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - fidelity 实测 cred 偏移 0x5e8，加 0x210 结构差 ⇒ 设备 0x7f8（与既有结论一致）。
 - 设计了"用链自身泄漏 cred"的方法：lk=g_task+0x7e0 ⇒ leftmost=task->cred 并存进 [sp]。
 - 限制：cred 每进程不同，需在同一运行内把 +0x304 的比较做成成功才能直接写 uid。
+
+## round 1215（A567）
+- lk=g_task+0x7e0（借 leftmost 泄 cred）实测设备存活、无 BUG ⇒ 链提前返回。
+- 对照 KP1950（lk=task+0x8e0 能进 erase）⇒ 能否进 erase 与 lk 取值强相关。
+- cred 地址仍是唯一瓶颈；下一步在 QEMU 里让 guest 进程进任务表做 ground truth。

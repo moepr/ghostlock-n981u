@@ -8205,3 +8205,22 @@ QEMU（vmlinux.fidelity，gdb 实测）：task->cred 偏移 = **0x5e8**
    ⇒ 真正的做法：把 +0x304 的比较**做成成功**（让 *(cred+0x38) == lk），就不会 BUG，
      链会继续走到 +0x318/+0x324，从而在**同一次运行内**完成 erase 写。
      这需要知道 cred+0x38 处的内容 —— 可用下一轮实验测出来（先跑一次只为读 KP）。
+
+## A567（round 1215）lk = g_task+0x7e0（想借 leftmost 泄 cred）→ 设备存活、未触发 BUG
+```
+marks：ps-cred=ffffffc1ceb22dc0（g_task） mycred=0
+       ps … lk=ffffffc1ceb235a0（= g_task + 0x7e0 ✓）tgt=deadc0de ret=156
+       trig-loop n=1 done … park-forever（**无内核崩**）
+⇒ 设计预期：+0x2f8 读 leftmost=*(task+0x7f8)=cred ⇒ +0x304/308 失配 ⇒ +0x310 BUG ⇒ KP 里有 cred。
+   实际没有 BUG ⇒ 链在这之前就返回了（最可能 +0x284 lock 不符，或 +0x144 pi_waiters 为空）。
+⇒ 与 A558 的 KP1950（lk=task+0x8e0 那次确实进了 erase）对照可知：
+   **能否走进 erase 与 lk 指向哪里强相关**，因为 lk 同时决定 trylock 目标与 leftmost 来源。
+★ 下一轮（A568）：
+   (1) 先用 lk=task+0x8e0 复现"进 erase"（已知可行），确认它仍稳定；
+   (2) 然后用**同一次运行**的两阶段思路取 cred：进 erase 的那次把 WADDR 设为一个
+       "必崩地址 + 偏移"以在 KP 中暴露 x8 的来源；或
+   (3) 更直接：接受"两次运行 cred 不同"这一限制，改为**不取 cred** 的路线——
+       用写 0 原语把 `cred->uid` 写字节的**高位**清掉？仍需要地址。
+   ⇒ 现实结论：cred 地址已成为唯一瓶颈，而 perf 泄漏在设备侧不可用。
+      下一轮应优先在 QEMU 里把 guest 进程跑进任务表（之前几次都只看到内核线程），
+      用 gdb 直接读 current->cred 做 ground truth，再据此改进设备侧的泄漏。
