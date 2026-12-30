@@ -75602,3 +75602,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 新配置（LM_FAKE+TREE_ROOT）下 pattern 标定：KP2056 fault=0x51AD0017（waiter->lock），落点精确。
 - KP 序列显示落地率约 1/3，且落地/未落地的签名可区分（0x51ADxxxx vs 0x214/rb+0x20 或 0x80）。
 - LM_FAKE 已消掉 pi-insert 的 0x8 崩点。
+
+## round 1256（A614）
+- 找到不 panic 的配置组合（LEAFZERO_SCRATCH+LM_FAKE+TREE_ROOT，或 LM_WAITER+owner=0+CREDHACK）：
+  失败形态从整机崩变成挂住 ⇒ 可单开机快速重试。
+- 检索确认 lock->owner bit0 = HAS_WAITERS，owner<=1 即"无 owner"分支（+0x7e4 出口）。
+- 刷样本已切到 LM_WAITER+owner=0+CREDHACK 的安全配置并缩短单轮时间。

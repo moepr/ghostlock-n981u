@@ -9494,3 +9494,35 @@ KP2056  fault = 0000000051ad0017
   · 剩下的问题就是"落地的那 1/3 里，载荷能不能一路走完"。
 ★ 下一轮：把刷样本改成 pattern/credhack 交替（每 4 轮 pattern 统计落地率），
    并在 crdhack 落地的那次抓 ev/uid。
+
+## A614（round 1256）★ 找到一种"不 panic"的配置：失败表现为挂住而非整机崩
+```
+【1】设备实测（uptime 134/136，MINUP 门生效）
+  A) LEAFZERO_SCRATCH + LM_FAKE + TREE_ROOT
+     两次：设备**存活**、进程短暂存在后消失、ev 未写、marks 停在 trig-thread-start
+  B) LM_WAITER + owner=0 + CREDHACK(init_cred→real_cred)
+     两次：设备**存活**、Uid 仍 2000、ev 未写、marks 停在 trig-thread-start
+  ⇒ 这两组配置都**没有 panic**（以前同类配置是 rb_erase_cached+0x20 整机崩）。
+  ⇒ 失败形态从"崩机"变成"挂住" —— 这意味着**可以在同一次开机内快速重试**，
+     不必每次等重启（此前每轮代价 1-3 分钟的硬重启）。
+
+【2】检索补充（内核源码片段，raw.githubusercontent 只取到文件头部，但拿到了 owner 语义）
+  lock->owner 的低位：bit0 = RT_MUTEX_HAS_WAITERS
+    owner == NULL(0)        ⇒ 锁空闲，可快路径获取
+    owner == NULL|bit0      ⇒ 空闲且有等待者，top waiter 将拿到锁
+    owner == task           ⇒ 被持有
+    owner == task|bit0      ⇒ 被持有且有等待者
+  ⇒ 由此推出 chain 里 `cmp owner,#1; b.ls`（<=1）就是"无 owner"分支：
+     先做 erase（写），随后从 +0x7e4 出口检查 leftmost->lock==lock 并唤醒 → 返回。
+     这也是为什么 LM_WAITER（leftmost 指向 waiter 自身）对这条出口是必需的。
+
+【3】现状
+  · 几何：正确（两次独立 pattern 标定均为 waiter->lock = buf+0xB8）
+  · 落地率：约 1/3
+  · 崩点：LM_FAKE 消掉 pi-insert(0x8)；LM_WAITER+owner=0 则表现为挂住
+  · 未解决：落地那 1/3 里也没观察到 uid 变化 ⇒ 写入目标可能不是本进程的 task
+    （g_task 来自 perf 泄漏，A586 就怀疑过身份问题，这次有了快速重试能力可以验证）
+★ 下一轮（A615）：
+   利用"不 panic"的特性做**单开机多次尝试**：每轮 8 秒、失败即杀进程重来，
+   并记录每次的 marks 阶段（trig-thread-start / trig-verify / fv-*），
+   以此判断"链是否返回"以及"目标 task 身份"是否需要重新标定。
