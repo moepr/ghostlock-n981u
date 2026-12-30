@@ -6740,3 +6740,19 @@ OopS Code 行（aa1503e0 9460ec3b 2a1f03f4 17ffffdb (d4210000)）与 ch.s +0x824
    mirror = bits+0x50；waiters.rb_root = waiter；waiters.leftmost = waiter；owner 待定
    ⇒ rt_mutex_top_waiter(mirror) 返回 waiter，且 *(waiter+0x38)=mirror == lock ⇒ 断言应通过
    （这正是 p32 曾经走到 rb_erase_cached 的形态，见 A487）
+
+## A499（round 1169）自洽布局（rb_root=leftmost=waiter）**完全无效**
+```
+p39 = 10da379228d6e33d6209fb2f5ab224fb（rb_root=waiter、leftmost=waiter、owner=0、mirror=bits+0x50）
+真机 marks：bits=ffffff802099bcd8 waiter=…bce0 lk=…bd28(=bits+0x50) tgt=ffffffc0bc349740 ret=125
+KP1906：kernel BUG at rtmutex_common.h:60!
+  pc : +0x838 ; lr : +0x2d4
+  Code: aa1503e0 9460ec3b 2a1f03f4 17ffffdb (d4210000)   ← 与 A497/A498 三次运行**逐字节相同**
+  x21 = bits+0x50（我们的 mirror）  x25 = waiter
+⇒ 三次不同布局（空树 / owner 哨兵 / leftmost=waiter）得到**完全相同**的崩溃现场
+⇒ 强烈说明：+0x2f8 那一组指令**读的不是我们写的那些字段**（否则改 leftmost 必然改变结果）
+⇒ 唯一还没被否定的可能：x21 虽然等于 bits+0x50，但内核读 `*(x21+0x18)=bits+0x68` 时，
+   该位置的内容不是 fs+0x68 送进来的值（拷贝落点与预期不符）
+⇒ 下一步（A500）：**leftmost 哨兵**——把 fs+0x68 写成 0x42424242，
+   若崩点变成 *(0x42424242+0x38)=0x4242427a 则说明落点正确、逻辑另有隐情；
+   若现场仍逐字节不变，则证明 fs+0x68 根本没落到 bits+0x68（拷贝几何需要重测）

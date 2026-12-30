@@ -75009,3 +75009,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - objdump 符号口径校正：函数基址 0xffffff8008146ca4，所有偏移 +4；BUG 条件确认为 leftmost->lock != lock。
 - A490 的"空树无效"作废——当时 mirror 布局错位 8B，空树写进了 rb_root。
 - 下一步 A499：恢复 leftmost=waiter + rb_root=waiter 的自洽布局（p32 曾以此走到 rb_erase）。
+
+## round 1169（A499）
+- 自洽布局（rb_root=leftmost=waiter，p39=10da3792）完全无效：三次不同布局的 KP 现场逐字节相同。
+- 推断：+0x2f8 段读到的不是我们写的字段（落点可疑）。
+- 下一步：leftmost 哨兵 0x42424242 判定落点。
