@@ -75447,3 +75447,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - task->cred=0x7f8 由 __arm64_sys_getuid 的 ldr x8,[x8,#2040] 实测确认。
 - 判定：ret=0 且不崩 = 假锁 trylock 失败 = 章未落地；随后 3 次均 CRASH（落地但链在写后崩）。
 - 下一步：让触发线程在 sched_setattr 返回后立刻自己 getuid 取证（不 park）。
+
+## round 1232（A587）
+- p101（触发线程自证）/ p102（假锁 owner=g_task）均未改善：4 次运行都在链内崩、sched_setattr 不返回。
+- 期间一次开机阶段 KP（init:1 get_fs_type）属连续 panic 后的启动抖动；设备已恢复正常。
+- 推断：写很可能已发生，但链在写后 requeue/wake 段 panic ⇒ 重启丢改动。下一步定位该 panic。

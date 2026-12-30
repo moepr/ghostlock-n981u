@@ -8742,3 +8742,28 @@ p93 重跑（同 md5 a30caf5f、同 ENVS）：
       （把触发放进一个极短的 helper，中间不做任何用户态动作）；
    ② 或者接受"落地但链崩"的样本，改成写后立刻由**触发线程自己**读 uid（它就在链里，
       链返回时它第一件事就是 getuid）—— 目前触发线程是 park，改成 ret 后立刻 getuid+mark。
+
+## A587（round 1232）触发线程自证与 owner 变体：4 次运行都在链内崩、没返回
+```
+【1】p101=f031522f：触发线程在 sched_setattr 返回后立刻 getuid+mark（即使随后崩也有证据）
+  3 次运行：marks 全部停在 trig-thread-start，**没有 trig-verify 行**
+  ⇒ 触发的 syscall 从未返回 ⇒ 链在内部 panic/挂死（不是我们前面那种"干净返回 0"）
+
+【2】p102=8c6b494f：把假锁 owner 槽（lk+0x20 = buf+0x48）设成合法 task（g_task），
+  希望唤醒路径能通过 —— 仍然崩，marks 同样停在 trig-thread-start。
+  ⇒ owner 不是这次 panic 的充分原因。
+
+【3】期间还观察到一次**开机阶段**的 KP（与本利用无关）：
+  KP1997：fault=0、pc=get_fs_type+0x1a8、trace= get_fs_type ← do_mount ← … [init:1]
+  事后检查设备已恢复正常：sys.boot_completed=1、/sdcard 可写、id=uid 2000(shell)、/data 27% 使用
+  ⇒ 属连续几十次 panic 后的偶发启动抖动，不是环境损坏。
+
+【4】推断（未验证）：写本身很可能已经发生（目标 task+0x7f8 是合法堆地址），
+  但链在写之后的 requeue/wake 段 panic ⇒ 整机重启 ⇒ uid 改动被丢弃。
+  这就是判据 B 迟迟拿不到的真正原因。
+★ 下一轮（A588）：
+   ① 先把"写之后为什么崩"定位：从**落地且写成功**的那次运行的 KP 里读 pc（现在留存的 KP 不够，
+      需要重跑并保证 KP 落盘）；若确实崩在 rt_mutex_setprio/wake 段，就按官方做法把
+      waiter->task 指成一个"不存在但无害"的对象，或让 owner 为 NULL 且不进入 setprio；
+   ② 另一个更省事的方向：既然写会成功、只是随后崩，用 `G12_PARK_AFTER_TRIG` 让写后立刻
+      在**同一个 syscall 内**不再走 requeue —— 需改 rtmutex 侧参数（waiter.prio/deadline）触发早期返回。
