@@ -6538,3 +6538,40 @@ p34 = 9ffe9731b720dab4317b3a7504e2ff2b（把 mirror 的 rb_root 与 leftmost 都
          确认它用的 lock 变量在 [7] 之前是否被重新赋值（例如 next_lock / orig_lock）
 ⇒ 下一步（A491）：把 4.19.113 的 [7]~[12] 段源码完整读出来，逐行对应反汇编 +0x2c0..+0x340，
    确定 +0x2d4 那条 BUG_ON 的实参到底是哪个 lock
+
+## A491（round 1161）★★ 找到两个早退点，并解释了 p32 能到 erase、p33/p34 卡住的原因
+```
+源码（4.19.113，kernel/locking/rtmutex.c）：
+
+void rt_mutex_adjust_pi(struct task_struct *task)          // 1126 行
+{
+	waiter = task->pi_blocked_on;
+	if (!waiter || rt_mutex_waiter_equal(waiter, task_to_waiter(task))) { return; }   ← 早退点 ①
+	next_lock = waiter->lock;
+	rt_mutex_adjust_prio_chain(task, RT_MUTEX_MIN_CHAINWALK, NULL, next_lock, NULL, task);
+	                          // orig_lock=NULL, orig_waiter=NULL, top_task=task
+}
+
+链内相关判定：
+  if (next_lock != waiter->lock)      goto out_unlock_pi;         // next_lock==waiter->lock ⇒ 通过
+  if (top_waiter) { ... }                                          // top_waiter=orig_waiter=NULL ⇒ 跳过
+  if (rt_mutex_waiter_equal(waiter, task_to_waiter(task))) {       ← 早退点 ① 的等价物（prio/deadline 相等）
+      if (!detect_deadlock) goto out_unlock_pi;                    // MIN_CHAINWALK ⇒ detect_deadlock=false
+  }
+  lock = waiter->lock;                                             // = mirror
+  if (!raw_spin_trylock(&lock->wait_lock)) { ... goto retry; }
+  if (lock == orig_lock || rt_mutex_owner(lock) == top_task) {     ← **早退点 ②**
+      ret = -EDEADLK; goto out_unlock_pi;                          // owner(mirror)==top_task 就直接判死锁退出
+  }
+  ...
+  prerequeue_top_waiter = rt_mutex_top_waiter(lock);               ← 带 BUG_ON 的那次调用（dequeue 之前）
+  rt_mutex_dequeue(lock, waiter);                                  // ← rb_erase（A487 已实证走到这里）
+  waiter->prio = task->prio; waiter->deadline = task->dl.deadline;
+  rt_mutex_enqueue(lock, waiter);
+⇒ 关键推论（能同时解释三次实验）：
+   · mirror.owner 必须 >1（A443）**且不能等于 top_task(=被 boost 的那个 task)**，否则 -EDEADLK 早退
+   · p32（g_task = init_task）→ owner=init_task ≠ W ⇒ **过了早退点②，一路走到 rb_erase** ✓（A487 的 KP 正是如此）
+   · p33/p34（g_task = g_cur）→ 若 g_cur 恰好是 W/main 之一 ⇒ 撞早退点②（或另一条路径）⇒ 到不了 erase
+   · 早退点①：waiter->prio 必须 != task->prio（我们设 110，W 默认 120 ⇒ 不等 ✓）
+⇒ 下一步（A492）：mirror.owner 固定成一个**确定不等于 W、也大于 1**的值（例如 init_task，或 g_text+OFF_INIT_TASK），
+   并把 target 仍放在 g_cur 上（可写）——即"owner 用 init_task、靶用 W 的 comm"，两者解耦

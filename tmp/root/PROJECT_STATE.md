@@ -74969,3 +74969,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 空树 mirror（p34=9ffe9731）仍触发 rtmutex_common.h:60 的 BUG_ON。
 - KP1901 寄存器：x25=waiter(sb+0x3ce0)、x21=mirror(sb+0x3d30)，与 marks 完全一致 ⇒ 喷涂确实生效。
 - 结论：BUG_ON 的 lock 不是 mirror（或 leftmost 非从 mirror 读）；下一步逐行对 [7]~[12] 源码与 +0x2c0..0x340 反汇编。
+
+## round 1161（A491）★★
+- 源码给出两个早退点：waiter_equal(prio/deadline) 与 rt_mutex_owner(lock)==top_task(-EDEADLK)。
+- 解释了 p32(owner=init_task) 能走到 rb_erase，而 p33/p34(owner=g_cur) 到不了。
+- 下一步 A492：owner 固定为 init_task（≠W、>1），target 仍用 g_cur（可写），两者解耦。
