@@ -6855,3 +6855,25 @@ ch.s（基址 0xffffff8008146ca4）里跳到 brk 区的**全部**指令：
    这次额外把 **waiter->lock 也写成同一 mirror** 并让 mirror 的 leftmost 再次指向 waiter，
    形成"leftmost→waiter→lock→mirror→leftmost"的闭环，再用 lock 哨兵法确认
    （若闭环仍崩在 +0x310，说明 *(leftmost+0x38) 读的位置与 waiter+0x38 不同）
+
+## A505（round 1175）★ 逐字节验证：ch.s 与运行内核同源，pc=+0x838 确认
+```
+设备 Oops Code 行：aa1503e0 9460ec3b 2a1f03f4 17ffffdb (d4210000)
+ch.s（基址 0xffffff8008146ca4）同地址段：
+  +828 aa1503e0  mov x0, x21
+  +82c 9460ec3b  bl _raw_spin_unlock_irq
+  +830 2a1f03f4  mov w20, wzr
+  +834 17ffffdb  b +0x7a0            ← 正常返回路径（无条件跳）
+  +838 d4210000  brk                 ← 目标 BUG 桩（唯一入口 +0x310 的 b）
+⇒ pc-16/+828 起步逐条吻合 ⇒ **ch.s 就是运行内核**（A498 的"同源"结论成立，我上一轮的 MISMATCH 是自己算错 4 字节）
+⇒ +0x834 的 b 会跳到 +0x7a0，+0x838 只能由 +0x310 的 b 到达（跳过 +0x834）⇒ 与 Code 行不矛盾
+⇒ 于是僵局被完全锁死在这一个事实：
+    **+0x2f8 的 ldr x8,[x21,#24] 读出的 leftmost 不是 0**
+   尽管 fs+0x68 写 0、0x68=104 在 [0,120) 拷贝区间、bits+0x68 = fs[104]
+⇒ 唯一还没验证的环节：**第三块（exp）在 do_select 期间/之后 是否被改写**
+   已知 do_select 只写 res_ 区（bits+3*size 之后），理论上不碰 bits+0x50..0x78
+   但 A500（哨兵 0x42424242）时崩在 do_select 内部，说明那块确实被内核"动过"（至少被读过并 poll）
+⇒ 下一步（A506）：把 exp 参数指向**同一份 fs 的 outp 区**（而不是 fs+2*szf），
+   使第三次拷贝只是把 outp 的内容再抄一遍到 bits+2*size ——
+   这样 exp 位图不再含"指针形状"的数据，同时第三块仍然被写入我们的值。
+   若此时 leftmost=0 生效（不再 BUG 在 +0x838），就定位到"exp 位图被 poll 时改写了该区域"
