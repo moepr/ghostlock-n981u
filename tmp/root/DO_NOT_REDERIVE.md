@@ -11531,3 +11531,39 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
 【5) 已作废的旧结论】之前记的"ashmem 未劫持 ⇒ live=0 因为 ioctl 失败"不对：未劫持时 ioctl 成功返回 0。
 【待解】让 live 变 1：要么让 fake fops 的 unlocked_ioctl 走 ENOTTY（NULL），要么它本来就该是 NULL 但被
    我们某个 patch 改坏。下一步：读 payload 里 fake fops 构造处（写 0x50 = unlocked_ioctl 槽的那段）。
+
+## A715（round 1304）★★ 找到漏改的 ashmem 常量 + WRITABLE_DATA_ALIAS 是模式串("direct") + probe 的真实来源
+```
+【1) put_fake_fops_table(0x31afc) 与 prepare_skb_payload(0x342e8) 里的 ashmem 基址常量漏改】
+  之前脚本只在 mov 后 5 条指令内找 movk，这两处的 movk 在 10 条之外，所以跳过。
+  实测 n98d 里 0x31b14 仍是 0xffffffffffff8334 + movk 0x8f3 + movk 0xff80 = 0xffffff8008f38334
+  （G986U1 的 ashmem_read_iter）。且同处还有 32 位偏移 w22=0xeb8334（=kimage 偏移形式）。
+  本轮补齐：x 寄存器 6 处（0x2d6c8,0x31b14,0x34fc8,0x35644,0x4f688,0x4f8dc）+
+            w 寄存器 4 处（0x31b28,0x34fcc,0x35630,0x3e720 → 0x8f0c/0xec）
+  产物 /tmp/ionstack_n98e.so md5 463c6e3b5e98176f55accdb43c1dbd64，残留 0。
+  跑后行为：live=0 probe_errno=22 不变（说明这两个常量不是关键，或不止这两处）。
+【2) IONSTACK_WRITABLE_DATA_ALIAS 是模式串不是地址】target_data_addr(0x319c0) 里：
+    getenv("IONSTACK_WRITABLE_DATA_ALIAS") → strcmp(x, "direct")（串 @0x1b86d）
+    == "direct" → 走 0x31a2c 分支；否则走 0x319f0 默认分支。
+  ⇒ 之前传地址串（0xffffffc00ad65610）完全没意义（strcmp 不等于"direct"→走默认分支）。
+  实测传 "direct" 后：postgate-fops-arith target 从 ffffff800ad65610 变成 ffffffc002d65610
+  （← 线性别名形态）。live 仍 0。
+【3) target_data_addr 的 alias 公式】反汇编 0x31a34-0x31a58：
+    x10 = x19 + 0x3ff8000000 ; x0 = (x10 | 0xffffffc000000000) (+ slide if flag)
+  对 G986U1（text_base 0xffffff8008080000, delta 0x80000）验证：
+    alias(VA 0xffffff800ad65610) = 0xffffffc002d65610 = PAGE_OFFSET+(VA-text_base)+delta ✓
+  ⇒ 这个 0x3ff8000000 已经隐含 delta=0x80000。我们的 k40 target.h 里
+    P0_KERNEL_PHYS_LOAD=0x88080000（delta 0x8080000）疑为笔误：
+    同款 SM8250 的 alioth/oplus profile 都是 0x80080000（注释亦写 PHYS+text_offset 0x80000）。
+    若按 0x80080000，则 payload 的 alias 公式对我们的设备**也是对的**。
+【4) install-window-miss 里 probe=-1 probe_errno=22 的来源】
+    不是 selinux 的 AVC，而是 selinux_channel_capture(0x51684) 的 read 回调
+    = selinux_channel_payload_probe(0x51578) 里 configfs_write_once 的返回值 -1/EINVAL。
+    selinux_channel_payload_probe 逻辑：先 configfs_write_once(fd,addr,len)；
+      若 ret<0 且 errno==ENOTTY(0x19) 才继续读 0x40；否则失败。
+    我们得到的是 EINVAL(0x16) → configfs_write 路径没到 ENOTTY。
+【5) 仍然 live=0：ioctl(ashmem,0x7704) 正常返回 0 ⇒ ashmem_misc->fops 还是原值，
+    a59_self_install_fops 的"安装"没真正写进去。
+    需要继续查：a59_self_install_fops → run_main_route_threads_state 的 pselect 写路
+    （日志有 pselect returned ret=81 success=1 / blocked-walk calls=1 succ=1 但 fops 没变）。
+【顺带】dry run（IONSTACK_DRY_OFFSETS=1）在打印完 14 行偏移表后进程直接退出，只能用来看表。
