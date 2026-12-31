@@ -11648,3 +11648,29 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
       init_signals=0xac308c0，布局自洽；try_to_wake_up+0x8c8 也一致）。
   下一步：cf. 其他 task 指针（真实 task 的 pi_lock 所在页应已映射），或让 lock 有 owner
   以避免 ownerless 路径的 wake_up_process。
+
+## A718（round 1308）★★★★★ KASLR 其实是开的（每 boot 随机，64K 步长）——之前「slide=0」是漏算的假象
+```
+【证据（三份不同开机的 KP，用 PC:/LR: 数值 与 syms 对比）】
+  KP1972（2026-12-30 22:19）: pc名 rb_erase_cached+0x80 ↔ 数值 0xffffff8009b57a9c
+        → 与 syms(rb_erase_cached 0x996fa9c)+0x80 差 = 0x1e7f80
+        同 KP 里 smp_call_function_single+0x130 数值 0x837c834 → 也差 0x1e7f80 ✅ 同一个 boot 一致
+  KP2440（2026-12-31 22:09）: rb_erase_cached+0xac ↔ 0x9a7fac8 → 差 0x10ff80
+  KP2445（本轮 hyb32 崩）: _raw_spin_lock_irqsave+0x3c ↔ 0x9a82308 → 差 0xfff80
+                          try_to_wake_up+0x4c ↔ 0x81f7028 → 也是 0xfff80 ✅
+  三个差值都形如 <64K 整数倍> − 0x80：
+    0x1e7f80+0x80=0x1e8000 / 0x10ff80+0x80=0x110000 / 0xfff80+0x80=0x100000
+  ⇒ 真 slide = 0x1e8000 / 0x110000 / 0x100000（每次开机不同），"PC:" 数值比真地址少 0x80（显示偏差）。
+  ⇒ 之前 A701 的 "slide=0" 是**假象**：leak_kaslr_slide 用 `& ~0x1fffff`（假设 2MB 对齐）
+    而真实 slide 是 64K 步长 ⇒ (ip - base - hot) & ~0x1fffff 恒为 0 ⇒ 永远报 slide=0。
+【影响】本轮之前所有把「链接地址当运行地址」的实验（CHX 等等）都可能因 slide≠0 而错。
+  IONSTACK_KASLR_BASE 一直传 0xffffff8008080000（slide=0），payload 的 kaslr_image_addr()
+  就不加任何东西 ⇒ 我们 patch 的 ashmem_misc/ashmem_fops/init_task 等全是链接地址，都偏了 slide。
+  ⇒ 这可能是 e1/e2/e3、n98e 等所有 live=0 的真正根因。
+【本轮试过的泄漏途径】
+  · 写 G12_LEAK_KASLR=1 跑 gl12 → 该代码 2MB 粒度（坏的），且 gl12 会继续跑 exploit → 崩。
+  · G12_LEAKDBG=1 G12_TEXT_BASE=0xffffff8008080000 跑 gl12 → 设备崩、ldbg.log 0 字节（stdout 缓冲丢失）。
+    还要再试（用无缓冲输出 / 只写 stderr）。
+【下一步】拿当前 boot 的 slide（64K 粒度）——
+  改 gl12 leak 的 mask 为 64K（& ~0xffff）、或自写小程序 perf 采样 + 64K 直方图；
+  然后把 IONSTACK_KASLR_BASE = 0xffffff8008080000 + slide 传给 payload 重试全链条。
