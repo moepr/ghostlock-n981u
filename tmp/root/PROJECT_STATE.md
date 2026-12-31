@@ -75777,3 +75777,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   ⇒ cred 指针写入确实落到真 task_struct，只是不是本进程。
 - 由此得新约束：假 cred 必须位于观察窗口内仍有效的内存（本进程 W 线程的内核栈）。
 - 修：marks 日志改用 `: >` 截断（rm 偶发失效导致跨轮累积）。
+
+## round 1278（A653-A656）
+- 修两个观测盲区：w-verify 仅在 uid!=0 时打印（已改无条件 w-uid=）；mark 读取时机（改到设备恢复后）。
+- 撤掉 GU_SAMPLE/GU_KEEP（自造干扰导致 trig-ret=-777）；per-thread perf 在本机被拒（w-leak ok=0）。
+- 发现 gcur ≠ gtask：g_task 是来历不明的回退值，这是"总打到别人"的直接原因。
+- 下一步：g_cur 非零就回写 g_task（整进程采样必属本进程）。

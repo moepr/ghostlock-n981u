@@ -10507,3 +10507,22 @@ KP2138  07:09:09  fault=003dc030bdac4cfa  pc=rb_erase_cached+0x20            ←
 
 ★ 下一轮（A655）：回到稳定配置，用新加的 `w-uid` 判据盯——若某轮 `w-uid=0` 出现，
   则判据 B 在该线程上已达成（即使主线程仍 2000），这本身就是可报告的成果。
+
+## A655（round 1278）★ 观测恢复后立刻看到的关键事实：g_cur 与 g_task 是两个不同的指针
+```
+原始（连续两轮，采集已修好）：
+  mark=leak-start|w-leak(late) ok=0 gcur=ffffffc191095b80|fakecredlow … tgt=ffffffc03a0fe378 gtask=ffffffc03a0fdb80|
+       trig-verify uid=2000|trig-ret=0|w-uid=2000 |selfcomm=[glfZ]|maincomm=[glfZ]|fv-done nohit
+  mark=… gcur=ffffffc09ddc5b80 … gtask=ffffffc0d0800f40 …
+⇒ ① `w-uid=2000` 能打印了（判据盲区已消除）
+⇒ ② **gcur ≠ gtask**：W 的泄漏虽然 ok=0，但 g_cur 非零（是 main 更早泄漏留下的）；
+     而 g_task 既不是 g_cur 也不是 W 的结果 —— 它来自更早的 G12_TASK_ABS / init_task 回退。
+     ⇒ 我们一直在用**一个来历不明的 task 指针**当靶，这才是"总打到别人"的直接原因。
+
+★ 下一轮（A656）的最小改动：
+   W 泄漏块里把"ok==1 才回写 g_task"改成"**g_cur 非零就回写**"。
+   依据：g_cur 来自整进程 perf 采样（pid=0），值一定是**本进程某个线程**的 task
+   （若采到别的进程，还得恰好是内核指针且通过筛选，概率极低）。
+   回写之后，靶 = 本进程某线程的 cred；再配合已修好的 `w-uid` 判据，
+   只要落地就能看到 `w-uid=0`（该线程自己）或 `fv-HIT`（若恰是主线程）。
+```
