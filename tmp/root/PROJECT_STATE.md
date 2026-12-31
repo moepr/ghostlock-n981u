@@ -75822,3 +75822,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 纠正 A666：slab 众数投出的 0xffffffc028f4cc40 属于 twofish_encrypt 的 x19，是 crypto 状态对象，
   不是 current。票数高 ≠ 是 current；必须按 IP 过滤 + 语义校验。
 - 下一步：把"向候选+0x8b8 写可映射指针 → 看自己 comm 是否变化"作为候选的写验证。
+
+## round 1284（A669）
+- 泄漏选择器改为"不同 IP 数最多"（语义判据）：实测同一值出现在 5 个不同 IP 上，明显区别于 crypto 对象。
+- 自证补全：selfcomm / maincomm / wcomm 三处，加 w-uid / trig-verify，判据无盲区。
+- p151 连续 4 轮 ok=1、靶链自洽；三处 uid 仍 2000（落地未生效或候选仍不对）。

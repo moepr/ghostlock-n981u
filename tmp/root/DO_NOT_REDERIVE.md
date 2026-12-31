@@ -10735,3 +10735,24 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
 ★ 下一轮（A669）：把"comm 写验证"做成泄漏的后置校验：
    对 slab 众数前 N 个候选，逐个试（每次开机试一个），命中即说明该候选就是本进程 task。
 ```
+
+## A669（round 1284）改用"不同 IP 数"投票选 current（语义判据），并补全三线程 comm 自证
+```
+【为什么换判据】A668 已证：slab 众数可能投到 crypto 状态对象（twofish_encrypt）。
+  但 `current` 有个语义特征：它会在**很多不同函数**里被加载（sp_el0 → 寄存器），
+  而临时对象/每 CPU 对象只在少数热点 IP 出现。
+【实测（G12_VALS 诊断原文）】
+  [ipd] sample1 +0x5f5cb8 x19=0xffffffc108940f40
+  [ipd] sample2 +0x5f651c x19=0xffffffc108940f40
+  [ipd] sample4 +0x27839c x19=0xffffffc108940f40
+  [ipd] sample5 +0x5f7da0 x19=0xffffffc108940f40
+  [ipd] sample7 +0x5f5b68 x19=0xffffffc108940f40
+  ⇒ 同一个值在 **5 个不同 IP** 上出现（而其它候选只在 1~2 个 IP 出现）
+⇒ 选择器改为：取"不同 IP 数最多"的那个 x19 值作为 current（要求 ≥3 个 IP）。
+【补全观测】自证新增 `wcomm=`（W 线程 comm），现在 main / W / trig 三处的 comm 与 uid 都有打印：
+  selfcomm=[glfZ] maincomm=[glfZ] wcomm=[glfZ] | w-uid=2000 | trig-verify uid=2000
+【当前结果】p151 连续 4 轮 w-leak ok=1、靶链自洽、三处 uid 均 2000（仍未观察到落地生效）。
+★ 下一轮（A670）：唯一缺的语义校验是"写进去看自己 comm 变没变"——
+   现在的三处 comm 打印正好可以承担这个校验：只要有一次落地且候选正确，
+   对应 comm 立刻变成非可打印；若长期都是 [glfZ]，则说明候选仍不是 current。
+```
