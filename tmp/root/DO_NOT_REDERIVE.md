@@ -11609,3 +11609,42 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
   我们缺 libhybrid_exp32 → 现在这条 self-install 路走到"声称成功但没写"。
 【待办】① 找出真正的写指针动作在哪（route 返回 fake_fops 之后谁写它）；
   ② 或实现 hybrid park（我们自己的栈印章路线已有 判据A 的写原语经验）。
+
+## A717（round 1307）★★★ 找到上游 HYJ1 仓库（4 个 helper 源码+产物齐全），并在设备上跑起 hybrid_exp32
+```
+【来源】https://github.com/jojobear691/SM-G781W-HYJ1-GhostLock-Temporary-Root
+  克隆到 /tmp/HYJ。内容：exploit/ 完整源码（含 tools/smg781w_hybrid_exp32.c、
+  src/exploit/a55_server.c、src/device/ionstack_perf_target.c、tools/su_daemon.c）
+  + artifacts/attempt68/（smg781w_hybrid_exp32、a59_server.so、a55_root_client、
+    ionstack_perf_target、ionstack_preload.so、su_daemon_aarch64_pie）+ kernel-symbols。
+  ⇒ PhantomSU 缺的 4 个 helper 的上游源码在这里（G781W / 4.19.113-27223811 版）。
+【hybrid_exp32 用法（源码 main）】
+  ./smg781w_hybrid_exp32 <tree-parent-color> <tree-right> <waiter-task> <fake-lock>
+                        [waiter-prio] [delay-us] [--no-consume]
+  与我们 app_run_g49.sh 的调用完全一致：TREE_A / FAKE_FOPS / INIT_TASK / FAKE_LOCK / 0 / 2000
+  它是 32-bit ARM (互运算) 动态 ELF；源码只有 argv 传址，无硬编码（除 --preflight 分支）。
+  ⇒ 无需针对本机重编即可试（地址全靠参数）。
+【设备实测（本轮）】
+  adb push artifacts/attempt68/smg781w_hybrid_exp32 → /data/local/tmp/gl/hyb32
+  ./hyb32 0xffffff800ad65918 0xffffffc0e10e0180 0xffffff800ac2f980 0xffffffc0e10e04d0 0 2000
+    (TREE_A=ashmem_misc+0x308, FAKE_FOPS, INIT_TASK, FAKE_LOCK)
+  输出：
+    [hybrid32] start pid=23688 tree_parent=ffffff800ad65918 tree_right=ffffffc0e10e0180
+               task=ffffff800ac2f980 lock=ffffffc0e10e04d0 prio=0 select_off=0x60 mode=live-result-paint
+    [hybrid32] cmp-requeue ret=-1 errno=35          ← EDEADLK，GhostLock 触发返回正常
+  然后内核 panic（设备重启）：
+    Unable to handle kernel paging request at virtual address ffffff800ac30248
+    ESR=0x96000007 WnR=0  pte=0000000000000000
+    pc : _raw_spin_lock_irqsave+0x3c   lr : try_to_wake_up+0x4c
+    x22: ffffff800ac2f980   x19/x0: ffffff800ac30248
+  ⇒ try_to_wake_up 读 init_task->pi_lock 时页未映射（pte=0）。
+【已核实】try_to_wake_up 本机反汇编（0xffffff80080f705c）确实 `add x19,x0,#0x8c8` → pi_lock=0x8c8
+  （与我们/PhantomSU profile 一致）。lr=try_to_wake_up+0x4c=0x80f70a8（bl _raw_spin_lock_irqsave 的返回点）→ slide=0。
+【历史对照】旧 KP2069（glfZ，2026-12-30 22:19）fault=ffffff800ac2dfd0 也是 pte=0（WnR=1）——
+  当时记成"只读"，实为**未映射**。0xac2dfd0 与 0xac30248 同属 init_task 附近（0xac2f980..0xac308c0）。
+【待解】为什么 0xac30000 这页 pte=0？两种可能：
+  (a) 三星 KDP/RKP 把 init_task 所在页 unmap（保护数据）；
+  (b) 我们 init_task 地址/或某处偏移不对（但 syms 里 init_task=0xffffff800ac2f980、
+      init_signals=0xac308c0，布局自洽；try_to_wake_up+0x8c8 也一致）。
+  下一步：cf. 其他 task 指针（真实 task 的 pi_lock 所在页应已映射），或让 lock 有 owner
+  以避免 ownerless 路径的 wake_up_process。
