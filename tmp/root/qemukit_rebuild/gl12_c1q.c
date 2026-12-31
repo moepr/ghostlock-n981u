@@ -384,10 +384,19 @@ static int waitms(volatile int *p, int lim)
     return *p ? 1 : 0;
 }
 
+static volatile unsigned *g_ev;   /* ★A686: 前向声明（fut/盖章处要用它存 SP）*/
 static int fut(int *u, int op, int val, void *to, int *u2, int v3)
 {
     long r;
+    /* ★A687: 把本函数入口的 SP 压下去 G12_FUT_PAD 字节，令 futex 与盖章两次
+     * syscall 的入口 SP 对齐（实测差 0x6E0）⇒ waiter 才会恰好落在 buf+0x80。*/
+    { size_t _pad = getenv("G12_FUT_PAD") ? strtoul(getenv("G12_FUT_PAD"), NULL, 0) : 0;
+      if (_pad) { volatile char *_pp2 = (volatile char *)__builtin_alloca(_pad); _pp2[0] = 0; } }
     errno = 0;
+    { uint64_t _sf; __asm__ __volatile__("mov %0, sp" : "=r"(_sf));
+      if (g_ev && (op & 0x7f) == 11) {   /* ★A686b: 只采 W 线程创建 waiter 的 FUTEX_WAIT_REQUEUE_PI */
+          g_ev[8] = (unsigned)_sf; g_ev[9] = (unsigned)(_sf >> 32);
+          g_ev[12] = (unsigned)op; __sync_synchronize(); } }
     r = syscall(SYS_futex, u, op, val, to, u2, v3);
     return (r < 0) ? -errno : (int)r;
 }
@@ -3114,6 +3123,8 @@ static void stamp_waiter(void)
       { const char *_rp = getenv("G12_STAMP_REPEAT");
         long _n = (_rp && _rp[0]) ? strtol(_rp, NULL, 0) : 1;
         if (_n < 1) _n = 1;
+        { uint64_t _ss; __asm__ __volatile__("mov %0, sp" : "=r"(_ss));
+          if (g_ev) { g_ev[10] = (unsigned)_ss; g_ev[11] = (unsigned)(_ss >> 32); __sync_synchronize(); } }
         r = -1;
         for (long _i = 0; _i < _n; _i++)
             r = getenv("G12_SPRING")
@@ -3260,6 +3271,9 @@ static void *trig_thread_fn(void *arg)
     /* ★A684: 把盖章返回值打出来 —— 判据：MCAST setsockopt 到底成没成功 */
     { char _bs[112]; snprintf(_bs, sizeof _bs, "srr ret=%d errno=%d rr=%d st=%d",
           g_stamp_ret, g_stamp_errno, g_stamp_rr, g_w_stamped); mark(_bs); }
+    if (g_ev) { char _b2[176]; snprintf(_b2, sizeof _b2, "SP fut=%08x%08x op=%x ss=%08x%08x",
+          (unsigned)g_ev[9], (unsigned)g_ev[8], (unsigned)g_ev[12],
+          (unsigned)g_ev[11], (unsigned)g_ev[10]); mark(_b2); }
     g_trig_done = 1; __sync_synchronize();
     for (;;) __asm__ __volatile__("yield" ::: "memory");
     return 0;

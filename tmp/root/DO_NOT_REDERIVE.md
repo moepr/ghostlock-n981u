@@ -11084,3 +11084,33 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
    ② 或把触发再往前挪（T2_DELAY 从 500ms 降），减少中间被别的 syscall 复写的机会。
    两者都不改代码路径 ⇒ 不会像 A672a 那样破坏几何。
 ```
+
+## A687（round 1294）★★★ 找到"忽对忽错"的真身：两次 syscall 入口 SP 相差 0x6E0
+```
+【方法论】逐层 objdump 本机内核，算出盖章 syscall 的栈几何（与 snowbakaqwq/ghostlock-ares 的 FINDINGS.zh.md 同法）：
+  __arm64_sys_setsockopt  stp x29,x16,[sp,#-80]!   → 0x50
+  sock_common_setsockopt  stp x29,x16,[sp,#-16]!   → 0x10
+  udp_setsockopt          stp x29,x16,[sp,#-16]!   → 0x10
+  ip_setsockopt           stp x29,x16,[sp,#-48]!   → 0x30
+  do_ip_setsockopt        sub sp,sp,#0x190         → 0x190
+  ⇒ sp(do_ip) = T-0x230；而 greqs 在 do_ip_setsockopt 内是 `add x3, sp, #0x20`
+  ⇒ **buf = T-0x210**（与 ares 项目 0x210 完全一致）
+  waiter = sb+0x3ce0 = T-0x190（A133/A605 实测）⇒ 静态差值 0x80 ✓ 模型没错
+【真正的问题：用户态调用点深度不同】
+  在 fut() 与盖章 setsockopt 前各存一次 SP（存进 mmap 的 g_ev，无 syscall）：
+    SP fut=00000079be6eb790 op=8b   ss=00000079be6eb0b0
+  ⇒ **delta = 0x6E0**（同线程，op=0x8b = FUTEX_WAIT_REQUEUE_PI|PRIVATE，确认是造 waiter 那次）
+  ⇒ waiter 在 T_fut-0x190，而印章 buf 在 T_ss-0x210 = T_fut-0x8F0
+  ⇒ 印章实际落在 waiter **下方 0x760**，不是 0x80 —— 这才是"印章忽对忽错"的机械原因。
+【修法 + 实测】在 fut() 里用 __builtin_alloca 把入口 SP 压下去（G12_FUT_PAD）：
+  pad=0x6E0 → SP fut=…9090 vs ss=…90b0（过冲 -0x20，说明 alloca 实际压了 0x700）
+  pad=0x6C0 → **SP fut=0000007cd52c30b0  ss=0000007cd52c30b0（完全相同）** ★
+【对齐后的行为变化（判据）】
+  对齐前典型：fault=000000000000021c / 0056000000 / 002eef00727fa818 @ +0x20（随机残值）
+  对齐后首次：KP2319 fault=0000000000000014 @ rb_erase_cached+0x30（结构性残值：某节点 rb_left=4）
+  ⇒ 链条走得更深了，说明涂写现在确实落在 waiter 上，只是后续阶段还有问题。
+★ 下一步（A688）：在 SP 精确对齐的前提下重跑，观察
+  ① 是否出现 fault=dead0010 @ +0x174（leaf 分支被走到的铁证）；
+  ② 若出现 +0x30/+0x14 之类，说明 pi_tree 的 erase 也参与进来（buf+0x98/A0/A8 被涂成 0 但
+     RB_EMPTY_NODE(&waiter->pi_tree) 判定为非空 ⇒ 需要把 pi_tree.pc 写成 &pi_tree 自身或让它提前返回）。
+```
