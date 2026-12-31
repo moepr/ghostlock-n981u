@@ -11567,3 +11567,45 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
     需要继续查：a59_self_install_fops → run_main_route_threads_state 的 pselect 写路
     （日志有 pselect returned ret=81 success=1 / blocked-walk calls=1 succ=1 但 fops 没变）。
 【顺带】dry run（IONSTACK_DRY_OFFSETS=1）在打印完 14 行偏移表后进程直接退出，只能用来看表。
+
+## A716（round 1305）★ entry.log phase 时间线把「安装失败」钉死了
+```
+【a59-entry.log 是什么】payload 的 a59_phase_mark 把每一步写成
+    phase=<name> pid=… ppid=… v=<数值>
+  写进 /data/local/tmp/gl/a59-entry.log（默认路径，env IONSTACK_FOPS_ENTRY_MARK 可覆盖）。
+  a59_mark_token_wait(token, ms) 是**轮询读这个文件**里是否出现 token 串（每 50ms，open O_CLOEXEC）。
+  self_install 等的是 token "phase=stage-install-installed"（60s 上限）。
+【v= 值都是指针（负数只是带符号打印），解出来正好对上】
+    -271102115456 = 0xffffffc0e10e0180  fake_fops
+    -271102114608 = 0xffffffc0e10e04d0  fake_lock   (walk-post-w3)
+    -549575263872 = 0xffffff800ac2f980  init_task   (walk-post-w2)  ← 我们补的 init_task 生效
+    -274830305776 = 0xffffffc002d65610  target 线性别名 (direct 模式)
+    -549592841792 = 0xffffff8009b6c1c0  ashmem_fops（原值，也被读到了）
+【最近一次尝试（pid 23277）完整 phase 顺序（关键段）】
+    postgate-install-enter v=1
+    install-hold-loaded → waiter-installable v=1
+    route-loop-pselect → route-loop-ret v=78  → pselect-count v=78 = pselect-count-want 78
+    walk-in*/walk-post-* （post-w2=init_task, post-w3=fake_lock）
+    route-count-final v=1 → route-body-return v=fake_fops
+    stage-install-installed v=fake_fops      ← token 出现（写进了 entry.log）
+    install-bind-ok v=60000 / install-bind-count v=1
+    postgate-install-bound v=fake_fops
+    install-table-live v=0 / install-table-size v=0 / install-table-dead v=0
+    capture-open-enter / capture-open-ok v=31 （拿到 control_fd=31）
+    capture-probe-enter v=fake_fops → capture-probe-fail v=-22   ← configfs_write EINVAL
+    postgate-fops-addr v=target别名 / want v=fake_fops / original v=ashmem_fops
+    postgate-fops-noread v=22
+    postgate-fops-readback-open v=31 / readback v=0 / match v=0 …
+  ⇒ 走完 pselect 路线（count 78=78, 成功）, 但 fops 仍是 ashmem_fops 原值（match=0）。
+    即自安装"声称成功"但实际写没落到 ashmem_misc->fops。
+【关于 target 别名】用 direct: target = 0xffffffc002d65610。
+  按 G986U1/alioth profile（kernel_phys_load=0x80080000, phys_offset=0x80000000, text_base=0xffffff8008080000）
+  这等于 PAGE_OFFSET+(VA-text_base)+0x80000，是线性别名，**若我们 kernel_phys_load 也是 0x80080000 就正确**。
+  k40 target.h 里我们写 0x88080000（delta 0x8080000）疑为笔误（同一 SM8250、同一 kernel 串，且注释自相矛盾）。
+  ⇒ 结论：暂时认为 direct 的 target 是对的，不急着改常量。
+【阶段怀疑】a59_self_install_fops 的"自安装"在官方流程里属于**备用/内部路径**；
+  官方 app_run_g49.sh 是先用 smg781w_hybrid_exp32（stage-a: tree_a=fake_lock 附近, stage-b: tree_b=lock-8）
+  park waiter，再由 catcher 在已有 parked waiter 的状态下做 taskwork 写——
+  我们缺 libhybrid_exp32 → 现在这条 self-install 路走到"声称成功但没写"。
+【待办】① 找出真正的写指针动作在哪（route 返回 fake_fops 之后谁写它）；
+  ② 或实现 hybrid park（我们自己的栈印章路线已有 判据A 的写原语经验）。
