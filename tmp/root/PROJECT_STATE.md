@@ -75842,3 +75842,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ BASE 从 stage7.sh 的 30+ 个历史开关换成最小验证集（去掉 LM_WAITER/GU_SAMPLE/NO_EXIT/PARK_*/TRIG_N/WTASK_ZERO/CRED* 等）。
 - 最小环境单跑验证：泄漏 ok → 盖章 → 触发 全通，随后是已知的 lock=0 未落地崩。
 - 之前所有统计都混在旧开关里，需在最小环境上重测。
+
+## round 1287 收尾
+- 回退最小环境后：出现 trig-ret=0（几何部分恢复），但多数轮仍为 -777 / lock=0（stamp-loss）。
+- 当前 KP 分布：_raw_spin_trylock+0x1c(fault=0) 与 rb_erase_cached+0x20(0x21c) 各占多数。
+- 判据 A 已达成；判据 B 未达成，卡在落地率与 task 指针两处。
