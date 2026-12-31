@@ -11056,3 +11056,31 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
      手段：先 46(JOIN_SOURCE_GROUP) 后 43(BLOCK_SOURCE)，两者都用 group_source_req(260B)；
      若 46 仍失败，改用 MCAST_MSFILTER(48) —— 它的 struct group_filter 也有 268B 栈拷贝。
 ```
+
+## A685（round 1293）★★★ 结构性结论：`-99` 是**设计使然**，不是 bug —— 别再去"修成功"
+```
+【struct group_source_req 的布局 vs waiter 字段】
+  gsr_interface @+0x00  (4B)
+  gsr_group     @+0x08  (128B sockaddr_storage)  ⇒ family@0x08
+  gsr_source    @+0x88  (128B sockaddr_storage)  ⇒ family@0x88, sin_addr@0x8C
+  而 waiter（buf=waiter-0x80）: pc@buf+0x80 / rb_right@buf+0x88 / rb_left@buf+0x90
+  ⇒ **gsr_source.ss_family 正好压在 waiter.rb_right 上**
+【为什么这决定了 -99 是必须的】
+  · 若把 buf+0x88 设成 AF_INET(2) 让 syscall 成功 ⇒ waiter.rb_right = 2（非 0）
+    ⇒ leaf 分支(+0x168) 会继续走 +0x188 `*(rb_right)=pc` ⇒ 写地址 2 ⇒ 必然 fault；
+    而 +0x20 双子树路径更糟（读 0x12）。
+  · 代码因此故意把 buf+0x88 置 0（A436：gf_fmode=0），让 ip_mc_source 在
+    `src_addr==0` 处返回 -EADDRNOTAVAIL —— **拷贝已完成、校验才失败**。
+  ⇒ 结论：MCAST 盖章**只能靠失败路径上的 copy_from_user**；"把 syscall 修成功"是死路，
+    已实测 G12_MCAST_OPT=46 同样 -99（4/4 次）。
+【附带实证】ssm-join(46, 用独立的 _greq 结构而非 buf) r=0 errno=0 ifi=9
+  ⇒ 接口/源地址组合本身没问题，-99 只发生在"拿 buf 当 option 数据"的那一次调用上。
+【当前落地统计（erase 级）】
+  14:14 KP2300 @+0x20 (0x21c) | 14:26 KP2302 @+0xac (0x80) | 14:28 KP2303 @+0x20 (0x21c)
+  13:03 KP2269 @+0x174 (dead0010) ← 唯一一次"三字段完整"的落地
+⇒ 落地不罕见（约每 5 次开机 1 次），**罕见的是"完整涂写"**。
+★ 下一步（A686）：既然 -99 是必须的，就把力气放在"让拷贝覆盖面稳定"上：
+   ① 用 G12_STAMP_REPEAT>1 连续多次 setsockopt，让最后一次拷贝紧贴触发；
+   ② 或把触发再往前挪（T2_DELAY 从 500ms 降），减少中间被别的 syscall 复写的机会。
+   两者都不改代码路径 ⇒ 不会像 A672a 那样破坏几何。
+```

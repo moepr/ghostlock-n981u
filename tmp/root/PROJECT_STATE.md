@@ -75866,3 +75866,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 毒化探针落地：KP2269 fault=00000000dead0010 WnR=0 pc=rb_erase_cached+0x174 ⇒ 印章覆盖 node->pc 与 rb_left，leaf 分支可达。
 - ★ 纠错：第③条盖章通道 pselect(320,_hb,…) 受 G12_HIJACK2 门控且从未执行（标记为零）；已打开并用 G12_LZ2_HB 接管为最后一道盖章（lz2-hb ×7）。
 - 仍卡：落地率 ~1/9，13:03 后未再落地（KP 尾均为 lock=0 的 stamp-loss）。
+
+## round 1293（A684/A685）
+- ★ 实证盖章 syscall 一直失败：srr ret=-99 errno=99（EADDRNOTAVAIL），G12_MC_IF=wlan0 与 MCAST_OPT=46 均无效。
+- ★★ 结构性结论：gsr_source.ss_family 正好压在 waiter.rb_right 上 ⇒ 让 syscall 成功就必然把 rb_right 变成 2 ⇒ 擦除必然 fault。
+  所以 -99 是**设计使然**，盖章只能靠失败路径的 copy_from_user；不要再试图"修成功"。
+- 落地统计：erase 级落地约每 5 次开机 1 次，但"三字段完整"只见过 1 次（KP2269）。
+- 下一步：改走"不改代码路径"的两个旋钮 —— STAMP_REPEAT=4（连续多次盖章）+ T2_DELAY=200（触发更贴近盖章）。
