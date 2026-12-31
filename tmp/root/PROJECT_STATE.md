@@ -75832,3 +75832,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 试 LEAFZERO 抢 panic 取证：leafzero 分支未执行（前置 g_my_cred==0，x8 cred 泄漏不稳）。
 - 仍有样本死在 rb_insert_color_cached（pi 插入）。
 - 结论：需要先把 cred 泄漏成功率做稳，再谈这条路径。
+
+## round 1286（A671）
+- 定位：LEAK_X8（cred 泄漏）成功后日志立即中断 ⇒ 进程/设备在盖章前死亡，LEAFZERO 从未执行。
+- 已加 G12_REQUIRE_CRED（泄漏失败即跳过，不浪费样本）。
+- 发现 BASE 残留 G12_CREDHIJACK=1（分支顺序在 LEAFZERO 之后，非本次截断原因，但需在配置矩阵中排除）。

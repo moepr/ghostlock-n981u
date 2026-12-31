@@ -10771,3 +10771,20 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
 ★ 下一轮（A671）：把 x8-cred 泄漏的成功率也纳入统计（打印 ok/fail 计数），
    并考虑"泄漏失败就不触发"的保护，避免用 g_my_cred=0 走错分支浪费样本。
 ```
+
+## A671（round 1286）★ 定位：cred 泄漏（LEAK_X8）成功后进程/设备就死 ⇒ LEAFZERO 路线被前置步骤堵住
+```
+【原始记录（grinder 采集，两轮一致）】
+  mark=leak-start|x8-cred ok cred=ffffffc04bd00f40|trig-ret=-777 …     ← 泄漏后无 fakecredlow
+  mark=leak-start|x8-cred ok cred=ffffffc113036ac0|                    ← 到泄漏就结束
+  （对照：不启用 LEAK_X8 的轮次，日志会继续出现 fakecredlow / trig-verify / trig-ret）
+⇒ 结论：**cred 泄漏成功之后，进程在盖章之前就死了**（或设备直接掉线），
+   所以 LEAFZERO 的 if/else 分支（要求 g_my_cred!=0 且能走到盖章）**永远没有机会执行**。
+   这不是配置问题，而是"泄漏 → 盖章"之间存在一个会致命的行为（很可能是 perf mode 7 的
+   200000 次 getuid + 大量 mmap 触发了本机某个保护，需看 KP 才能确定）。
+【已加的保护】G12_REQUIRE_CRED：泄漏失败直接 `skip-no-cred` 退出，不浪费样本。
+【另一发现】BASE 里仍带着 `G12_CREDHIJACK=1`（旧配置残留）。分支顺序上它在 LEAFZERO 之后，
+   所以不是它截走 LEAFZERO；但它会在其他分支都不匹配时改变写入目标 —— 后续做配置矩阵时要显式排掉。
+★ 下一轮（A672）：先拿到"泄漏后立刻死"的那条 KP（设备回来第一时间拉），确认是 panic 还是 oops；
+   若确实无法在 LEAK_X8 后继续，则 LEAFZERO 路线作废，回到"假 cred 指针 + 正确 task"。
+```
