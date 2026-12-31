@@ -10487,3 +10487,23 @@ KP2138  07:09:09  fault=003dc030bdac4cfa  pc=rb_erase_cached+0x20            ←
 ★ 下一轮（A652）：继续跑 LEAK_X8 + LEAFZERO + LM_FAKE2，盯 fv-HIT / selfcomm；
    若仍在 rb_insert_color_cached 崩，按 A608b 让假根自指并把 rb_node 与 leftmost 统一。
 ```
+
+## A653/A654（round 1278）★ 两个观测盲区 + 一个自造干扰（按 CHECKLIST 逐条对照后发现）
+```
+【盲区1】w-verify 只在 uid!=0 时打印 ⇒ "W 线程 cred 被换掉（uid=0）"永远不会出现在日志里。
+  已改为无条件打印 `w-uid=<n>`（p143=db7733c2）。判据从此覆盖"值变成 0"这种情况。
+
+【盲区2】grinder 在跑完**立刻**读 mark，而设备多数时候已 panic 离线 ⇒ mark 恒为空。
+  但 mark() 是 fsync 落盘的、panic 后仍在。已把读取挪到"等设备回来"之后（A654）。
+  修完之后第一次看到完整的单轮记录（此前一直以为"什么也没发生"）。
+
+【自造干扰】G12_GU_KEEP 让 gu 线程无限自旋 getuid，把时序敏感的触发挤掉了：
+  原始记录：`trig-ret=-777 errno=0 done=0`（-777 是 g_trig_ret 初值 ⇒ 触发线程没跑完）。
+  ⇒ 已撤掉 GU_SAMPLE / GU_KEEP / LEAK_X8，回到能稳定跑完的配置。
+
+【定向泄漏不可用】w-leak(late) **ok=0** —— perf_open 走的是 pid=tid（per-thread attach），
+  在本机被拒（同 uid 也不行），所以"只采我自己的线程"这条路走不通。
+  ⇒ 只能继续用整进程采样（pid=0）：采到的 current 是本进程某个线程，但不确定是哪个。
+
+★ 下一轮（A655）：回到稳定配置，用新加的 `w-uid` 判据盯——若某轮 `w-uid=0` 出现，
+  则判据 B 在该线程上已达成（即使主线程仍 2000），这本身就是可报告的成果。
