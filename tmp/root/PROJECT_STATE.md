@@ -75873,3 +75873,19 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   所以 -99 是**设计使然**，盖章只能靠失败路径的 copy_from_user；不要再试图"修成功"。
 - 落地统计：erase 级落地约每 5 次开机 1 次，但"三字段完整"只见过 1 次（KP2269）。
 - 下一步：改走"不改代码路径"的两个旋钮 —— STAMP_REPEAT=4（连续多次盖章）+ T2_DELAY=200（触发更贴近盖章）。
+
+## round 1294（A687）
+- ★★★ 找到"印章忽对忽错"的机械原因：futex 与盖章 setsockopt 的入口 SP 相差 0x6E0（实测），
+  导致印章实际落在 waiter 下方 0x760 而非 0x80。
+- 加 G12_FUT_PAD（fut() 内 __builtin_alloca）；pad=0x6C0 时两 SP 完全相同（实测）。
+- SP 对齐后崩溃签名从随机残值(0x21c/0x56000000/0x2eef…)变成结构性值(fault=0x14 @ +0x30)。
+- 下一步：对齐后再跑，等 fault=dead0010 @ +0x174；或处理 pi_tree 的 RB_EMPTY_NODE 判定。
+
+## round 1347（A699-A703）
+- 找到同内核项目 PhantomSU（SM-G986U1 / 4.19.113-27095354，已实测 uid=0）：
+  其配方 = perf KASLR 泄漏 + ashmem fops 页保持 + g49 假锁 + taskwork 起 shell；R5 用 AVC-node 拿有效 permissive。
+- ★ 本机 KASLR **实测 slide=0**（collect mode0 + el0_svc 热锚点，score 42080/14563）⇒ 静态地址有效。
+- ★ 新靶：selinux_state = 0xffffff800c52f000（.bss 可写），leaf-zero pc=0xffffff800c52eff8 ⇒ enforcing=0 ⇒ getenforce Permissive。
+  **完全不需要 cred 泄漏**，绕开了卡很久的那一环。每轮已正确武装。
+- cred 泄漏另修：采样窗口内起 4 个 getuid 自旋线程后，票王占比 11.6%→56%（但 getuid-IP 过滤实测 n=0，说明采不到 in-func）。
+- 现状：落地率约 10-14%，等一次完整落地即判据 B。
