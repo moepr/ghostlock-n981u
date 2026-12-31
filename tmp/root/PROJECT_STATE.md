@@ -75827,3 +75827,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 泄漏选择器改为"不同 IP 数最多"（语义判据）：实测同一值出现在 5 个不同 IP 上，明显区别于 crypto 对象。
 - 自证补全：selfcomm / maincomm / wcomm 三处，加 w-uid / trig-verify，判据无盲区。
 - p151 连续 4 轮 ok=1、靶链自洽；三处 uid 仍 2000（落地未生效或候选仍不对）。
+
+## round 1285（A670）
+- 试 LEAFZERO 抢 panic 取证：leafzero 分支未执行（前置 g_my_cred==0，x8 cred 泄漏不稳）。
+- 仍有样本死在 rb_insert_color_cached（pi 插入）。
+- 结论：需要先把 cred 泄漏成功率做稳，再谈这条路径。

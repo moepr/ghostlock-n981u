@@ -10756,3 +10756,18 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
    现在的三处 comm 打印正好可以承担这个校验：只要有一次落地且候选正确，
    对应 comm 立刻变成非可打印；若长期都是 [glfZ]，则说明候选仍不是 current。
 ```
+
+## A670（round 1285）试了"抢在 panic 前取证"的路径：没成（但原因明确）
+```
+【思路】既然 cred 指针能泄漏（x8 at sys_getuid+4），就直接把 0 写进 cred->uid
+  ⇒ 共享 cred 的 uid 立刻变 0，main 在另一 CPU 上跑 4 亿次 getuid，可能抢在 panic 前把 fv-HIT 落盘。
+【配置】LEAK_X8 + LEAFZERO + TREE_ROOT + FV_LONG
+【实测】leafzero 标记**一条都没有** ⇒ 该分支未执行。
+  原因：LEAFZERO 的前置条件是 `g_my_cred != 0`，即 x8 cred 泄漏必须先成功；
+  本轮几次运行里 x8 泄漏并不稳定（此前有过 x8-cred-ok，但不是每次）。
+  ⇒ 这条"抢时间"的路径依赖一个不稳的泄漏，暂时不可用。
+【另一条 KP】fault=0x8 pc=rb_insert_color_cached 再次出现 ⇒ 仍有样本死在 pi 插入。
+【状态】设备期间掉线一次；后台已恢复运行。
+★ 下一轮（A671）：把 x8-cred 泄漏的成功率也纳入统计（打印 ok/fail 计数），
+   并考虑"泄漏失败就不触发"的保护，避免用 g_my_cred=0 走错分支浪费样本。
+```
