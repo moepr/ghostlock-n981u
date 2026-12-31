@@ -75847,3 +75847,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 回退最小环境后：出现 trig-ret=0（几何部分恢复），但多数轮仍为 -777 / lock=0（stamp-loss）。
 - 当前 KP 分布：_raw_spin_trylock+0x1c(fault=0) 与 rb_erase_cached+0x20(0x21c) 各占多数。
 - 判据 A 已达成；判据 B 未达成，卡在落地率与 task 指针两处。
+
+## round 1288（A673）
+- 探针复核：回退后仍能落地（KP2247 12:00:04 fault=007a7a7a7a7a7a88），当前落地率约 1/8。
+- ★ 判定本机无可用"可写全局锚点"：inet6_protos/init_task/random_table 同在 0xffffff800aa5ab18 段，
+  该段写入会 fault（KP2069 实证）；init_cred 所在页只读（KP2061/2062）。⇒ boot_id 读原语路线不可用。
+- 结论：只剩"修好 task 指针"或"LEAK_X8 后能活到盖章"两条路。

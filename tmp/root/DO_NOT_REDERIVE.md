@@ -10825,3 +10825,28 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
 ⇒ 已回退到 stage7 的原始 ENVS（只过滤已证有害的 4 个：T2_DELAY/CREDHIJACK/OWNER_TASK/LM_WAITER）。
 【教训】以后任何"清理开关"的动作都必须重新标定几何，否则会把"能落地的配置"变成"必然 miss"。
 ```
+
+## A673（round 1288）★★ 判定：本机**没有可写的全局锚点** ⇒ 公开的 boot_id/init_task 读写原语路线不可用
+```
+【证据1】KP2069（历史原始裁决）：
+  fault=ffffff800ac2dfd0  pc : rb_erase_cached+0x80
+  ⇒ 写到 inet6_protos(0xffffff800ac2dfd0) 时**在目标处 fault** ⇒ 该地址不可写。
+【证据2】ELF 段布局（本机 readelf）：
+  inet6_protos   @0xffffff800ac2dfd0 → 段 0xffffff800aa5ab18
+  init_task      @0xffffff800ac2f980 → 段 0xffffff800aa5ab18   ← 与上面同段
+  random_table   @0xffffff800accd890 → 段 0xffffff800aa5ab18   ← 同段
+  init_cred      @0xffffff800a4e50d0 → 段 0xffffff8008080000
+【证据3】init_cred 所在页已实测只读（KP2061/2062：WnR=1、pmd=00600000a2400791 有效）
+⇒ 结论：
+  · HackTricks 的"改 boot_id ctl_table.data ⇒ 任意读 ⇒ 遍历 init_task.tasks 找 tgid"路线，
+    在本机**整段不可写**，因此不可用（不是我们实现不出来）。
+  · 第一个段里能触达的全局（init_cred / selinux_enforcing 同页）也是只读。
+  ⇒ **我们唯一可写的内核内存是 slab/线性映射**（task_struct、cred 等），而它们都需要"先知道地址"。
+    目前能可靠泄漏的 slab 地址只有 cred（x8 路线），而向 cred->uid 写 0 必然在 enqueue 崩（已多次推导+实测）。
+
+【这意味着什么（诚实的边界）】
+  在"无读原语 + 无写全局"的组合下，拿到判据 B 只剩两条路：
+   (a) 修好 task 指针（perf 采样要能稳定分离出 current）；
+   (b) 让 LEAK_X8（cred 指针）之后还能活到盖章，用"写 0 到 cred->uid + main 并行 getuid 抢在 panic 前取证"。
+   而 (b) 目前被"LEAK_X8 成功后进程即死"卡住（A671）。
+```
