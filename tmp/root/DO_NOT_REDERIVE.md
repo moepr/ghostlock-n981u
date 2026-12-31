@@ -10694,3 +10694,19 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
   trig-verify uid=2000 | trig-ret=0   （三轮均干净返回，未变 uid ⇒ 落地仍受 7%~17% 限制）
 ★ 下一轮（A667）：继续累计样本。现在"泄漏→靶→偏移"全部自洽，
    只要有一次落地落在本进程某线程上，该线程的 uid 就会变 0（三处都有无条件打印）。
+
+## A667（round 1283）检索印证：假 cred 路线的能力边界 = 判据 B
+```
+来源：https://github.com/Haor/CVE-2026-98260-OPD2513/blob/master/docs/upstream/analysis.md
+原文要点：
+  「第一版（fake cred）：能拿到 getuid()==0 && geteuid()==0，但 fake cred 的 security=NULL、
+    且 commit_creds() 要求 cred == real_cred，不能 exec 出可用 shell；只作为漏洞/写原语验证。」
+  「第二版（real cred）：对子进程的真实 cred 原地零写 uid/gid，setuid(0) 后 exec /system/bin/sh」
+⇒ 与本机现状一致：**假 cred 指针写入的天花板就是"进程内 getuid()==0"**（= 本项目的判据 B）。
+   要做到"可用 root"，后续必须换成"对真实 cred 原地写 0"或 workqueue/umh 路线
+   （前者在本机受限于 rb_erase 的 +0x128 分支会把树根写成目标 ⇒ 必崩，见 A637/A660 分析）。
+
+【当前状态（p148）】
+  w-leak ok=1 已出现 4 次（slab 众数），靶链路 gtask→gtask+0x7f8 自洽；
+  仍未观察到 uid=0 ⇒ 落地率（7–17%）是唯一瓶颈。
+```
