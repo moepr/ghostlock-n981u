@@ -11361,3 +11361,24 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
 【附带】设备端 KS 每次都会把数据导出：/data/local/tmp/ks_collisions.txt（含 16 collision_addr）+ KS_TIMINGS rows=262142，
   并等待 /data/local/tmp/ks_mm_answer.txt —— 即**设计上就支持 PC 求解**，刚好可以用宿主算力。
 ```
+
+## A710（round 1353）KS 哈希模型：四种组合全部只有噪声（4/16）
+```
+【实测（宿主求解，ks4.c 全排列）】
+  order=addr-first page_only=0 best=4/16
+  order=addr-first page_only=1 best=4/16
+  order=mm-first   page_only=0 best=4/16（扩到 12GB 范围仍 4/16）
+  order=mm-first   page_only=1 best=4/16
+  范围扩到 ffffffc080000000..ffffffc300000000（RAM 从 phys 0x80000000 起）后无变化。
+  16 个地址、2048 桶 ⇒ 随机期望 0.008/对；在 1.3 亿候选上取最大值 ~4-5 属**纯噪声**。
+  ⇒ 现有模型对真 mm 没有任何信号，说明 hash 的输入或桶索引仍不对。
+【已确认的客观事实】
+  · collision_addr 就是 futex 用户地址（src/util.c:354 `ks->futex_addrs[i]`）
+  · KS 用的是 private futex（源码注释："futex_hash(ks->inc_futex[id], current->mm_struct)"）
+  · 本机 futex_hash 是 jhash2(length=4, initval=addr&0xfff)，字序由 futex_wake 反汇编得出
+【下一步可选项】
+  1) 用设备端作 oracle：构造 2 个已知 futex 地址，扫描不同 mm 假设直到观测到"同桶"行为（需读桶，不可行）
+  2) 放弃 k40 的 collision 路线，改回 PhantomSU payload（它的 KS 在本机**已成功**到 hold-ready），
+     转而攻它的 catcher 输入校验（invalid_route_inputs）
+  3) 用 GhostLock 自带的写原语 + 任意可读源直接取 mm（我们已有 判据A 写原语）
+```
