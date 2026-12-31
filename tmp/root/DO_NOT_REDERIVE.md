@@ -10548,3 +10548,14 @@ KP2138  07:09:09  fault=003dc030bdac4cfa  pc=rb_erase_cached+0x20            ←
             则基本可判"未落地"，而不是"打错人"（因为打错人至少会在别处崩）。
 ★ 继续累计样本中，不再改配置。
 ```
+
+## A657（round 1279 续）身份定位实验已上机（可打印魔数 → 直接看 pid）
+```
+配置：FAKE_CRED_LOW + TGT_REL=0x8b8(comm) + WRITE_VAL=0x007a7a7a7a7a7a7a("zzzzzzz")
+      + LM_FAKE2 + TREE_ROOT（无 LEAK_IN_W，g_task 来自 main 的泄漏）
+原理：KP2169 证明"写确实落地、且我们三个线程的 uid 不变" ⇒ 落点在别的 task。
+      把 comm 写成可打印的 zzzzzzz，落地后在 /proc 里直接读到"是哪个 pid"，
+      这一步能把"g_task 到底指向谁"从推断变成读数。
+扫描：grinder 每轮扫 /proc/*/comm，命中 `*zzzz*` 就写 "ZZZZ-COMM"；同时保留空/非可打印判据。
+状态：已跑 2 轮，尚未命中（设备在其间掉线一次）。
+```

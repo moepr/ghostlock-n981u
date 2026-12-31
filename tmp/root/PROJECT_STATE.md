@@ -75783,3 +75783,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 撤掉 GU_SAMPLE/GU_KEEP（自造干扰导致 trig-ret=-777）；per-thread perf 在本机被拒（w-leak ok=0）。
 - 发现 gcur ≠ gtask：g_task 是来历不明的回退值，这是"总打到别人"的直接原因。
 - 下一步：g_cur 非零就回写 g_task（整进程采样必属本进程）。
+
+## round 1279（A656/A657）
+- g_task 回写修好（gtask == gcur，tgt = gtask+0x7f8 精确成立）。
+- KP2169 证明写确实落地但落点不是 main/W/trig（三者 uid 全 2000）⇒ 靶仍指向别的 task。
+- 已上机"可打印魔数 zzzzzzz 写 comm"的身份定位实验，落地即可读出被改的 pid。
+- 目标被 harness 置为 paused（activation=disarmed），模型无权 resume，需用户点恢复；后台刷样本不受影响，仍在跑。
