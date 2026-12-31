@@ -10673,3 +10673,24 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
    · **用 cred 交叉校验**：候选 task 必须满足"我们随后能用它把本进程 uid 写成 0"，
      即靶 = 候选+0x7f8、值 = 页内假 cred（pc=_bufa 可映射 ⇒ 链不崩），落地即验。
 ```
+
+## A666（round 1282）★★★ 泄漏函数修好：w-leak 从 ok=0 变成 ok=1（slab 众数 = current）
+```
+【根因（最后一环）】leak_current_v4 里的 slab 众数块**已经**算出 current 并写入 g_cur，
+  但函数随后因 `if (!bv || best < 3) return 0;` 返回 0 ⇒ 调用链继续跑 v2 / v1，
+  把 g_cur **覆盖成垃圾**。这就是"靶永远不对、写总落到别人"的最后一环。
+【实测证据（G12_VALS 诊断，stdout 原文）】
+  [ipd] sample +0x4f6520 x27=0x0 x20=0xc1c1 x19=0xffffffc028f4cc40   ← 该点 x19 = current
+  [slab] distinct=3 cur_guess=0xffffffc028f4cc40 hits=4305
+  [slab]   0xffffffc028f4cc40 x4305        ← 30% 票，第一名
+  [slab]   0xffffffc0a6e9f288 x123
+  [slab]   0xffffffc1ffb35640 x2
+  （对比：[heur] best=0xffffffc03181e400 votes=403 是 cred；两者票数差一个数量级）
+【修法（p148=e0d8ab18）】slab 众数票数 ≥200 就直接成功返回，不再让 v2/v1 覆盖。
+【修后实测（连续三轮）】
+  w-leak(late) ok=1 gcur=ffffffc0dd9fadc0 / ffffffc1aab58f40 / ffffffc011591e80
+  gtask-relink gtask=<同上>       ← 靶与泄漏一致
+  fakecredlow … tgt=<gtask+0x7f8> ← 偏移精确
+  trig-verify uid=2000 | trig-ret=0   （三轮均干净返回，未变 uid ⇒ 落地仍受 7%~17% 限制）
+★ 下一轮（A667）：继续累计样本。现在"泄漏→靶→偏移"全部自洽，
+   只要有一次落地落在本进程某线程上，该线程的 uid 就会变 0（三处都有无条件打印）。

@@ -75811,3 +75811,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 反汇编确证 sys_getuid 形态：current 在 0x54c00 的 x8、cred 在 0x54c04 的 x8、uid 在 cred+4。
 - 发现历史"备用采样点" 0x28498c 属于 iget_failed ⇒ 会把 inode 指针投成 task，是 g_task 错的主因之一。
 - 实测精确单点采样采不到（ok=0）⇒ 必须在窗口内投票；cred 泄漏仍可用（[cred] cred=0xffffffc0318dc500）。
+
+## round 1282（A666）
+- ★ 泄漏修好：slab 众数（x19 投票，current 4305/14563 票）达标即成功返回；此前被 v2/v1 覆盖成垃圾。
+- 修后 w-leak ok=1 连续三轮，gtask=gcur，tgt=gtask+0x7f8 偏移精确，链干净返回。
+- 尚未观察到 uid 变化 ⇒ 仍受落地率（7–17%）限制，继续累计样本。
