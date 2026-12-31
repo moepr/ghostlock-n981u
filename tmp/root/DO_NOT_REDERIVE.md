@@ -11321,3 +11321,19 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
   ⇒ 1326 个线程在跑 KernelSnitch 扫描。
 【待查】ram 被识别成 8GB（N981U 应为 12GB）—— 若窗口偏小，KernelSnitch 可能扫不到目标页，需改 TARGET 里的 RAM 探测。
 ```
+
+## A708（round 1351）KS 阶段失败点与坐标修正
+```
+【修正】本机 PAGE_OFFSET = 0xffffffc000000000（39-bit VA），不是 k40 target.h 抄来的 0xffff800000000000。
+  改后：window_end=ffffffc200000000，slide_logger=ffffffc00ac25ea0（线性别名，自洽）
+  依据：同内核 PhantomSU payload 打印 id=ffffffc000000000-ffffffffffffffff；且我们此前所有 cred 地址都是 0xffffffc0xx。
+【RAM】/proc/meminfo MemTotal=7829740 kB ⇒ 设备确为 ~8GB，exploit 探测正确，无需改。
+【当前失败点】KernelSnitch mm_struct leak failed (no size/order sweep)
+  · 现象：16 个 accepted collisions 能找到（pile1/pile2），线性映射 8 个 4GB 窗口全扫过，
+    但没有任何候选通过 size/order 校验 ⇒ mm_struct 识别失败。
+  · 可能原因：MM_STRUCT_SZ=8（细扫）、mm slab order=3、或本机 mm_struct 内的字段/尺寸与 k40 profile 不同。
+【下一步】
+  1. 用本机 vmlinux 校验 mm_struct 尺寸与 slab cache 名（mm_cachep / mm_struct）
+  2. 调 KS 参数：collisions/threads/stride、MM_STRUCT_SZ、mm slab order
+  3. 若 KS 路线长期不通，可回到"栈印章 + 已知地址"路线，但需先有读原语
+```
