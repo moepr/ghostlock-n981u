@@ -75816,3 +75816,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 泄漏修好：slab 众数（x19 投票，current 4305/14563 票）达标即成功返回；此前被 v2/v1 覆盖成垃圾。
 - 修后 w-leak ok=1 连续三轮，gtask=gcur，tgt=gtask+0x7f8 偏移精确，链干净返回。
 - 尚未观察到 uid 变化 ⇒ 仍受落地率（7–17%）限制，继续累计样本。
+
+## round 1283（A667/A668）
+- 检索印证：同族 CVE 移植记录说明"假 cred 指针"能力天花板就是 getuid()==0（= 本项目判据 B）。
+- ★ 纠正 A666：slab 众数投出的 0xffffffc028f4cc40 属于 twofish_encrypt 的 x19，是 crypto 状态对象，
+  不是 current。票数高 ≠ 是 current；必须按 IP 过滤 + 语义校验。
+- 下一步：把"向候选+0x8b8 写可映射指针 → 看自己 comm 是否变化"作为候选的写验证。
