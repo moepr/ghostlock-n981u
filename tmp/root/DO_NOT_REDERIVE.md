@@ -11382,3 +11382,17 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
      转而攻它的 catcher 输入校验（invalid_route_inputs）
   3) 用 GhostLock 自带的写原语 + 任意可读源直接取 mm（我们已有 判据A 写原语）
 ```
+
+## A711（round 1354）PhantomSU catcher 校验链推进：invalid_route_inputs → invalid_attempt_limit
+```
+【实测序列（同一个 holder，逐项增删环境）】
+  无 ARM_TOKEN                          → missing_arm_token
+  有 ARM_TOKEN + PROOF + EXPECT_* + ATTEMPTS=1 → invalid_route_inputs
+  有 ARM_TOKEN + PROOF + EXPECT_* ，**去掉 ATTEMPTS** → **invalid_attempt_limit**
+  ⇒ 校验顺序：attempt_limit 在 route_inputs 之前；有 ATTEMPTS 时会越过 limit 检查，
+    然后死在 route_inputs。
+【另一发现】用上游 NebuSec 的 su_daemon.c 编成 .so 冒充 a59_server.so（导出 main）：
+  仍 invalid_route_inputs ⇒ helper 不是"有就行"，需要与 payload 约定一致（导出/协议）。
+【结论】要过 route_inputs，需要知道它具体比对什么；payload 的校验逻辑只有二进制，
+  没有源码。继续盲试的边际收益很低。
+```
