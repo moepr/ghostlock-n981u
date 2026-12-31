@@ -11726,3 +11726,50 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
        对应 rb_erase 的 parent = 目标-8 = 0xffffff800ad65630（+slide）
 【待办】重启设备恢复干净 ashmem，然后用 ashmem_misc+0x28 作为写目标重跑 hybrid；
   或先确认 hybrid 的 TREE_A 语义到底是"parent 指针值"还是"目标地址"，再决定传什么。
+
+## A720（round 1310）★★★★★ 用源码语义定死 hybrid 参数含义；纠正两处致命错误
+```
+【来源（本轮检索）】
+  · GhostLock 移植实录（红米 A7 Pro）：https://www.77169.net/html/363498.html
+    原文仓库 https://github.com/tusharpandey13/ghostlock-somalia
+    关键警告（与我们症状完全一致）："固定 P0 打偏 … 均在 CFI open 落空。
+    **错误 P0 表现为静默落空，易误判为竞态失败。**"
+  · 上游源码 /tmp/HYJ/exploit/tools/smg781w_hybrid_exp32.c
+
+【1) hybrid 参数的真实语义（读源码，不抄数值）】
+  stamp_full_waiter_once() 把三个 fd_set 拷到栈上（nfds=320，每 set 40B）：
+    read  : buf+0x00 {1,0,0,            waiter_task,  fake_lock}
+    write : buf+0x28 {waiter_prio,0,0,0,0}
+    except: buf+0x50 {0,0,            tree_parent_color, tree_right, 0}
+  配合 SELECT_WAITER_OFFSET=0x60（stack_fds = waiter-0x60）反解：
+    tree_parent_color (argv1) → waiter+0x00 = rb_node.__rb_parent_color
+    tree_right        (argv2) → waiter+0x08 = rb_node.rb_right
+                                waiter+0x10 = rb_left（源码硬编码 0）
+  ⇒ **argv1 不是"写入目标"，是 rb 节点的 parent 指针**。
+     想写目标 T，必须传 parent = T-8（或 T-16），不是 T。
+【2) rb_erase 的写地址精确公式（本机 rb_erase_cached 0x996fa9c 反汇编 + __rb_change_child 语义）】
+     if (parent->rb_left == node)  *(parent+16) = new;
+     else                          *(parent+8)  = new;
+  我们走 else（rb_left=0 是 leaf/单右子形态）⇒ 写 *(parent+8)。
+  ⇒ 写 T 就必须 parent = T-8。
+【3) 上一轮两个致命错误（都已纠正）】
+  (a) TREE_A 抄了参考脚本的 MISC+0x308。参考脚本的 MISC=BASE+0x2CE51E8 是 **G986U1** 的
+      ashmem_misc；我们的是 BASE+0x2CE5610（高 0x428）。
+      ashmem_misc+0x308 = 0xffffff800ad65918 落在 **sec_abc_driver / dev_attr_*** 区
+      （符号表：+0x1c8 sec_abc_driver, +0x2c8 abc_hub_driver, +0x388 dev_attr_enable）。
+      后果：/dev/ashmem 变成 ENODEV(19)（实测 open fd=-1），ashmem 被打坏。
+  (b) waiter-task 参数误传成 ashmem_misc（0xffffff800ad65610），应为 init_task+slide。
+      后果：try_to_wake_up 读非法 pi_lock → panic（与 A717 的 pte=0 同一形态）。
+【4) struct miscdevice（本机确认）】
+     +0x00 int minor | +0x08 const char *name | +0x10 const struct file_operations *fops
+     +0x18 list.next | +0x20 list.prev
+     依据：misc_register 0x87674b4 反汇编 `add x21,x0,#0x18; str x21,[x0,#24]; str x21,[x0,#32]`
+  ⇒ ashmem_misc.fops 字段 VA = ashmem_misc+0x10 = 0xffffff800ad65620（+slide）
+  ⇒ 写它要传 parent = (ashmem_misc+0x10) - 8 = **ashmem_misc+0x08 = 0xffffff800ad65618（+slide）**
+     副作用 *(fake_fops+8)=parent 由 payload 的 repair_fake_fops_llseek（noop_llseek）修回。
+【5) 参考脚本里 TREE_A/TREE_B 的真正用途】它们是给 G986U1 准备的**已经算好的 parent 值**，
+  用于 park/摆树，不是"写 fops"的通用公式。任何 MISC+<偏移> 表达式都不能跨内核照抄。
+【6) KASLR 每次开机都变，实测累积】
+  0x1e8000 / 0x110000 / 0x100000 / 0x1f0000 / 0x130000 / 0x150000
+  ⇒ 每次崩溃/重启后**必须重新泄漏**，不能复用上一轮的值。
+  工具：/data/local/tmp/gl/kaslr64k（/tmp/kaslr64k.c，64K 掩码，CPU_CLOCK perf，400k getppid）
