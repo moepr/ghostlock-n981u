@@ -10943,3 +10943,45 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
   (b) rb_left==0,rb_right==0 : *(pc&~3+8) = 0          —— 值固定 0，目标全可控，**无副作用**（LEAFZERO2 用这个）
   (c) rb_left==0,rb_right!=0 : *(rb_right) = pc + *(pc&~3+8) = rb_right —— 两笔，参考实现(xiaobright / smt878u)用这个
 ```
+
+## A679（round 1291）盖章通道拓扑 + 两次自我纠错（附实证）
+```
+【stamp_waiter() 里实际有三条盖章通道】
+ ① G12_CLEAN_PS (2560-2740)   : pselect(nfds, fsp, ...)    —— BASE 未开
+ ② MCAST（默认通道）           : setsockopt(g_sock, IPPROTO_IP, opt, buf, 264)
+      ⇒ 覆写 waiter-0x80 .. waiter+0x87（buf+0x80=waiter.pc / +0x88=rb_right / +0x90=rb_left）★当前生效
+ ③ G12_HIJACK2 (3119-3200)    : pselect(320, _hb, _hb+40, _hb+80)
+      ⇒ 覆写 waiter-0x08 .. waiter+0x70（_hb+0x08=waiter.pc / +0x10=rb_right / +0x18=rb_left）
+      ⇒ **门控 = G12_HIJACK2，BASE 里没有它 ⇒ 这条从未执行**
+【实证：为什么会话里没有 lz2-hb 标记】
+  新增的 G12_LZ2_HB 覆写放在第 ③ 条通道里；实测日志中
+  `ps-fix-open` / `ps-fix r=` / `measure size=` / `lz2-hb` **一个都没有** ⇒ 第 ③ 段根本没跑。
+  （★ 教训：任何"我以为生效"的代码都必须先看它自己的标记，否则会拿错通道解释现象）
+【关于"落地率 7–17%"的修正】
+  A679 初稿推断是"两条通道竞争"，**已作废**（③ 未执行 ⇒ 不存在竞争）。
+  目前证据：同一个 buf 通道，KP2269 落下的是"完整涂写"（pc=0xdead0000、rb_right=0），
+  而 KP2276 落下的是"部分涂写"（rb_right=0x20c、rb_left=0x80，均为小整数/fd 位形态）。
+  两种落地的差别尚未定位（可能是盖章与触发之间的中间 syscall 再次复用该栈区）。
+★ 下一步（A680）：打开 G12_HIJACK2 让第 ③ 条通道执行，并用 G12_LZ2_HB 直接接管它
+   （+0x08=pc / +0x10=rb_right=0 / +0x18=rb_left=0）—— 因为它是**最后一道**盖章，
+   若它执行，waiter 的三字段就必然是我们的值 ⇒ 盖章变确定性。
+```
+
+## A680（round 1291）★ 第③条盖章通道已激活并被 leaf-zero 接管（标记实证）
+```
+【配置】BASE + G12_HIJACK2=1 + G12_LZ2_HB=1 + G12_LZ2_PC=0xdead0000
+        + G12_LM_FAKE2=1 + G12_TREE_ROOT=1 + G12_SAFE_DEFAULT=1 + G12_FV_LONG=1
+【实证（日志原样）】
+  lz2-hb pc=dead0000 cred=ffffffc0b7a80f40
+  lz2-hb pc=dead0000 cred=ffffffc1ac25db80
+  lz2-hb pc=dead0000 cred=ffffffc0a0360f40
+⇒ 第③条通道（pselect(320,_hb,...)）确实执行，且它在**最后一道**位置：
+  写完 _hb+0x08/0x10/0x18 之后紧接着就是该 pselect，之后无任何 syscall
+  ⇒ waiter.pc / rb_right / rb_left 三个字段的最终值由我们决定。
+【当前 KP 尾（尚未落地）】
+  KP2278 fault=0000000000000000 pc=_raw_spin_trylock+0x1c   （lock=0 的 stamp-loss）
+  KP2279 fault=0000000000000000 pc=_raw_spin_trylock+0x1c
+★ 判据：一旦落地，必须出现 `fault=00000000dead0010  pc=rb_erase_cached+0x174`
+   （毒 pc 证明 leaf 分支 + 三字段全为我们的值）。出现后把 G12_LZ2_PC 换成
+   cred-4（或不设 G12_LZ2_PC，代码自动用 g_my_cred-4）即写 uid=0。
+```
