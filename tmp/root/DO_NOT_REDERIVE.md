@@ -10906,3 +10906,40 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
 ★ 下一轮（A677）：现在唯一缺的就是"一次落在 comm 靶上的落地"。
    按 10% 落地率估算约需 10 轮/次，继续累计即可 —— 检测器已可信，读到就一定是真答案。
 ```
+
+## A678（round 1291）★★★ 毒化探针实证：leaf 分支(rb_left==0 ⇒ +0x168)确实被走到 ⇒ LEAFZERO2 写路径成立
+```
+【本机 rb_erase_cached 全路径反汇编（vmlinux.elf，符号 0xffffff800996fa9c）】
+  +0x00 ldp x9,x8,[x0,#8]      ; x9 = node->rb_right, x8 = node->rb_left
+  +0x0c ldr x11,[root+8]       ; root->waiters.rb_leftmost
+  +0x10 cmp x11,x0 ; +0x14 b.eq +0x64     ← node==leftmost 则走修补分支（跳过写）
+  +0x18 cbz x8,+0x168          ; ★ rb_left==0 ⇒ LEAF 分支
+  +0x1c cbz x9,+0x78           ; rb_right==0 ⇒ 单子写分支（*(rb_left)=pc）
+  +0x78 ldr x10,[x0] ; +0x7c ands x9,x10,#~3 ; +0x80 str x10,[x8]  ← 形态(a) *(rb_left)=pc
+  +0x84 b.eq +0x128            ; pc&~3==0 ⇒ str x8,[root]（写坏树根 ⇒ 后续 enqueue 崩）
+  ★ LEAF 分支（形态(b) leaf-zero）：
+  +0x168 ldr x10,[node]        ; x10 = pc
+  +0x16c ands x8,x10,#~3       ; x8 = pc&~3
+  +0x170 b.eq +0x190           ; pc&~3==0 ⇒ *(root)=rb_right
+  +0x174 ldr x11,[x8,#16]      ; ★ 先**读** parent->rb_left
+  +0x178 cmp x11,x0 ; +0x17c b.eq +0x2fc
+  +0x180 str x9,[x8,#8]        ; ★★ *(pc&~3 + 8) = rb_right（rb_right=0 ⇒ 写 0）
+  +0x184 cbz x9,+0x198         ; rb_right==0 ⇒ 走 0x198
+  +0x188 str x10,[x9]          ; （仅当 rb_right!=0：第二笔 *(rb_right)=pc）
+  +0x198 tbz w10,#0,+0x2f8
+  +0x2f8 ret                   ; ★★★ 干净返回，不碰树根
+【毒化探针实测（G12_LEAFZERO2_PROBE：pc=0xdead0000，rb_left=rb_right=0）】
+  KP dumpstate_lastkmsg_2269_20261231_130334_KP.l
+    fault=00000000dead0010  WnR=0  pc : rb_erase_cached+0x174/0x3f8
+  预测值 = pc&~3 + 0x10 = 0xdead0010，WnR=0（读），pc 偏移 +0x174 —— 三项全中。
+⇒ 结论（实证，非推断）：
+  ① 印章覆盖 node->pc（buf+0x80）；
+  ② node->rb_left（buf+0x90）被涂成 0 ⇒ 进入 +0x168 LEAF 分支；
+  ③ leftmost 检查（+0x10）未截走（G12_LM_FAKE2 有效）。
+⇒ LEAFZERO2（pc=cred-4, rb_left=rb_right=0）落地时执行 `*(cred+4)=0`（uid=0）并 ret，
+   **不写树根、不崩**。此前 3 轮 uid 仍 2000 的唯一原因是"没落地"（落地率 ~11%：12:53–13:11 共 9 轮命中 1 次）。
+【三种落笔形态（本机对照，供后续选型）】
+  (a) rb_left!=0,rb_right==0 : *(rb_left) = pc         —— 单笔、值可控；但 pc&~3==0 时会写坏树根
+  (b) rb_left==0,rb_right==0 : *(pc&~3+8) = 0          —— 值固定 0，目标全可控，**无副作用**（LEAFZERO2 用这个）
+  (c) rb_left==0,rb_right!=0 : *(rb_right) = pc + *(pc&~3+8) = rb_right —— 两笔，参考实现(xiaobright / smt878u)用这个
+```
