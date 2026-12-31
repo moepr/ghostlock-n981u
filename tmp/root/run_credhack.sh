@@ -32,7 +32,7 @@ for A in $(seq 1 $MAX); do
 
   # ★A646: 空 comm 也必须报（WRITE_VAL=0 落地后 comm 首字节归零 ⇒ 读出来是空）。
   # 用 cmdline 非空过滤掉"正在退出的进程"这类噪声。
-  BAD=$(timeout 25 adb -s $DEV shell 'for p in /proc/[0-9]*; do c=$(cat $p/comm 2>/dev/null); [ -d "$p" ] || continue; if [ -z "$c" ]; then cl=$(tr -d "\0" < $p/cmdline 2>/dev/null); [ -n "$cl" ] && echo "${p#/proc/}:EMPTY(cmdline=$cl)"; else case "$c" in *zzzz*) echo "${p#/proc/}:ZZZZ-COMM($c)";; *[![:print:]]*) echo "${p#/proc/}:$(printf %s "$c" | od -An -tx1 | head -1)";; esac; fi; done' 2>/dev/null|tr -d '\r'|head -3)
+  BAD=$(timeout 30 adb -s $DEV shell 'for f in /proc/[0-9]*/comm /proc/[0-9]*/task/[0-9]*/comm; do [ -f "$f" ] || continue; c=$(cat "$f" 2>/dev/null); case "$c" in ""|*zzzz*|*[![:print:]]*) echo "$f:[$c]";; esac; done' 2>/dev/null|tr -d '\r'|grep -av "^/proc/[0-9]*/comm:\[\]$"|head -4)
   [ -n "$BAD" ] && echo "★★★ GARBAGE-COMM: $BAD" | tee -a $LOG
   [ "$HIT" = "1" ] && { timeout 20 adb -s $DEV shell 'cat /proc/$(pidof glfZ)/status 2>/dev/null|head -8' > tmp/root/HIT_credhack.txt 2>&1; exit 0; }
   timeout 10 adb -s $DEV shell 'killall -9 glfZ 2>/dev/null' >/dev/null 2>&1

@@ -75789,3 +75789,9 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - KP2169 证明写确实落地但落点不是 main/W/trig（三者 uid 全 2000）⇒ 靶仍指向别的 task。
 - 已上机"可打印魔数 zzzzzzz 写 comm"的身份定位实验，落地即可读出被改的 pid。
 - 目标被 harness 置为 paused（activation=disarmed），模型无权 resume，需用户点恢复；后台刷样本不受影响，仍在跑。
+
+## round 1280（A658/A659）
+- 连续 3 次落地铁证（fault=007a7a7a7a7a7a88 = 写值&~3+0x10），写执行已成常态。
+- 靶地址有效（写 g_task+0x8b8 不在目标处 fault），但落点不在 main/W/trig。
+- 扫描补全线程级 /proc/<pid>/task/<tid>/comm（此前只扫进程 leader，是部分"0 命中"的原因）。
+- burst 方式不可靠（多数轮次跑不完泄漏+盖章）⇒ 回到一次开机一次。
