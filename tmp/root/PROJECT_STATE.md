@@ -75853,3 +75853,10 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - ★ 判定本机无可用"可写全局锚点"：inet6_protos/init_task/random_table 同在 0xffffff800aa5ab18 段，
   该段写入会 fault（KP2069 实证）；init_cred 所在页只读（KP2061/2062）。⇒ boot_id 读原语路线不可用。
 - 结论：只剩"修好 task 指针"或"LEAK_X8 后能活到盖章"两条路。
+
+## round 1290（A675/A676）
+- 改用"comm 验证"配置（落地不崩、证据持久），并说明 LEAFZERO 的 uid race 实际上赢不了（崩溃在几十条指令内）。
+- ★ 用可控程序（pthread_setname_np 造 60 3c a4 29 80 ff）端到端验证检测器：
+  逐字节判据正确报 NONPRINT，首字节判据确实漏判 ⇒ 检测器可信。
+- 多 IP 判据离线验证成立（同一值出现在 5 个互不相关函数的 x19 上，符合 current 惯例）。
+- 现有 25 轮无命中，结论只能是"未落在本进程线程上"，需继续累计落地样本。
