@@ -11499,3 +11499,35 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
   说明写入本身没走通 —— 与官方流程需要 hybrid stage（外部 helper）先 park 一致；
   payload 内部的 self-install 是备用路线，本机尚未走通。
 【副作用】反复 install-window-miss 若干轮后设备重启过一次（PANIC_ON_OOPS），持有页随之释放，需重新武装 holder。
+
+## A714（round 1303 续）★★ 把 payload 的 ashmem 表整体改成本机值，并搞清 live 检查的真实语义
+```
+【1) 打开 IONSTACK_DRY_OFFSETS=1 会打印整张偏移表后退出（dry-run，14 行后进程消失）】
+   打补丁后 dry 输出（原文）：
+     dry aliases ashmem_misc_fops_slot=ffffffc002d65610 ashmem_fops_data=ffffffc001b6c1c0 ashmem_fops_text=ffffff8009b6c1c0 ...
+     dry text ashmem llseek=ffffff8008f48e64 read_iter=ffffff8008f48f0c ioctl=ffffff8008f48fcc
+         compat_ioctl=ffffff8008f4985c mmap=ffffff8008f498b4 open=ffffff8008f49a34 release=ffffff8008f49abc ...
+     dry attempt50_fake_fops_slots read@10=0 write@18=ffffff8008396554 read_iter@20=ffffff8008f48f0c
+         write_iter@28=0 splice_read@c0=ffffff800831fa64 llseek_repair=ffffff80082da43c
+   ⇒ 全部为本机符号值（与 syms.txt 一致）。
+【2) 必开的开关：IONSTACK_BLOCKED_WALK_ARM=1】
+   未设时 run_main_route_threads 走 0x2c82c 清零分支 → blocked-walk calls=0；
+   设为 1 后：blocked-arm tid=… → blocked-walk tid=… calls=1 succ=1
+【3) live 检查的真实语义（selinux_ashmem_table_live @ 0x5140c 反汇编）】
+   open(path,O_RDWR|O_CLOEXEC) → ioctl(fd, 0x7704, 0) → 按 errno 分支：
+     errno==ENOTTY(25)  → live=1   （期望的"已劫持"状态）
+     ret>=0 (正常 ashmem) → live=0
+     errno==EINVAL(22)  → live=0
+   实测（自写 /tmp/ashmem_probe.c，静态 aarch64，在设备上跑）：
+     path=/dev/ashmem7b5b8a69-… fd=3
+     ioctl(0x7704) ret=0 errno=0 (Success)     ← 未劫持的 ashmem 成功返回
+     ioctl(0x7702) ret=-1 errno=25 (ENOTTY)
+   ⇒ 我们看到的 probe_errno=22(EINVAL) 既不是"未劫持的正常返回(0)"，也不是期望的 ENOTTY。
+     说明 ashmem 的 fops 已被改动过（否则应对 0x7704 返回 0），但把 ioctl 指到了一个返回 EINVAL
+     的函数 —— 大概率是我们还没修对的某个槽位/常量，或是 fake fops 的 unlocked_ioctl 本身就是
+     个会 EINVAL 的函数。
+【4) 本机 ashmem_ioctl 支持 0x7704】（vmlinux 反汇编 0x8f4915c: mov w8,#0x7704; cmp w21,w8;
+     命中后 ldr x22,[x19,#296] 即 asma->size）—— 所以 EINVAL 不是它给的。
+【5) 已作废的旧结论】之前记的"ashmem 未劫持 ⇒ live=0 因为 ioctl 失败"不对：未劫持时 ioctl 成功返回 0。
+【待解】让 live 变 1：要么让 fake fops 的 unlocked_ioctl 走 ENOTTY（NULL），要么它本来就该是 NULL 但被
+   我们某个 patch 改坏。下一步：读 payload 里 fake fops 构造处（写 0x50 = unlocked_ioctl 槽的那段）。
