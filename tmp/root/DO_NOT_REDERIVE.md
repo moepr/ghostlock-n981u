@@ -10985,3 +10985,48 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
    （毒 pc 证明 leaf 分支 + 三字段全为我们的值）。出现后把 G12_LZ2_PC 换成
    cred-4（或不设 G12_LZ2_PC，代码自动用 g_my_cred-4）即写 uid=0。
 ```
+
+## A683（round 1292）★★ 第③条通道（HIJACK2 的 _hb pselect）是**破坏者**，不是救兵 —— 已关闭
+```
+【时间线对照（同一台设备、同一二进制族）】
+  13:38 之前（无 G12_HIJACK2）：erase 级落地 4 次
+     KP2269 fault=00000000dead0010 @ rb_erase_cached+0x174   （leaf 分支，完整涂写）
+     KP2266 fault=0000000000000080 @ rb_erase_cached+0xac
+     KP2274/2276 fault=000000000000021c @ rb_erase_cached+0x20
+  13:38 之后（G12_HIJACK2=1，第③通道执行）：连续 15 次**没有一次 erase 级落地**
+     KP2279/2280/2281/2284/2286/2287/2289/2290/2292/2293  fault=0 @ _raw_spin_trylock+0x1c
+     KP2294 fault=0048787bd51e2f58 @ _raw_spin_trylock+0x1c（随机残值）
+【机制（推断，但与观测一致）】
+  core_sys_select 的 stack_fds[6] 里，只有 3 块是用户 in/out/ex，
+  另 3 块是内核内部使用并会被**清零**；pselect(320) 一次覆盖约 240 字节的栈区，
+  其内部清零区正好压在 waiter 上 ⇒ 把 MCAST 刚盖好的 waiter.lock/prio/task 洗成 0；
+  随后链走到 rtmutex.c:585 的 raw_spin_trylock(&lock->wait_lock) 时 lock==0 ⇒ fault=0。
+  ⇒ 这解释了为什么"打开 HIJACK2 之后落地率变成 0"。
+【逐槽毒值探针（p159/p160）的结论】
+  G12_FILLPROBE（buf 通道逐槽 0xdead1000+8k，跳过 0x88 以免破坏 MCAST 校验）
+  + G12_FILLPROBE_HB（_hb 通道逐槽 0xdead2000+8k）—— 两者标记都出现，
+  但**没有任何一次 fault 落在 0xdead10xx/0xdead20xx**，即毒值从未抵达 waiter->lock。
+  ⇒ 说明"涂写覆盖面"比我们假设的小/偏，且第③通道的清零会覆盖它——两点都指向"关掉第③通道"。
+【决定】回到 A677 的 MCAST-only 配置（p155 那套：LEAK_X8_EARLY + LEAFZERO2 + LM_FAKE2
+  + TREE_ROOT + SAFE_DEFAULT + WATCH_UID + FV_LONG），不再启用 G12_HIJACK2 / G12_LZ2_HB。
+```
+
+## A683b（round 1292 收尾）关闭 HIJACK2 后**尚未**立即可见恢复 —— 不给过度结论
+```
+【关闭后的实测（2 次尝试）】
+  KP2296 (14:06:47) fault=0000000000000000 @ _raw_spin_trylock+0x1c
+  KP2298 (14:10:30) fault=0000000000000000 @ _raw_spin_trylock+0x1c
+  最近一条 mark：leafzero2 cred=ffffffc081c48f40 tgt=ffffffc081c48f44 (leaf,no-side)  ← 武装正常
+⇒ A683 的"HIJACK2 有害"有 15 次 vs 4 次的对照支持，但**关闭后 2 次仍 stamp-loss**，
+   样本量不足，不能宣称"已恢复"。只能说：第③通道确实不是解决手段（并且很可能在清零 waiter 区）。
+【当前一致的观测（多轮重复，可以据以推理）】
+  · x8-early 泄漏稳定成功（cred 每次都有值）
+  · leafzero2 每次都能正确武装到 cred+4
+  · 绝大多数尝试死在 rtmutex.c:585 raw_spin_trylock(&lock->wait_lock)，lock==0
+    ⇒ 印章**落到了栈上**（否则 lock 应为原 waiter 的真实锁指针），但**没落到 waiter+0x38**，
+      该处被涂成 0 ⇒ 覆盖面/偏移与假设不符
+★ 下一步（A684）：不再猜偏移，改用"只依赖 waiter->lock 一个字段"的定位实验：
+   在 buf 的 0x90..0xD8 区间按 8 字节间距逐个放**唯一可识别毒值**（0xdead1000+8k），
+   但保留 0x88 的 MCAST 字段；一次落地即在 `_raw_spin_trylock+0x1c` 的 fault 值
+   直接读出"哪个槽落在了 waiter->lock"。这比等 erase 级落地快得多（trylock 在 erase 之前）。
+```
