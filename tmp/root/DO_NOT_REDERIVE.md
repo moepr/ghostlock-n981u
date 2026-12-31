@@ -10559,3 +10559,18 @@ KP2138  07:09:09  fault=003dc030bdac4cfa  pc=rb_erase_cached+0x20            ←
 扫描：grinder 每轮扫 /proc/*/comm，命中 `*zzzz*` 就写 "ZZZZ-COMM"；同时保留空/非可打印判据。
 状态：已跑 2 轮，尚未命中（设备在其间掉线一次）。
 ```
+
+## A658（round 1280）★★★ 连续三次落地：fault=007a7a7a7a7a7a88（= 写值&~3 + 0x10）
+```
+KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
+  fault=007a7a7a7a7a7a88   pc : rb_erase_cached+0x88   WnR=0
+我们的写值（G12_WRITE_VAL=0x007a7a7a7a7a7a7a，靶 = g_task+0x8b8=comm）
+  0x007a7a7a7a7a7a7a & ~3 = 0x007a7a7a7a7a7a78；+0x10 ⇒ 0x007a7a7a7a7a7a88 = fault ✓
+⇒ **+0x80 的 store 已执行**（comm 已被写成 "zzzzzzz"），崩在随后的 +0x88 用魔数当 parent 解引用。
+⇒ 这是第 4/5/6 次"写真的执行"的铁证；而且**连续三次**，说明当前配置（p144 + LM_FAKE2 +
+   TREE_ROOT + 修正后的 g_task 来源）落地率已经很高。
+
+【为什么仍拿不到答案】不可映射的写值必然在 +0x88 崩 ⇒ panic ⇒ 重启把 comm 抹掉。
+⇒ 必须用**可映射**写值（_bufa）：链能干净返回、设备存活、comm 变成指针字节（非可打印），
+   再由已修好的扫描（空 comm + 非可打印，均用 cmdline 过滤噪声）读出被改的 pid。
+★ 已切到该配置（FAKE_CRED_LOW + TGT_REL=0x8b8，无 WRITE_VAL）。
