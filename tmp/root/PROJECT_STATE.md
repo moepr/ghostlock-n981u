@@ -75889,3 +75889,11 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
   **完全不需要 cred 泄漏**，绕开了卡很久的那一环。每轮已正确武装。
 - cred 泄漏另修：采样窗口内起 4 个 getuid 自旋线程后，票王占比 11.6%→56%（但 getuid-IP 过滤实测 n=0，说明采不到 in-func）。
 - 现状：落地率约 10-14%，等一次完整落地即判据 B。
+
+## round 1350（A706）
+- PhantomSU payload 在本机跑通 holder（受控页 + 假 fops/lock/waiter），两次 hold-ready，content gate ok=1。
+- catcher 卡在 route 输入校验：`reason=invalid_route_inputs`，缺 `a59_server.so` 等四个未公开 helper；
+  上游 NebuSec/CyberMeowfia 克隆被 TLS 阻断，API 未取到文件列表。
+- `fops-check` / `fops-stack-scan` 两个 stage 实测返回 `readonly_build_stage_rejected`（只读诊断构建），不能用。
+- 结论：唯一 root route 是 `taskwork-native-setexec-shell-root`，必须先拿到 helper。
+- 设备当前：uptime 正常、uid 2000、Enforcing、两个 holder 仍持页（勿杀，杀可能 panic）。
