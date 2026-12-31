@@ -75837,3 +75837,8 @@ waiter 地址 = (sp & ~0x3fff) + 0x3c38 可算 ⇒ 可构造自引用假 lock（
 - 定位：LEAK_X8（cred 泄漏）成功后日志立即中断 ⇒ 进程/设备在盖章前死亡，LEAFZERO 从未执行。
 - 已加 G12_REQUIRE_CRED（泄漏失败即跳过，不浪费样本）。
 - 发现 BASE 残留 G12_CREDHIJACK=1（分支顺序在 LEAFZERO 之后，非本次截断原因，但需在配置矩阵中排除）。
+
+## round 1287（A672）
+- ★ BASE 从 stage7.sh 的 30+ 个历史开关换成最小验证集（去掉 LM_WAITER/GU_SAMPLE/NO_EXIT/PARK_*/TRIG_N/WTASK_ZERO/CRED* 等）。
+- 最小环境单跑验证：泄漏 ok → 盖章 → 触发 全通，随后是已知的 lock=0 未落地崩。
+- 之前所有统计都混在旧开关里，需在最小环境上重测。

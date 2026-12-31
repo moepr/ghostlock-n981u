@@ -10788,3 +10788,28 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
 ★ 下一轮（A672）：先拿到"泄漏后立刻死"的那条 KP（设备回来第一时间拉），确认是 panic 还是 oops；
    若确实无法在 LEAK_X8 后继续，则 LEAFZERO 路线作废，回到"假 cred 指针 + 正确 task"。
 ```
+
+## A672（round 1287）★★ 重大清理：`$BASE` 里堆着大量互相冲突的历史开关，已换成最小验证集
+```
+【发现】run_credhack.sh 一直继承 stage7.sh 的 ENVS，而它包含：
+  G12_LM_WAITER=1     ← 已证"堵死写路径"（A632）
+  G12_GU_SAMPLE=1     ← 定向采样在本机被拒（A652/A671）
+  G12_NO_EXIT=1 / G12_PARK_FOREVER=1 / G12_PARK_SPIN=1 / G12_HOLD=1
+                      ← 多个"自旋驻留"开关，其中 PARK_FOREVER 位于触发代码之前
+  G12_TRIG_N=1        ← 另一条触发路径（喷涂+触发循环）
+  G12_WTASK_ZERO=1 / G12_OWNER_TASK=1 / G12_CRED=1 / G12_CRED_HEUR=1 / G12_CRED_NOTASK=1 …
+  而 grinder 只过滤了 4 个（T2_DELAY/CREDHIJACK/OWNER_TASK/LM_WAITER）
+⇒ 之前所有实验都跑在**一锅互相矛盾的开关**里；很多"奇怪行为"（trig-ret=-777、
+  日志到某一步就断、park 位置错）都可能来自这里，而不是配置本身。
+
+【改动】BASE 换成经本机验证过的最小集合：
+  G12_TEXT_BASE / G12_MCAST_OPT=43 / G12_SSM_JOIN / G12_SSM_SRC / G12_TRIG_THREAD
+  / G12_W_VERIFY / G12_CLEAN1 / G12_HIJACK / G12_TASK_FROM_CUR
+【验证（单跑原始输出）】
+  w-leak(late) ok=1 gcur=ffffffc148879e80
+  fakecredlow cred=ffffff8037d1bc60 tgt=ffffffc14887a678 gtask=ffffffc148879e80
+  trig-thread-start
+  → KP2236 fault=0 pc=_raw_spin_trylock+0x1c（已知的"lock=0"未落地崩）
+  ⇒ 最小环境**链路完整可用**，且不再有 park/GU_SAMPLE 之类的干扰。
+★ 下一轮（A673）：在最小环境上重新统计落地率与命中（之前所有统计都混着旧开关，需重测）。
+```
