@@ -11396,3 +11396,58 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
 【结论】要过 route_inputs，需要知道它具体比对什么；payload 的校验逻辑只有二进制，
   没有源码。继续盲试的边际收益很低。
 ```
+
+## A712（round 1356）★★★ PhantomSU 的「invalid_route_inputs」根因找到并已突破
+```
+【来源】https://github.com/IcySakura/PhantomSU （同内核 4.19.113-27095354 的 S20+ 移植）
+  仓库内 app/src/main/assets/kernel_profiles/4.19.113-27095354.conf 就是这颗内核的 profile；
+  app/src/main/assets/gl/app_run_g49.sh 是四阶段完整配方（perf 泄漏 KASLR → page-holder → catcher → a55_root_client）。
+【判据 A（此前认定已达成）之外——本轮第一次真正过掉 catcher 的入口校验】
+  1) 校验链（反汇编 capture_fops_taskwork_pid1_root_stage 0x3e7f0..0x3ea00）：
+     IONSTACK_EXPECT_FAKE_FOPS → is_direct_ptr（要求 ∈[0xffffffc000000000,0xffffffffffffffff]）
+     IONSTACK_A55_AUTH_UID == 0x7d0(2000)
+     a55_valid_service_inputs(name,nonce)：name≤0x50 且字符集 alnum/-/./]，不含 '@'；
+        nonce 长度必须 0x40 且全十六进制；nonce 不得是 name 子串
+     a59_valid_server_so_path(path)：见 2)
+  2) **真凶**：a59_valid_server_so_path（0x4ff0c..0x500c4）除路径字符串外还要：
+     strlen==48 且逐字节等于 "/data/local/tmp/smg781w_a68_server/a59_server.so"；
+     无 "//" 无 ".."；后缀 ".so"；charset；
+     realpath(path)==path；lstat(path)：mode&0x1ff==0o444、S_ISREG、uid==2000、gid==2000、nlink==1；
+     lstat(dir "/data/local/tmp/smg781w_a68_server")：mode&0x1ff==0o711、S_ISDIR、uid/gid==2000、nlink==2；
+     access(path,R_OK)==0
+     ⇒ 我们之前用 /data/local/tmp/gl/a59_server.so 且权限 0777，必挂。
+     修正命令（官方脚本同款）：
+       SRV=/data/local/tmp/smg781w_a68_server; rm -rf $SRV; mkdir -p $SRV; cp -f .../a59_server.so $SRV/;
+       chmod 0711 $SRV; chmod 0444 $SRV/a59_server.so
+     实测（原始未打补丁 payload）：
+       stage-fops-write-root-arm-poll pid=29381 ... verdict=absent
+       ⇒ 已进入 arm-gate，invalid_route_inputs 消失。
+【arm 文件可以直接自己写（官方由 hybrid stage 写）】
+  printf %s "$NONCE" > a59-arm（umask 077 + chmod 600 + mv），catcher 只比对内容。
+  实测：
+    stage-fops-write-root-arm-poll ... open_errno=0 verdict=accepted read=35
+    stage-fops-write-root-gate-open pid=29403 ... arm_latency_ms=37286
+    stage-a59-self-install-bind pid=29403 ok=1 bound_ms=60000 fops=ffffffc0fa8a0180 count_ok=1
+    stage-a59-install-live pid=29403 live=0 size=0
+    postgate-fops-arith ... raw=ffffff800ad651e8 target=ffffff800ad651e8   ← G986U1 的 ashmem_misc
+    stage-a59-install-window-miss ... probe_errno=22(EINVAL)
+【设备偏移补丁：payload 把 ashmem_misc 写死成 G986U1 的 +0x2CE51E8】
+  形式是 MOVN 编码（mov x26,#0xffffffffffff51e8 ; movk #0xad6,lsl16 ; movk #0xff80,lsl32）
+    ，所以按 0x51e8 搜字节搜不到；要按编码 0x9295C2E0|Rd 搜。
+  全文 29 处 0x9295C2E0|Rd → 0x92953DE0|Rd（即 low16 0x51e8→0x5610）：
+    产物 md5 32a0dac90b9b71c4a2452dffd3e0433e
+  实测（payload 自己打印）：
+    postgate-fops-arith pid=29728 done=1 base=ffffff8008080000 raw=ffffff800ad65610
+      ⇒ **精确等于本机 ashmem_misc 0xffffff800ad65610**（syms.txt 独立确认）
+  但 probe_errno 仍 =22：写入没落地 ⇒ 印证 A2069 系列的结论：本机 .data 段被 RKP 保护只读，
+    需要 parked waiter（hybrid stage）配合；仅靠 holder 的假页不足以让写入穿过。
+【仓库里没有的 4 个 helper（README/KNOWN_ISSUES/BUILD-CHECKPOINT 一致确认是 external ignored）】
+  liba59_server.so / liba55_root_client.so / libperf_target.so / libhybrid_exp32.so
+  其中 perf_target 可省（我们已有 slide=0，IONSTACK_KASLR_BASE 被接受）；
+  hybrid_exp32 = 我们自己已在做的「parked waiter」阶段（k40 路线的 fops.c stage()）；
+  a59_server + a55_root_client = payload 之后要用的 root 服务/客户端（socket @smg986u1.g49）。
+【下一步】
+  1) 自己实现 hybrid park 阶段（参数形态：<tree> <fake_fops> <waiter_task> <lock> 0 2000，
+     env HYBRID_UNLOCK_CHAIN=1 HYBRID_SKIP_REQUEUE=0 HYBRID_ARM_WRITE=1 HYBRID_ARM_FILE=... ）
+  2) a59_server.so：payload 里**没有 dlopen**，所以它不加载该 so —— 路径只用于校验；
+     root 能力来自 fops 劫持后 catcher 自身的 taskwork，root 服务需另行确认载体
