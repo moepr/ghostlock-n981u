@@ -10871,3 +10871,16 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
 ★ 下一轮（A675）：跑一批，盯 fv-HIT —— 写入后 cred->uid=0 是全进程共享的，
   main 的 4 亿次 getuid 有可能在 enqueue panic 之前把它落盘，这就是判据 B。
 ```
+
+## A675（round 1290）为什么改用"comm 验证"而不是继续 LEAFZERO
+```
+【LEAFZERO 的天花板（推导 + 实测一致）】
+  pc=0 + target=cred+4 ⇒ rb_erase 的 +0x128 分支会把 root->rb_node 写成 cred+4
+  ⇒ chain+0x34c 从 cred+4 开始走红黑树：读 [cred+0x44] 当 prio，孩子是 cred+0xC/cred+0x14
+    = suid/sgid = 2000 ⇒ 下一轮读 [2000+0x40] ⇒ 必然 fault ⇒ PANIC_ON_OOPS 必崩。
+  ⇒ 写入确实会发生（uid 会变 0），但**崩溃在几十条指令内**，看门狗线程在另一 CPU 上
+    几乎没有机会在 panic 前完成一次 getuid 并 fsync —— 这个 race 实际上赢不了。
+【改用 comm 验证】靶 = g_task+0x8b8(comm)、写入值 = _bufa（可映射）
+  ⇒ 落地时链**不崩**、进程存活、comm 变成非可打印 ⇒ 证据持久、可被三处自证/外部扫描读到
+  ⇒ 这是唯一能"一次落地换一个确定答案"的配置（答案就是：这个 g_task 是不是本进程）
+★ 下一轮（A676）：累计 comm 验证样本；出现非可打印 comm ⇒ 候选正确 ⇒ 立刻切 cred 靶拿 uid=0。
