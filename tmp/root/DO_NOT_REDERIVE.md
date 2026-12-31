@@ -10850,3 +10850,24 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
    (b) 让 LEAK_X8（cred 指针）之后还能活到盖章，用"写 0 到 cred->uid + main 并行 getuid 抢在 panic 前取证"。
    而 (b) 目前被"LEAK_X8 成功后进程即死"卡住（A671）。
 ```
+
+## A674（round 1289）★★★ LEAFZERO 终于执行：根因是"泄漏晚于盖章"
+```
+【根因】main 里的 cred 泄漏在 4435 行，而盖章放行 g_stamp_go=1 在 4034 行
+  ⇒ 盖章时 g_my_cred == 0 ⇒ LEAFZERO 分支（要求 g_my_cred!=0）不匹配
+  ⇒ 落到**默认靶 inet6_protos(0xffffff800ac2dfd0)**，而该地址在不可写段
+  ⇒ 写入时在目标处 fault ⇒ panic（KP2252: virtual address=ffffff800ac2dfd0, WnR=1）
+  这同时解释了"LEAK_X8 之后进程立刻死"和"leafzero 从不执行"两个现象。
+
+【修法（p153=acb78a2c）】
+  ① G12_LEAK_X8_EARLY：把 cred 泄漏放到 g_stamp_go=1 **之前**执行
+  ② G12_SAFE_DEFAULT：不匹配任何分支时，默认靶改成页内 scratch（_bufa+0xE0），不再打不可写段
+【实测（单跑原始日志）】
+  x8-early ok cred=ffffffc031885a00
+  leafzero cred=ffffffc031885a00 tgt=ffffffc031885a04      ← ★ 目标 = cred->uid (cred+4)
+  fakecred-staged
+  trig-thread-start
+⇒ **LEAFZERO 第一次真正武装成功**：靶 = 真实 cred+4，写入值 = 0（干净）
+★ 下一轮（A675）：跑一批，盯 fv-HIT —— 写入后 cred->uid=0 是全进程共享的，
+  main 的 4 亿次 getuid 有可能在 enqueue panic 之前把它落盘，这就是判据 B。
+```
