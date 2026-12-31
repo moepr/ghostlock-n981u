@@ -3257,6 +3257,9 @@ static void *trig_thread_fn(void *arg)
     { int _uv = (int)syscall(SYS_getuid);
       if (g_ev) { g_ev[0] = 0x47530000u | ((unsigned)_uv & 0xffffu); g_ev[1] = 0x4f4b4f4bu; __sync_synchronize(); }
       if (_uv != 0) { char _bv[96]; snprintf(_bv, sizeof _bv, "trig-verify uid=%d (0=SUCCESS)", _uv); mark(_bv); } }
+    /* ★A684: 把盖章返回值打出来 —— 判据：MCAST setsockopt 到底成没成功 */
+    { char _bs[112]; snprintf(_bs, sizeof _bs, "srr ret=%d errno=%d rr=%d st=%d",
+          g_stamp_ret, g_stamp_errno, g_stamp_rr, g_w_stamped); mark(_bs); }
     g_trig_done = 1; __sync_synchronize();
     for (;;) __asm__ __volatile__("yield" ::: "memory");
     return 0;

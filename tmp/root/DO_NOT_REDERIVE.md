@@ -11030,3 +11030,29 @@ KP2176 (08:53:52) / KP2177 (08:56:02) / KP2178 (08:57:52)：
    但保留 0x88 的 MCAST 字段；一次落地即在 `_raw_spin_trylock+0x1c` 的 fault 值
    直接读出"哪个槽落在了 waiter->lock"。这比等 erase 级落地快得多（trylock 在 erase 之前）。
 ```
+
+## A684（round 1293）★★ 盖章 syscall **一直是失败的**：srr ret=-99 errno=99 (EADDRNOTAVAIL)
+```
+【实证（main 侧新加的 srr 标记，连续 4 次）】
+  srr ret=-99 errno=99 rr=-1 st=1
+  srr ret=-99 errno=99 rr=-1 st=1
+  srr ret=-99 errno=99 rr=-1 st=1
+  （G12_MC_IF=wlan0 显式指定接口后仍然 -99 ⇒ 不是接口名问题）
+【解读】
+  · MCAST_BLOCK_SOURCE(43) 走 ip_mc_source(add=0)：若该 socket 上还没有成功 JOIN 过同一组，
+    内核直接返回 -EADDRNOTAVAIL ⇒ 与观测完全一致。
+  · **关键推论**：既然 syscall 走的是**失败路径**，那么 `struct group_source_req greqs`(260B)
+    这次栈拷贝发生在 handler 的失败分支里 —— 其栈帧深度未必等于 A605 标定时
+    （fault=0x51AD0017 那次）的深度。**这可以解释"印章落点忽对忽错"。**
+【当前仍有的落地（说明拷贝确实发生）】
+  KP2300 (14:14) fault=000000000000021c @ rb_erase_cached+0x20
+  KP2302 (14:26) fault=0000000000000080 @ rb_erase_cached+0xac
+  KP2301 (14:24) fault=0000000056000000 @ _raw_spin_trylock+0x1c
+  KP2269 (13:03) fault=00000000dead0010 @ rb_erase_cached+0x174  ← 唯一一次完整几何
+【下一步（A685）】
+  ① 先采集 ssm-join(opt 46) 的返回码（已把 ssm-join|mjoin 加进 grinder 采集串）——
+     若 46 也是 -99，则说明连 join 都失败，问题在接口/源地址组合；
+  ② 让 syscall **成功**后再看落地率：成功路径的 handler 栈帧才是 A605 标定的那一套。
+     手段：先 46(JOIN_SOURCE_GROUP) 后 43(BLOCK_SOURCE)，两者都用 group_source_req(260B)；
+     若 46 仍失败，改用 MCAST_MSFILTER(48) —— 它的 struct group_filter 也有 268B 栈拷贝。
+```
