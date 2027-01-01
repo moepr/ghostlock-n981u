@@ -5,7 +5,7 @@
   复现：`tmp/root/a59/a59_loop.sh`（重启后重跑）；客户端 `a55_root_client`（设备上 `a55su <cmd>`）。
 - 关键坑：`a59_server.so` 必须是 bionic 版（glibc 版 LD_PRELOAD 失败 → service-proof 恒 0）。
 - 死路（勿重走）：直接写 `cred+4` / `task->cred` 被三星 RKP `security_integrity_current()` panic（A760）。
-- 进行中：KernelSU 类 root 管理器 → PhantomSU 路线（fork `moepr/PhantomSU`，186 构建，
+- 进行中：KernelSU 类 root 管理器 → PhantomSU 路线（fork `moepr/PhantomSU`，构建机 构建，
   N981U profile 偏移已改 3 处，APK 已装/Shizuku 已授权，正在嵌 N981U payload + 修 hash/stage）。
 - 详见 `DO_NOT_REDERIVE.md` 的 A760–A775。
 
@@ -88,7 +88,7 @@ G12_TASK_ABS **不设**               （设了就变成"能活但不写"）
   ② *(W+0x08) 与 *(W+0x38) 的实际值
   ③ 链是否真的在 [7] 完成擦除后才 wake
 
-手段：QEMU + gdb（186 机器 /root/glqemu 已就绪）
+手段：QEMU + gdb（构建机 机器 /root/glqemu 已就绪）
 前置条件（务必先做）：
   · target_c1q.h 的 WAITER_DEPTH=0x328 / STAMP_DEPTH=0x3a8 标着 [D] 待标定，
     是从 alioth 借的值！实测两者都偏 8（实际 0x320 / 0x3a0），
@@ -244,7 +244,7 @@ bash tmp/root/devtools/run1.sh <label> 0x80 0xffffff800c350000 \
 
 ### 标定方法（已有工具）
 ```
-186 上 /root/glqemu 有 g_dst.gdb 的现成配方：
+构建机 上 /root/glqemu 有 g_dst.gdb 的现成配方：
   break *<copy_from_user 的 dst>
   打印 ((unsigned long)$sp) & 0x3fff 与 0x3f90 - off ⇒ 得到 DST_DEPTH
 对每个候选 syscall 跑一次，找出与 do_futex 同深度的那个。
@@ -321,13 +321,13 @@ mouyase/ghostlock-cve-2026-43499-4.19-alioth
 5. 严格遵守"每次开机只跑一次"
 ```
 
-## 十四、2362–2367 轮进展（186 已离线，全部本机完成）
+## 十四、2362–2367 轮进展（构建机 已离线，全部本机完成）
 
-### 186 离线的影响
+### 构建机 离线的影响
 ```
 ping/ssh 均不通。本机有 aarch64-linux-gnu-gcc ✓ objdump ✓；缺 gdb-multiarch / qemu。
 唯一损失是 QEMU 验证能力 —— 而 §二三六〇/§二三六五 已证明它对目标无直接价值。
-设备侧（adb 192.168.31.142）完全独立，不受影响。
+设备侧（adb <device>）完全独立，不受影响。
 ```
 
 ### ★ 已集齐的常量（本机实测，全部有反汇编/符号依据）
@@ -719,7 +719,7 @@ DEFEX 绕过：helper bind-mount 到 /system/bin/bc + chcon u:object_r:system_fi
   · 偶发成功 ⇒ 概率问题（页回收时序），需提高命中率
   · 从不成功 ⇒ 该配置根本不写，需换 trigger 拓扑
 
-【路 2】186（192.168.31.186）恢复后用 QEMU+gdb
+【路 2】构建机（<build-host>）恢复后用 QEMU+gdb
   · 在 rt_mutex_adjust_prio_chain 入口读
     task->pi_waiters.rb_leftmost 与 orig_waiter 是否相等
   · 在 rb_erase_cached 前下断点，确认是否真的进入
@@ -747,7 +747,7 @@ DEFEX 绕过：helper bind-mount 到 /system/bin/bc + chcon u:object_r:system_fi
 3. 崩溃后必须核对 KP 时间戳/PID 与跑前 uptime（多次抓到旧 KP）
 4. 泄漏 current 后校验 `(v>>36)==0xffffffc && (v & 0xfff)!=0`
 5. **跑 + 读必须写在同一条 adb shell 命令里**（设备会在 3-10 秒内崩溃）
-6. 每次必须显式 `-s 192.168.31.142:5555`；`adb devices` 里有 127.0.0.1:5555 /
+6. 每次必须显式 `-s <device>:5555`；`adb devices` 里有 127.0.0.1:5555 /
    127.0.0.1:6666 / emulator-5554 三个**非目标**设备，绝不触碰
 7. 设备重启后需等 uptime > 90 再跑；adbd 常需多次 `adb connect` 才恢复
 ```
@@ -860,6 +860,6 @@ https://github.com/moepr/ghostlock-n981u   (public; main)
   tmp/root/NEXT_SESSION.md       本文档
   tmp/root/target_c1q_419.h      本机符号/结构偏移（kernel.bin + relocs.txt 验证）
   tmp/root/qemukit_rebuild/      源码与 gdb 脚本
-QEMU 侧（186:/root/glqemu/）：Image.fidelity / vmlinux.fidelity / initrd_psl.cpio.gz /
+QEMU 侧（构建机:/root/glqemu/）：Image.fidelity / vmlinux.fidelity / initrd_psl.cpio.gz /
   probe.py / psrun.sh / walk.py / walkrun.sh
 ```

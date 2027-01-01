@@ -41,7 +41,7 @@
 - 临时 root 特性：`u:r:shell:s0`、重启即失。
 
 **下一步（进行中）**：KernelSU 类 root 管理器 —— 走 PhantomSU 路线（fork `moepr/PhantomSU`，
-186 上构建，已改 N981U profile 三处 offset；APK 已装、Shizuku 已授权；正在把 N981U payload 放进 APK
+构建机 上构建，已改 N981U profile 三处 offset；APK 已装、Shizuku 已授权；正在把 N981U payload 放进 APK
 并修 hash/stage 报错）。详见 `tmp/root/DO_NOT_REDERIVE.md` A769–A775。
 
 ## 免责
