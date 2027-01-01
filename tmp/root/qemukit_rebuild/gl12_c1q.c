@@ -3261,7 +3261,7 @@ static void stamp_waiter(void)
             _g4->sin_addr.s_addr = _ga->sin_addr.s_addr;
             _s4 = (struct sockaddr_in *)_greq.src; _s4->sin_family = AF_INET;
             { const char *_ss = getenv("G12_SSM_SRC");
-              _s4->sin_addr.s_addr = _ss && _ss[0] ? inet_addr(_ss) : inet_addr("<dev>"); }
+              _s4->sin_addr.s_addr = _ss && _ss[0] ? inet_addr(_ss) : inet_addr("192.168.31.142"); }
             errno = 0;
             { int _js = setsockopt(g_sock, IPPROTO_IP, 46 /*MCAST_JOIN_SOURCE_GROUP*/, &_greq, sizeof _greq);
               char _b2[96]; snprintf(_b2, sizeof _b2, "ssm-join r=%d errno=%d ifi=%u", _js, errno, *(uint32_t *)(buf + 0x00)); mark(_b2); }

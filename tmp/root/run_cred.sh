@@ -4,7 +4,7 @@
 #   标定: fault ≈ 0x51AD00xx ⇒ 反解 buf↔waiter 映射与实际走的分支
 cd "$(dirname "$0")/../.." || exit 1
 MAX=${1:-200}
-DEV=<dev>:5555
+DEV=192.168.31.142:5555
 BIN=tmp/root/bin/glf.p115
 EXP=62d186ce9067c922a42888e524678c35
 LOG=tmp/root/cred_attempts.log
@@ -18,7 +18,7 @@ wait_dev() {
     adb connect $DEV >/dev/null 2>&1
     U=$(timeout 6 adb -s $DEV shell 'cut -d. -f1 /proc/uptime' 2>/dev/null | tr -d '\r')
     if [ -n "$U" ] && [ "$U" -gt 20 ] 2>/dev/null; then echo "up=$U"; return 0; fi
-    if ping -c1 -W2 <dev> >/dev/null 2>&1; then echo "boot"; else echo "ping-fail"; fi
+    if ping -c1 -W2 192.168.31.142 >/dev/null 2>&1; then echo "boot"; else echo "ping-fail"; fi
     sleep 20
   done
   return 1
@@ -90,7 +90,7 @@ for A in $(seq 1 "$MAX"); do
     exit 0
   fi
   timeout 10 adb -s $DEV shell 'killall -9 glfZ 2>/dev/null' >/dev/null 2>&1
-  if ! ping -c1 -W2 <dev> >/dev/null 2>&1; then
+  if ! ping -c1 -W2 192.168.31.142 >/dev/null 2>&1; then
     echo "device died during run — collecting KP next round" | tee -a $LOG
   fi
 done

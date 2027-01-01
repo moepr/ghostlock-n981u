@@ -1,6 +1,6 @@
 #!/bin/bash
 DIR=$(cd "$(dirname "$0")" && pwd)
-D=<dev>:5555
+D=192.168.31.142:5555
 for attempt in 1 2 3 4; do
   echo "##### a59 attempt $attempt $(date +%H:%M:%S)"
   timeout 10 adb -s $D shell reboot >/dev/null 2>&1

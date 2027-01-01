@@ -2,7 +2,7 @@
 # 部署 /data/local/tmp/glfZ 并在设备上校验 md5（离线自动等待重试）
 # 用法: pushbin.sh <localbin> <expect_md5> [最大尝试=6]
 set -u
-DEV=<dev>:5555
+DEV=192.168.31.142:5555
 BIN=$1; EXP=$2; MAX=${3:-6}
 for t in $(seq 1 $MAX); do
   for i in $(seq 1 20); do

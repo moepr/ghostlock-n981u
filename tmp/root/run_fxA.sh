@@ -1,6 +1,6 @@
 #!/bin/bash
-ADB="adb -s <dev>:5555"
-for i in 1 2 3; do timeout 15 $ADB connect <dev>:5555 >/dev/null 2>&1; done
+ADB="adb -s 192.168.31.142:5555"
+for i in 1 2 3; do timeout 15 $ADB connect 192.168.31.142:5555 >/dev/null 2>&1; done
 timeout 90 $ADB push /tmp/glf.h2 /data/local/tmp/glfZ >/dev/null 2>&1
 echo "md5=$(timeout 20 $ADB shell 'md5sum /data/local/tmp/glfZ'|cut -d' ' -f1|tr -d '\r')"
 echo "up_before=$(timeout 20 $ADB shell 'cut -d. -f1 /proc/uptime'|tr -d '\r')"

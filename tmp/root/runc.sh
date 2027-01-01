@@ -1,8 +1,8 @@
 #!/bin/bash
 # 稳健 runner：等设备就绪 → 推送 → 跑 → 等重启 → 抓 KP 的 Process 行
-ADB="adb -s <dev>:5555"
+ADB="adb -s 192.168.31.142:5555"
 BIN=$1; shift
-wait_up() { for i in $(seq 1 60); do timeout 8 $ADB connect <dev>:5555 >/dev/null 2>&1; U=$(timeout 8 $ADB shell 'cut -d. -f1 /proc/uptime' 2>/dev/null|tr -d '\r'); [ -n "$U" ] && [ "$U" -gt 25 ] 2>/dev/null && return 0; sleep 6; done; return 1; }
+wait_up() { for i in $(seq 1 60); do timeout 8 $ADB connect 192.168.31.142:5555 >/dev/null 2>&1; U=$(timeout 8 $ADB shell 'cut -d. -f1 /proc/uptime' 2>/dev/null|tr -d '\r'); [ -n "$U" ] && [ "$U" -gt 25 ] 2>/dev/null && return 0; sleep 6; done; return 1; }
 wait_up || { echo "device never came up"; exit 1; }
 timeout 90 $ADB push $BIN /data/local/tmp/glfZ >/dev/null 2>&1
 echo "md5=$(timeout 20 $ADB shell 'md5sum /data/local/tmp/glfZ'|cut -d' ' -f1|tr -d '\r')"

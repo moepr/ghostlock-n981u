@@ -1,7 +1,7 @@
 #!/bin/bash
 # 每次开机连跑 N 次 comm 身份实验（可映射写值 ⇒ 不崩），每次全线程扫 comm
 cd "$(dirname "$0")/../.." || exit 1
-DEV=<dev>:5555; LOG=tmp/root/burst_ident.log; N=${1:-4}
+DEV=192.168.31.142:5555; LOG=tmp/root/burst_ident.log; N=${1:-4}
 E=$(grep -oP 'ENVS="\K[^"]+' tmp/root/stage7.sh | tr ' ' '\n' | grep -vE '^G12_(T2_DELAY|CREDHIJACK|OWNER_TASK|LM_WAITER|LAND_PROBE|LM_FAKE|CRED_REAL|CREDHACK|WRITE_VAL|TGT_REL|COMM_SELF_CHECK|LEAK_IN_W|LEAK_X8|LEAFZERO|GU_SAMPLE|GU_KEEP)' | tr '\n' ' ')
 for r in 1 2 3 4 5; do
   for i in $(seq 1 30); do adb connect $DEV >/dev/null 2>&1
