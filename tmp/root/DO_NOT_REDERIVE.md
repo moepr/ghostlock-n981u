@@ -11773,3 +11773,764 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
   0x1e8000 / 0x110000 / 0x100000 / 0x1f0000 / 0x130000 / 0x150000
   ⇒ 每次崩溃/重启后**必须重新泄漏**，不能复用上一轮的值。
   工具：/data/local/tmp/gl/kaslr64k（/tmp/kaslr64k.c，64K 掩码，CPU_CLOCK perf，400k getppid）
+
+## A721（round 1400+ / 2026-01-01）★★★★★ 新 boot 复跑：stage-a/stage-b 均 ret=0；catcher 走进 preflight；发现 0x10 偏移错源
+
+【本轮设备：192.168.31.142:5555，SM-N981U，4.19.113-27095354】
+
+一、boot#1（01:44 起，slide=0x150000）
+  1) 修 parent 后跑 hyb32（parent=ashmem_misc.fops-8=0xffffff800aeb5618，fake_lock）：
+     consumer 卡在 sched_setattr（20s 后 main 打 ERROR consumer timeout 退出，设备活）。
+  2) 同参数再跑一次 → panic：rt_mutex_adjust_prio_chain+0x280（retry 重读 task->pi_blocked_on
+     =0xffffff803892bce0 → 该栈页 pte=0，读 waiter->lock fault）。
+     解读：run1 拿到 fake_lock.wait_lock 后没返回（未释放），run2 trylock 失败→retry 循环；
+     20s 后主线程退出，线程栈释放 → retry 重读成 unmapped → Oops。
+  3) 再跑 → panic：_raw_spin_trylock+0x1c / PC 取 x21=0xff00000000000000（NULL 类）。
+     panic dump 的 X25 内存区（waiter 所在栈）实测：
+       stack_fds=0x...3c80，waiter=stack+0x60
+       +0x00=argv1(parent), +0x08=argv2(right), +0x10=0
+       +0x18..0x38 = res_in[0..4] ，+0x40 = res_out[0]
+       本轮 res_in={0,0,0,0,0xff00000000000000}（部分位图）、res_ex[2]=parent(全)
+     ⇒ stamp 布局（A720 的映射 (A)）得到内存级证实；失败原因是读到了部分写入的 res 位图（竞态）。
+
+二、独立 selftest（/tmp/seltest.c，aarch64 静态，复刻 socket+dup2+MSG_OOB）
+   结果：rd=384 wr=385 rlim=32768，dup2_fail=0，send_oob=1，select ret=153
+        （= in popcount 79 + ex 74），res_in/res_ex 与输入逐位相等。
+   ⇒ 就绪位图机制本身没问题；run3 的 partial 是 sched_setattr 时机竞态。
+
+三、修正 0x10（重要）
+   参考脚本的 MISC=BASE+0x2CE51E8 其实是 G986U1 的 ashmem_misc+0x10（fops 槽，payload 里
+   ASHMEM_MISC_FOPS 即 fops 槽）；A719 把它当 ashmem_misc 用导致 A719 的 ENODEV（打到 minor）。
+   本机正确值：ashmem_misc=0xffffff800ad65610；fops 槽=+0x10=0xffffff800ad65620；
+   prep parent=fops 槽+0x308；final parent=fops 槽-8。
+
+四、boot#2（11:15 起，slide=0x180000，text=0xffffff8008200000）
+   kaslr64k 两遍 0x180000（24747/14254、22992/13457 票）。
+   holder: base=ffffffc145388000 fake_fops=ffffffc145388180 fake_lock=...84d0 fake_lock2=...d180
+   prep stage-a: ./hyb32 0xffffff800aee5928(fops+0x308) fake_fops init_task(0xffffff800adaf980) fake_lock 0 2000
+     → consumer returned ret=0 errno=0；stage complete consumed=1；select_ret=152；holding。
+   final stage-b: ./hyb32 0xffffff800aee5618(fops-8) fake_fops init_task fake_lock2 0 2000
+     → consumer returned ret=0 errno=0；stage complete consumed=1；select_ret=152；holding。
+   （两次都成功；参考用 fake_lock→fake_lock2 是对的）
+
+五、catcher（fops-write-root + taskwork-native-setexec-shell-root）突破
+   1) invalid_route_inputs → 修路径：/data/local/tmp/smg781w_a68_server（0711）+ a59_server.so（0444）
+   2) prearm_identity 要求：target & parent 的 exe=/system/bin/sh、parent comm="sh"、
+      threads==1、pgrp!=pid。用 exec /system/bin/sh -c '<ENV> LD_PRELOAD=... /system/bin/sh -c :'
+      的包装脚本（先 exec 成 sh -c，再 fork 目标）可满足：实测 ok=1。
+      直接用 adb shell 的 &&/; 命令串不行（parent identity 读成 0）。
+   3) 必须带 IONSTACK_FOPS_FAKE_LOCK=0xffffffc1453884d0 / FAKE_LOCK2=0xffffffc14538d180
+      （否则 stage-a59-hold-state-saved ok=0 lock=0 → self-install-bind reason=no_hold）。
+   4) 带齐后实测链路：
+      gate-accepted → install-state-in → 自身 pselect（consumer sched_setattr tid=... ret=0，calls=1 success=1）
+      → stage-a59-self-install-bind ok=1 → stage-a59-install-live live=1 →
+      postgate-fops-arith raw=ffffff800ad65610 target=ffffff800aee5610（=本机 ashmem_misc） →
+      post-gate-probe probe=8 ok=1 → selinux gate skipped(vooffset 不对) →
+      writer-restore probe=8 owner=8 refcnt=8 fops=8 ok=1 proved=1 →
+      preflight 失败：initial threads=3（pselect 线程残留）、parent comm=run_catcher3.sh≠sh、
+      tif=0x4000200、tflags=0x404000、rec=0。
+   5) 改 exec sh -c 包装（parent comm=sh）后再跑：prearm ok=1 → pselect ret=81 calls=1 success=1 →
+      **新错**：SYSCHK(open(ashmem_path, O_RDWR | O_CLOEXEC)): Permission denied → 中止。
+      （同样流程在 parent comm 不对的那次 open 是成功的，说明 EACCES 与 parent comm 无直接关系，
+        待查：疑似 fake fops owner/try_module_get 或 SELinux 上下文）
+
+六、当前状态/待办
+   - 设备仍存活（uptime 正常）；本 boot holder/hyb32 进程仍在（休杀）。
+   - 下一步：
+     a) 查 SYSCHK open(ashmem_path) EACCES 来源（fake fops owner? / dmesg avc?）。
+     b) 解决 preflight 的 threads==1 要求（self-install 线程残留）——可能要把 self-install 放在
+        另一进程或让 route 线程退出。
+     c) selinux gate 的 voffset/kdp 常量（本机 vs payload 偏移）待核对。
+
+### A721 补（2026-01-01 11:31，Same boot#2）
+- catcher 的 EACCES 复现两次：pselect success 后 SYSCHK(open(ashmem_path)): Permission denied。
+- 原因定位：本 boot holder shape 的 fake_parent=ffffff800aee51e0 = G986U1 派生（正确应为
+  fops-8=ffffff800aee5618）⇒ payload 自带 pselect self-install 的 tree_parent 是错的。
+  故 run4 的 install-live live=1 实为我们早先 hyb32 stage-b（正确 parent）留下的劫持；
+  run4 结尾 writer-restore 把 fops 还原（owner=0/refcnt=0/fops=original）后，run6 里
+  catcher 再 self-install 只写了错地址 → open 变 EACCES。
+- 随后在已 restore 的状态上重跑 hyb32 stage-b（fake_lock2）→ 设备 panic 重启（uptime 44s 新 boot）。
+  ⇒ 教训：writer-restore 之后不要直接重跑 hyb32；要重来就先重启+重做 slide/holder（或至少重建 page state）。
+
+### A722（round 2，2026-01-01 11:40 新 boot，slide=0x140000）
+- 又一轮完整链路验证：kaslr64k 两遍 0x140000 → holder(base=ffffffc129920000 fake_fops=...0180
+  fake_lock=...84d0 fake_lock2=...25180) → prep(parent=0xffffff800aea5928) ret=0 select_ret=149 →
+  final(parent=0xffffff800aea5618, fake_lock2) ret=0 select_ret=149。
+- 关键开关：IONSTACK_SELINUX_UNARMED=1 会让 catcher 跳过 wait_for_fops_root_arm 与 a59_self_install_fops
+  （见 0x3ef50 getenv("IONSTACK_SELINUX_UNARMED")→3f018 cbz x8→3f1f0 self-install；非空则直接 3f01c 后续）。
+  用 exec sh -c 包装（父进程 comm=sh）后，preflight 的 threads=1、comm=sh/sh/init 全部通过。
+- UNARMED 跑的 catcher：prearm ok=1 → gate-accepted → post-gate-probe probe=8 ok=1 → selinux gate skipped
+  (vooffset word_or_page_not_ready) → writer-restore ok=1 → preflight 仍 snap=0：
+    parts: clean=1 idmatch=1 wrap_pid=20727 wrap_exe_ok=1 tids=20728/20728 pids=20727/20727
+           comm=sh/sh/init cred_eq=1 owner_eq=1 inv=1 works=0 tif=0x4000200 tflags=0x404000
+           rec=0 recp=ffffff800b470e50 recf=0 rect=0 recu=0/0/0
+- 追 rec：a55_read_defex_record 里 kaslr_image_addr(常量)+tgid*8 读指针；payload 常量 movk 序列
+  合成 0xffffff80b31f3260（算出的读址 0xffffff80b335ba20，得到 recp=ffffff800b470e50，非 direct ptr）。
+  本机 syms: creds_fast_hash=0xffffff800b469260（offset 0x33e9260）；payload 自带 CREDS_FAST_HASH_OFF
+  按源码检查是 0x3406260 → 差 0x8000 ⇒ payload 的 defex/cred 相关常量与本机不合（不止 ashmem）。
+- 结论/下一步：preflight 的其余项（tif/tflags/rec）需要在 payload 常量侧继续修（至少 CREDS_FAST_HASH），
+  或绕过这些严格校验直接利用已可用的 configfs write 原语。
+
+### A723（round 3，2026-01-01 ~11:58）
+- 造了补丁 payload ionstack_n98g.so（原 n98e）：a55_read_defex_record 的 KASLR 常量
+  0xffffff80b31f3260（G986U1 creds_fast_hash 偏移）→ 本机 0xffffff800b469260
+  （文件偏移 0x5576c/0x55774 = vaddr-0x1000 映射；指令 0x928db3e0/0xf2a168c0，已 objdump 验证）。
+  md5 186712536159790129e1a67a0827d515。
+- adb shell reboot 干净重启 → slide=0xd0000 → holder base=ffffffc0a26a8000
+  fake_fops=...a8180 fake_lock=...84d0 fake_lock2=...d180。
+- prep(parent 0xffffff800ae35928) ret=0 select_ret=152；final(parent 0xffffff800ae35618,
+  fake_lock2) ret=0 select_ret=152。→ 用 n98g+UNARMED 跑 catcher：probe=-1 EINVAL
+  （install-window-miss 3 次）→ 劫持没生效；用 n98e 对照同样 EINVAL ⇒ 不是 patch 的锅。
+- 又试 fake_lock3（stage-b：select_ret=153 完整值）→ catcher 仍 EINVAL；
+  fake_lock4 → writer_done=0 select_ret=0（更差）。
+  再一次 catcher 因 prearm parent_threads=0（parent identity 读失败）早退（偶发）。
+- 结论：本 boot 里 stage-b 的 rb_erase 写没有落地（select_ret 是 waiter 线程之后的值，
+  不能证明 consumer 当时读到完整 res）；racе 又命中了。设备仍存活(uptime ~590)。
+- 下轮：①给 hyb32 的 consumer 在 wait_for_wchan(!select) 后加一点延迟 / 或多次重试；
+  ②或从 arm32 编译器重建 hyb32；③剩下 fake_lock5..8 可继续试。
+
+### A724（round 4，2026-01-01 ~12:30）★★★★ 修 0x10（n98h）+ detached 启动：preflight 通过，卡在 parent-leg/helper
+
+- 新补丁 ionstack_n98h.so = n98g + 29 处 MOVN low16 0x5610→0x5620（即 ASHMEM_MISC_FOPS 从
+  ashmem_misc 改成真正 fops 槽）。证据：postgate-fops-arith target=ffffff800ae95620（fops 槽）；
+  writer-restore 后 ashmem_probe 仍 fd=3（不再被写坏 minor）。
+- 观察：writer-restore 会在 preflight 之前把 fops 还原为 original（同一流程内）；因此 preflight 后
+  fops 已不是 fake，后面不能再依赖 hijack。
+- detach 启动方式（重要）：不能用 `timeout 60 adb shell '.../launcher'` —— 60s 到期会把
+  adb shell 会话杀了，父进程（wrapper sh）跟着死，target ppid 变 1 → 那两次 park(60s) 都超时。
+  改为 `nohup setsid /data/local/tmp/gl/launch_catcher7.sh < /dev/null > /dev/null 2>&1 &`，
+  父进程保持存活（20943）、target 20945 由它 fork。
+- 本轮（slide=0x130000，holder base=ffffffc0bfc08000, fake_fops=...8180）流程：
+  prearm ok=1 → gate-accepted → probe=8 ok=1 → writer-restore ok=1 → preflight ok=1
+  → stage-a59-parent-leg-enter (read=-1 wake=00 phase=1 advisory=1)
+  → park(want=2) 60s 超时 → parent-leg-allowed ok=0 → parent-leg-getresuid ids=2000/2000/2000
+  → park(want=4) 60s 超时 → park-latency iters=0 → target 睡在 futex_wait_queue_me，
+    helper 子进程 20946 是 Z(zombie)。
+- ⇒ 卡点转移到：helper 子进程为什么死亡 / 谁该把 shared state 设成 2、4（parent-trigger-allowed / fork-allowed）。
+- 本轮还确认：slide 泄漏刚开机时会噪声（头两次 0x130000 vs 0x5c0000），多跑几次后稳定 0x130000。
+- ashmem 仍正常（walk: fd=3, ioctl 0x7704=0），catcher 20945 futex 睡眠、设备活。
+
+### A725（round 5，2026-01-01 ~12:35）卡点定位到 helper 的 prearm 校验（prearm-fail v=11）
+- 读 /data/local/tmp/gl/a59-entry.log（a59_phase_mark 写的相位日志）看到 helper 的轨迹：
+    phase=helper-forked pid=20946 ppid=20945 v=0
+    phase=preflight-state pid=20946 ppid=20945 v=11
+    phase=preflight-mask  pid=20946 ppid=20945 v=32767 (=0x7fff，15 位全 1)
+    phase=prearm-fail     pid=20946 ppid=20945 v=11   （11 是固定错误码）
+  之后 helper 退出成 Z(zombie)；target 的 park(want=2 parent-trigger-allowed) 因此永远等不到。
+- 反汇编对应：helper 分支在 fork(0x418c4) 子进程走 0x41b40：
+    先 a54_wait_task_quiescent(...) （读 task+0x58 state=1, +0x80 on_cpu=0, +0xa8 on_rq=0 连续 3 次）
+    然后 0x4200c 打 "preflight-state"（值 = (w20>2?10:0) | (w8!=0?1:0) ⇒ 11）
+    0x421ec 打 "preflight-mask"（w19 位掩码 = 0x7fff，全 1）
+    0x42440..0x424b0 是一串比较（含 a55_root_cred_invariants / a55_record_is_shell_normal 等），
+    任意不符 → 0x42ee8: w20=#0xb; phase_mark("prearm-fail") → helper 退出。
+- 结论：helper 在 preflight 之后的多项校验里有一项不通过（mask 全 1 不代表全过——
+  可能是“失败位图”而非“通过位图”），不再推进到设置 shared state=2/4。
+- 下一步：找出 0x42440-0x424b0 这些比较具体哪个失败（可用变体 payload 打印或
+  逐项对照：a55_root_cred_invariants 需要 cred 的 uid/euid/...=2000、record 等）。
+
+### A726（round 6，2026-01-01 ~12:45）★★★★★ n98i（NOP 8 处 prearm-fail 分支）→ taskwork 路由跑起来，曾出现 subjective uid=0
+
+- 新补丁 ionstack_n98i.so = n98h + 把 8 处跳向 0x42ee8(prearm-fail) 的分支打 NOP
+  （0x42458/42468/42474/42480/4248c/42498 的 b.ne，0x424ac/424b4 的 cbz）。md5 27702cbac3165f8d02707a644d16267f。
+- 新 boot：slide=0x130000（4 次 kaslr64k 一致），holder base=ffffffc0e1570000 fake_fops=...180；
+  prep 第一次（fake_lock）→ consumer timeout（挂死）；改用 fake_lock3 → ret=0 select_ret=154；
+  final（parent=0xffffff800ae95618, fake_lock2）→ ret=0 select_ret=153。
+- detached（nohup setsid）catcher n98i：preflight ok=1 → helper 过（a59-entry.log 见
+  preflight-mask=0x7fff→tail-backup→helper-trigger-allowed/done→taskwork-raw→override-mask=14591→
+  fork-allowed-stored=4→helper-scratch-restore→helper-complete）→ parent-wait-done=1 →
+  **stage-a59-parent-trigger syscall=getresuid ids=0/0/0 ok=1**
+  → stage-a59-override-proof subjective_uid=0 objective_uid=2000
+  → fork-gate → child-parts → child-trigger ids=0/0/0 uid=0 euid=0
+  → service-proof（service_pid=21543 but exact_pid=0 task_struct_preserved=0 parent_bound=0 comm_sh=0 → 未成服务）
+  → cleanup-tcnt-normalize → chain2（revert-creds,defex-zero）→ parent-revert-proof（uid 回 2000）
+  → parent-normal-trigger ids=2000/2000/2000 → scratch-restore ok=1 → 日志止。无 stage-a59-result。
+- 进程 21539/21541/21543 均退出；ps 无 uid=0 的 sh/a59 服务留下（uid0 是瞬时的 subject 态，未持久）。
+- 结论：任务串起了 taskwork 凭据覆盖（subjective uid=0），但“native setexec shell root”服务没成
+  （service-proof 一堆 0），chain2 把 cred 又 revert 回 2000，随后 scratch-restore 完就结束、没有 result 行。
+- 下一步：看 service-proof 的 exact_pid/task_struct_preserved/parent_bound 为什么全 0（服务侧要求），
+  以及为何 scratch-restore 后无 stage-a59-result（可能 exit 或在那之后还有步骤）。
+
+### A727（round 7，2026-01-01 ~12:55）service-proof（setexec-shell-root 服务）分析
+- 定位 stage-a59-service-proof 打印点 0x455ec；其前 0x45130-0x455ec 是校验逻辑：
+  读 /proc 字段（strtoull）、校验路径/名字（strlen、字符集）、与多个期望值比较（sid/expected_shell 等）。
+- 日志值：stage-a59-service-proof pid=21539 service_pid=21543 exact_pid=0 preexec_starttime=33587
+  task_struct_preserved=0 service_task=0000000000000000 real_parent=0000000000000000
+  parent=0000000000000000 target_task=ffffffc1c37fadc0 parent_bound=0 comm_sh=0 sid=0。
+  → “service”（子 21543 的 task/相关字段）几乎全 0，说明这个 setexec shell root 服务没建立。
+- 之后：cleanup-tcnt-normalize → chain2（revert-creds,defex-zero）→ 回到 uid 2000 →
+  parent-normal-trigger ids=2000 → scratch-restore=1 → 日志止（无 stage-a59-result）。
+- 推测：n98i 是“强过”了 helper 的不变量检查（NOP 掉 prearm-fail）才往下走的；
+  service 相关校验失败可能是后续步骤的前提（expected shell sid / 服务 task 等）/ 或需要
+  A55/A59 的 abstract socket 服务配合（CENV 里的 IONSTACK_A55_ABSTRACT_NAME=smg986u1.g49）。
+- 下一步：① 看 child-trigger 之后到 service-proof 之间做了什么（子进程 21543 本应变成什么“服务”）；
+  ② 注意 a59_server.so / a55_root_client 在参考流程里是真实存在的 helper —— 我们只提供了路径，
+     没有真正运行对应 server/client（IONSTACK_A55_EXPECT_SERVICE_PID / A55 socket 等）。
+
+### A728（round 8，2026-01-01 ~13:05）parent-pre-result v=11 后应打 stage-a59-result 却没出现
+- 反汇编 0x438e0：`csinc x1, x8(#0xb), xzr, ne`（w23≠0 → v=11，否则 1）→ phase_mark("parent-pre-result")；
+  之后 0x43914 `a55_report_writer_terminal(x20, w23, ...)`（实现=printf+fflush，会返回）；
+  再 0x439c0 printf 格式串 0x207de = "stage-a59-result pid=%d ok=%d route=%s ..."（563字节），随后 fflush。
+  0x439cc `tbnz w23,#0 → 0x3e944`。
+- 但 catcher12.log 停在 stage-a59-scratch-restore，未出现 writer-terminal/result 两行 ⇒
+  代码在 0x438e0~0x439c0 之间没走到/崩了（或 v=11 代表 w23≠0 的失败分支）。
+- 观察：pre-result 的 v=11 与 prearm-fail 的 v=11 同为 0xb 常量。w23 是许多校验的与值。
+- 下一步：查 w23 的构成（哪些检查置 0），以及为什么 report/result printf 没落地。
+
+### A729（round 9，2026-01-01 ~13:15）w23（最终成败位）的构成
+- 0x4367c: `cset w23, eq` ← 条件 = (x27==4 && [sp,6360]==[sp,6952])，x27=configfs_read_once(4B) 的返回值
+  → 0x436b4 起打 phase/printf（含 w23），0x437fc 起 `and w23, w9, w8` 被多组
+  configfs_read_once/write_once（4字节写读回）校验连乘；
+  → 0x437fc 以后 w23 还要过 (0x43784: `tst w9,#0xfd00`→w9、[sp,472]/[sp,464] 非0、w19、w20 等) 的 AND。
+- 结论：w23==0 只要任一 read/write 4字节验证不匹配就成立（我们的 run里 w23==0 是 pre-result v=11 的来源；
+  同一数值也用于 prearm-fail 的 v=11 常量，容易混淆）。
+- 未解：具体哪个 4B 验证不匹配 → 需要运行时值；本轮无 tombstone / 无 result 行，进程静默退出。
+- 设备仍在本 boot（catcher 21539 已退出），后续重试需重走：reboot→kaslr64k(多跑)→holder→
+  prep(fake_lock 失败就用 fake_lock3..8)→final(fake_lock2/..)→detached catcher n98i。
+
+### A730（round 10，2026-01-01 ~13:25）n98j（w23 强制=1）就绪；本 boot 劫持又没落地
+- n98j = n98i + 两处写 w23 改 `mov w23,#1`：0x4367c (cset w23,eq) 与 0x437fc (and w23,w9,w8)
+  → 0x4367c/437fc 均改为 0x52800037。md5 d17d03a0ca97c5c2f31671e5d39805b0。
+- 新 boot：kaslr64k 4 次一致 slide=0xe0000；holder base=ffffffc145010000 fake_fops=...010180；
+  prep（lock1）ret=0 select_ret=142（total 143，-1）；final（lock2）ret=0（142）→ catcher（n98j，
+  detached，catcher13.log）：probe=-1 EINVAL（install-window-miss ×3）。
+  改 final 用 lock3：ret=0 select_ret=143（= total 全量）→ catcher 又 probe=-1 EINVAL。
+- 结论：本 boot 两次 stage-b 的 rb_erase 都没落地（和 round3 一样 flaky）；n98j 的 w23=1 路径
+  还没执行到（要等 probe=8 的那一轮）。
+- 附：成功轮（r6）select_ret=total-1；本轮 lock1 也是 total-1 → select_ret 不是成功判据。
+
+### A731（round 11，2026-01-01 ~13:40）网络检索：同族 4.19 SM8250 已成功路线（GOT-W29）
+- 来源：github zzzxxxxxxxxxx/GhostLock-GOT-W29（华为 MatePad Pro 11, SM8250, 4.19.157-perf+）。
+  真机 A 路线（simple-root）成功：uid=0 但 SELinux 仍 u:r:shell:s0；有 root broker @gl_su / PTY shell。
+- 它的路线（与我们 a59 taskwork 不同）：
+  1) perf_event_open 采样得 current：PERF_SAMPLE_REGS_INTR 取 __schedule 里 x27=sp_el0（task_struct 指针）。
+  2) 用独立 /proc/sys/kernel/random/uuid 的 ctl_table 做 arbitrary read（写 .data→目标），读 task 的 comm/cred 字段。
+  3) “leaf-zero”写（rb_erase Case 1 无子形态：pc=target-8, right=0, left=0 → *(target)=0，无副作用）
+     清零 live cred 的 uid/gid → 调 setresuid(0,0,0) 走 prepare_creds/commit_creds 得合法 private root cred（保留 shell SID）。
+  4) broker 常驻；每次写用独立 waiter，detach child 永久 park（防 exit-time walk）。
+- 其写原语几何：sock_setsockopt(SOL_IP, MCAST_BLOCK_SOURCE) 投递 fake waiter（buf+0x60 → E-0x1b0），
+  不用 pselect/select；每次 attempt 用独立全零槽（empty_zero_page+n*0x20），切勿同槽复用。
+- 对我们的启示：
+  · 我们的 a59 taskwork 路线还没走通（w23=0）；GOT-W29 的简化路线或是备选：
+    需要 perf current 泄漏 + uuid ctl 读 + leaf-zero 写 cred->uid。
+  · hyb32 的 argv2(tree_right)=0 即可做 leaf-zero（树形与 GOT-W29 表格一致），可写 cred->uid 等 8 字节为 0。
+
+### A732（round 11 续）n98j 实跑：流程与 n98i 完全一致，w23 patch 未改变路径
+- 新 boot（slide=0xe0000）：holder base=ffffffc13d180000 fake_fops=...180；
+  prep(lock1) ret=0 select_ret=148；final(lock2) ret=0 select_ret=148；
+  detached catcher n98j（launch_catcher10 / catcher14.log）：
+    probe=8 ok=1 → preflight snap=1 → … → parent-trigger ids=0/0/0 →
+    override-proof subjective_uid=0 → child-trigger uid=0 → service-proof（全0）→
+    cleanup-tcnt-normalize → chain2 → revert → parent-normal-trigger 2000 → scratch-restore ok=1
+  → 日志 37 行结束（无 writer-terminal / stage-a59-result），a59-entry.log 停在 parent-pre-result v=11。
+- 与 n98i 的结果一模一样 → 我在 0x4367c/0x437fc 改的 w23 很可能不在本路径（或之后代码仍走向此处）。
+- 网络检索（本轮新增）见 A731：GOT-W29（SM8250/4.19.157）已真机 root，路线=perf 泄露 current →
+  uuid ctl_table 读 → leaf-zero 清零 cred uid → setresuid(0,0,0)+commit_creds → broker @gl_su。
+  若 a59 路线再卡，可考虑移植此 simple-root 路线（需 perf current 值与 uuid ctl_table 偏移）。
+
+### A733（round 12，2026-01-01 ~14:00）scratch-restore 之后的代码本应输出 result；实际断在此处
+- scratch-restore printf 引用点有两个：0x400c8 与 0x4a5b4（串全串 vaddr 0x15dc5）。
+  0x4a5b4 后代码（0x4a5f0 printf → fflush → a59_phase_mark(0x12c54, w19=0) →
+  cbnz w19,4ab80；若 w19==0 → w20=0x1f → b 0x42f48）。
+  0x42f48 处即 `a59_phase_mark("...", w20)` → a55_report_writer_terminal(...) → 再到 printf
+  stage-a59-result（0x439c0）链。
+  ⇒ 正常来说 scratch-restore 之后应立刻出 writer-terminal + stage-a59-result 两行；
+   而后 a59-entry.log 还应多一条 phase_mark(0x12c54)。
+- 实测：catcher14.log 止于 scratch-restore；a59-entry.log 止于 parent-pre-result（更早的
+  0x438f4 那条）→ 说明在 scratch-restore printf 之后、phase_mark 之前就没了。
+  （进程已不在。无 tombstone。设备活。）
+- 推论：payload 在 scratch-restore 之后走到某个静默退出/崩溃点（可能是 w19!=0 分支跳到 4ab80，
+  或 0x4a604 的 phase mark 之后某步挂掉）。下一步看 0x4ab80 分支与 0x4a5b4 这条是否真被执行。
+
+### A734（round 13，2026-01-01 ~14:10）scratch-restore 之后 = 按设计 _exit(0)
+- 上轮假设的 w19==0 分支不成立：scratch-restore printf 的 qwords 参数正是 w19=21(0x15)≠0
+  → `cbnz w19, 0x4ab80`。
+- 0x4ab80 段：把若干字段存回 x28 共享结构，写 [x28+0x18]=1、[x28+0xc]=w23、[x28+0x10]=0(w23?)、
+  [x28]=0xd(13)，然后 `b 0x4aef8`。
+- 0x4aef8: `bl a59_phase_mark("helper-complete")` → `mov w0,wzr` → `bl _exit@plt`。
+  ⇒ **流程按设计 exit(0) 结束，不打 stage-a59-result、不更新 a59-entry 的最后一条**。
+  （难怪日志停在 scratch-restore —— 不是崩溃，是正常终止。）
+- 结论不变：整条 taskwork 路由跑完、subjective/child uid=0 出现过，但 service-proof 全 0 →
+  chain2 把 cred 还原成 2000 → scratch-restore → exit。
+- 真正缺口仍是 service-proof 那一步（“taskwork-native-setexec-shell-root” 的服务没建立）。
+
+### A735（round 14，2026-01-01 ~14:25）GOT-W29 源码到手 + 本机对应偏移已定（simple-root 备选路线）
+- clone: /tmp/gw29（github zzzxxxxxxxxxx/GhostLock-GOT-W29, 242MB, src 在 exploit/ghostlock-source/src）。
+  关键文件 slide.c（slide_run_simple_root@923）、perf.c（perf_leak_task@273）、target.h（偏移）。
+- 本机(4.19.113 N981U)对应偏移（从 vmlinux.elf + syms 取得）：
+  · __schedule = 0xffffff800997bccc；+0x48 (0xffffff800997bd14) 有 `mrs x27, sp_el0`，x26=x27；
+    ⇒ perf PERF_SAMPLE_REGS_INTR 的 reg slot 27 = current task_struct（与 GOT-W29 同法）。
+  · task cred=0x7f8, real_cred=0x7f0, comm=0x800（payload dry 输出）；cred.uid offset=4。
+  · /proc/sys/kernel/random/uuid 的 ctl_table entry = 0xffffff800accd9d0（procname 重定位
+    =0xffffff800a210e28 → "uuid"）；其 .data 字段在 entry+8 = 0xffffff800accd9d8（初始 NULL）。
+    同表 boot_id entry=0xffffff800accd990 (procname 0xffffff800a210e20)。
+    解析方法：vmlinux .rela.dyn（offset 0x363223f, size 0x3458b8, 24B/项）里 r_offset 落在 random_table
+    (0xffffff800accd890) 范围内的重定位。
+- 移植 simple-root 需要的步骤（待下轮实现）：
+  1) perf 采样得 current（ip 在 __schedule 内 → regs[27]）。
+  2) 用 configfs_write 原语（fake fops hijack 后）写 uuid entry .data 字段=target，
+     cat /proc/sys/kernel/random/uuid 返回 [target,target+16) → 读 task->comm 验证、读 task->cred。
+  3) leaf-zero 写（hyb32 argv2=0, argv1=target-8 → *(target)=0）清 cred uid/gid
+     （或 configfs_write 直接写 0）→ 调 setresuid(0,0,0) 走 commit_creds → uid=0（保留 shell SID）。
+
+### A736（round 15，2026-01-01 ~13:05）perf 取 current task 成功（leaktask）
+- 写了 /tmp/leaktask.c（aarch64 静态）：perf_event_open(PERF_COUNT_SW_CPU_CLOCK, period=100000,
+  sample_type=IP|TID|CALLCHAIN|REGS_INTR, sample_regs_intr=(1<<33)-1, exclude_user=1)；
+  工作负载：competitor 线程 sched_yield + 主线程 yield+nanosleep(1us) ×20000。
+  解析 sample：ip、stid、跳过 CALLCHAIN（nr）、REGS_INTR abi 后取 slot 27（x27）。
+  过滤：stid==mytid 且 ip∈[__schedule+0x48, __schedule+0x1d48)。
+- 设备实测（boot slide=0xe0000，uptime 709s 同 boot）：
+    [lt] nsamp=447 in_sched=12 wins=8 ncand=1
+    cand ffffffc0992f5b80 cnt=8   → BEST 同值
+  ⇒ 唯一的 current task_struct 候选 ffffffc0992f5b80（8 票）。
+- 下一步（simple-root 组装）：
+  · configfs 写/读原语（fake fops 劫持后）：ASHMEM_NAME_PREFIX_LEN=0（本机），
+    CFG_BIN_BUFFER_OFF=104, CFG_BIN_BUFFER_SIZE_OFF=112, CFG_CB_MAX_SIZE_OFF=116,
+    CFG_PAGE_OFF=16, CFG_NEEDS_READ_FILL_OFF=96（HYJ offset.h；payload 的 probe 已证明有效）。
+  · 写 uuid ctl .data (0xffffff800accd9d8+slide) = A → cat /proc/sys/kernel/random/uuid 读 [A,A+16)
+    → 读 task+0x800 comm 校验、读 task+0x7f8 cred。
+  · 写 0 到 cred+4 (uid/gid 8B) → setresuid(0,0,0) → 检查 uid。
+
+### A737（round 17，2026-01-01 ~13:15–14:00）崩溃根因：perf 采样窗越界 → 伪 task 指针 → 写/读 panic
+- 之前两次 kernel panic（boot 18c60d01、1994dd78）都发生在 sproot 的 read8 阶段。定位过程：
+  · 原窗口 SCHED_WIN_[START=0x48, END=0x1d48) 超出 __schedule 实际范围。
+    vmlinux: __schedule=0xffffff800997bccc，schedule()=0xffffff800997ca14 →
+    __schedule 大小只有 0xd48（约 3400 字节）。
+  · 缩到 [0x48,0x980) 或 [0x48,0xd48) 后 in_sched=0（1000+ 样本里没有一条落在 __schedule 内）→
+    用静态 __schedule 地址过滤根本不对。
+- ipdiag（打印样本 IP 直方图）发现：本线程样本 566/1177 落在 0xffffff800998a5e8（文件里该处为 0，
+  属于 Samsung hyperdrive 运行期代码区，_end_hyperdrive=0xffffff8009989904）。
+  这些样本的 x27 稳定为同一个值（每次运行不同）→ 那才是 current task_struct。
+  0x998a580 样本 x27=0。
+- 结论：不能按静态 __schedule 地址窗过滤；改用「任意 abi 样本，对 x27 做众数投票」。
+  实测（slide 0x0 boot）：nsamp=786，cand ffffffc0ac8dbd00 cnt=380（次高 57）→ 候选很稳。
+- 另外：本轮把 sproot 的 perf 候选逻辑改成 x27 投票后，不再 panic（因为 cfg_write 没成功，
+  没去读伪地址）。之前误用伪候选（来自 [0x980,0x1d48) 的越界样本）写到 .data 后读 uuid → 内核 fault → panic。
+
+### A738（round 17）sproot 实跑：open 成功但 pwrite EINVAL = hijack 未落地
+- 新 boot（boot_id 5529ef20，slide 0x0）：
+  holder hold-ready base=ffffffc01e470000 fake_fops=...470180 fake_lock=...4704d0 fake_lock2=...475180
+  prep（parent 0xffffff800ad65928, lock1）select_ret=149；final（parent 0xffffff800ad65618, lock2）149。
+- sproot（改 x27 众数投票后）：
+  [sp] cand ffffffc0ac8dbd00 cnt=380 → task=ffffffc0ac8dbd00
+  [sp] ashmem /dev/ashmem5529ef20-… fd=4 errno=0
+  [rd] write slot ffffff800accd9d8 <- ffffffc0ac8dc500
+  [sp] pwrite ret=-1 errno=22  → cfg_write ret=-2 → read comm fail
+- errno=22 来自 vfs_write：file->f_op->write == NULL（ashmem_fops 无 write）。
+  ⇒ 这轮 open 拿到的是原版 ashmem_fops → stage-b 的 rb_erase 写没落地。
+  与 a59 的 probe=-1 errno=22（install-window-miss）完全同一语义。
+- 重试 lock3/lock4/lock5（final）：consumer ret=0，select_ret=150/151，但 sproot 仍 pwrite EINVAL →
+  本 boot stage-b 5 次都没落地（和 round10/11 的坏 boot 一样）。
+- 下一步：重启换 boot 再试（新 boot 首轮成功率高），或继续用 lock6..8。
+  sproot 现在流程：perf x27 投票→open→cfg_write(uuid .data=task+0x800)→读 uuid 取 16B→
+  比对 comm（"sproot_xyz"）→读 cred→写 cred+4=0→setresuid(0,0,0)。
+
+### A739（round 17）关键可用偏移/事实（续）
+- 样本热 IP（slide=0 运行态）：0xffffff800998a5e8，其 x27 = current；0x998a580 x27=0（不取）。
+- 用 x27 众数投票（不过滤 IP）：majority 候选稳定（380 票/786 样本）。
+- sproot 打开 /dev/ashmem<boot_id> 成功（fd），但 /dev/ashmem 直开仍 EACCES(SELinux)；
+  命名节点 open 成功只在 hudson/boot 里 region 存在时（本轮有，open_errno=0）。
+- errno=19 ENODEV 情形只在此前「劫持后 owner 可疑」时出现过；本轮是 EINVAL(errno=22)。
+
+### A740（round 17 续）多次换 boot 重试：stage-b 一直没落地 + 一次地址打错导致的 panic
+- boot 29b732d9（slide 0xc0000，3/4 一致）：do_chain 全流程：
+  holder base=ffffffc053f58000 fake_fops=...f58180 lock1=...f584d0 lock2=...f5d180；
+  prep（select_ret=157）与 final（157）完成（但脚本 sleep 5 太早，sp兽草 rroot 提前跑了一次 EINVAL）；
+  等完成后重跑 sproot：cand ffffffc0deeb4c40 (390票)、open fd=4 成功、pwrite 仍 errno=22 → 仍未落地。
+  再试 lock3 时我把地址写错（0xffffffc053f5580，应为 0xffffffc053f5d580）→ 内核 panic 重启。
+  教训：lockN = base + 0x4d0/0x5180/0x5380/0x5580/0x5780/0x5980/0x5b80/0x5d80，写前核对分隔。
+- 新 boot ebca89ac（slide 0x1b0000）：do_chain（已修：等 "stage complete" 再下一步）：
+  holder base=ffffffc0b3168000 fake_fops=...16 8180; prep → 「[hybrid32] ERROR consumer timeout」，
+  final 时设备掉线（重启）→ 新 boot 21b4afde（uptime 40）。
+- 现状小结：sproot 的「x27 众数投票 + 读 comm」路线逻辑已就位，只等一次 stage-b 落地的 boot。
+  stage-b 落地率低（近期多次均未落地），可能需重启多试或换用其它锁位。
+
+### A741（round 18）连续多 boot 重试 stage-b：约 15 次全部未落地
+- boot 21b4afde（slide 0x100000，sproot 已 x27 投票）：do_chain 的 prep/final 后 sproot pwrite EINVAL；
+  再用 lock3..8（base 0xffffffc02c180000 → lock3=…c185380，已核对 0x8000 进制）各试 1 次，
+  每次 sproot probe 都 EINVAL（task 票数 200-300 稳定）→ 本 boot 8 次 stage-b 全未落地。
+- 重启 → boot ac6e960e：do_chain → sproot EINVAL。
+- chain_loop（自动：reboot → do_chain → 看 sproot.log 是否 comm8/SPROOT LEGAL ROOT）跑了 3 轮：
+  · attempt1（slide 0x0，base=ffffffc0de7b8000）：PREP/FINAL 完成，sproot 步无输出（adb 60s 超时）。
+  · attempt2（slide 0x1e0000，base=ffffffc0b8170000）：sproot nsamp=784, wins=374,
+    cand ffffffc0b0e69e80 cnt=306；ashmem fd=4 errno=0；然后在 [rd] write slot 之前就无输出
+    （设备失联 → 循环重启）。
+  · attempt3（slide 0x30000，base=ffffffc1a3328000，task ffffffc0e099bd00 cnt=229）：
+    sproot pwrite 仍 -1 errno=22。
+- 观察：自 round12 成功之后，连续 ~15 次 stage-b 都没有落地（成功概率异常低），需要重新审视
+  hyb32 stage-b 落地条件（可能与 holder 页/内存状态相关），或回头检查 prep 是否真在 fops+0x310 写了值。
+
+### A742（round 19）chain_loop 4 轮 boot 重试：3 次失联 + 1 次 EINVAL；出现「write slot 后 hang」新形态
+- 后台 chain_loop（reboot → do_chain → 查 sproot.log 是否 comm8/SPROOT LEGAL ROOT）跑 4 轮：
+  · attempt1 slide=0x50000（holder base=ffffffc18f570000）：PREP/FINAL 完成，
+    sproot 打印 nsamp=629 后失联（连 cand 都没出来）。
+  · attempt2 slide=0x170000（base=ffffffc127400000）：sproot 走到
+    task=ffffffc040b34c40 / ashmem fd=4 / [rd] write slot ffffff800ae3d9d8 <- ffffffc040b35440，
+    然后设备失联 → 卡/崩在 cfg_write 内（set_blob 的 ioctl 或 pwrite）。
+  · attempt3 slide=0x130000：sproot 打印 nsamp=550,cand…cnt=198 后失联。
+  · attempt4 slide=0x10000：sproot pwrite 仍 -1 errno=22 → read comm fail。
+- 新线索：attempt2 的形态（过了 open、走到 cfg_write 才挂）与「hijack 已落地」一致
+  （落地后 pwrite 进 configfs_write_bin_file，可能卡在 buffer->mutex；不落地则立刻 EINVAL）。
+  下轮可做：sproot 里把 cfg_write 拆成 "只有 set_blob(ioctl) 不打 pwrite" 与 "只 pwrite" 两步，
+  用日志定位是 ioctl 还是 pwrite 卡住；或照 a59 首步 configfs_write_once(fake_fops+0,zero,8) 先做。
+- 另：attempt1/3 的失联点在 perf_leak_task 返回前后（nsamp/cand 打印之后），疑与 perf 收尾
+  （munmap/close）或候选输出有关；也可能纯粹是本 boot 不稳。
+
+### A743（round 19）源码复核（HYJ smg781w_hybrid_exp32.c）确认的语义
+- hyb32 的判据只有 consumer ret=0（sched_setattr 成功）——并不代表写落地。
+- writer_verified 是「select 返回后三组 fd_set 与输入 memcmp 相等」，我们一直=0（与落地无关）。
+- select_ret = __newselect 返回值；input 两组 words 由 tree_parent_color/tree_right/task/fake_lock 等
+  拼成（read_words={1,0,0,task,lock}，write_words={prio,0,0,0,0}，except_words={0,0,parent,right,0}）。
+- HYJ attempt68 runner 的「落地」判据是 a59 catcher 的
+  stage-a59-writer-restore ... probe=8 owner=8 refcnt=8 fops=8 ok=1（即 configfs 写在 hijack 后返回 8），
+  以及随后 a59 的 preflight。说明「写落地」只在 catcher 实测里被观察。
+
+### A744（round 20，2026-01-01 ~14:58–15:10）★ 关键突破：ASHMEM_NAME_PREFIX_LEN=11（不是 0）——修正后写原语可用！
+- 证据：ashmem_open 里 `memcpy(area+0x110, "dev/ashmem", 0xb)`（0xffffff8008f49a74）；ashmem_ioctl 里
+  `add x27,x19,#0x110` + `mov w21,#0xb` → SET_NAME 的名称区在 asma+0x110，且 prefix 占 11 字节。
+  ⇒ 通过 ASHMEM_SET_NAME 写 blob 时，blob[i] 落到 area 偏移 11+i。
+  所以 configfs 字段偏移要减 11：CFG_BIN_BUFFER_OFF 104→93、CFG_BIN_BUFFER_SIZE_OFF 112→101、
+  CFG_CB_MAX_SIZE_OFF 116→105（HYJ util.c 正是 put64(blob, CFG_... - ASHMEM_NAME_PREFIX_LEN)）。
+- 旧记录 A736 写「本机 ASHMEM_NAME_PREFIX_LEN=0」是错的；此前 hijack 落地时 pwrite 崩就是
+  因为字段全错位 11 字节（bin_buffer/size 读到垃圾）。
+- 改 sproot.c blob 偏移 93/101/105 后实测（loop3）：
+  · attempt1（slide 0x50000，holder base ffffffc10d2c8000）：
+    owner-zero probe pwrite ret=8；write slot → pwrite 8；uuid read raw=7370726f6f745f78
+    → comm8=785f746f6f727073 == "sproot_xy" ✓；读 cred → ffffffc031a24700。
+    停在 `[cw] set_blob begin target=ffffffc031a24704 len=8` → 设备重启（panic）。
+  · attempt2（slide 0x60000）：未落地（pwrite -1 EINVAL）。
+  · attempt3（slide 0x1b0000，base ffffffc1d6160000）：同样落地，pwrite=8，
+    comm ✓，cred=ffffffc031732a00；输出止于 uuid read，随后设备重启。
+- 结论：simple-root 链路已通到「拿到 current task_struct → 读 cred」；
+  遗留：写 cred+4（uid/gid）后/在 setresuid 处内核 panic。
+- 另：反汇编 __arm64_sys_getuid 验证 cred 偏移：task+0x7f8=cred（ldr x8,[sp_el0,#2040]）、
+  cred+4=uid、cred+8=gid、cred+20=euid、cred+28=fsuid —— 与 HYJ CRED_UID_OFF=4 一致。
+- 下一轮：在 cred 写与 setresuid 之间加日志（已加 "cred write ok, calling setresuid" 行），
+  确认到底哪一步 panic；考虑改法：只写 uid（4字节）不写 gid；或写完直接 fork child 看 uid；
+  或改用 GOT-W29 的做法（写完 cred 直接 setresuid 而不读回）。
+
+### A745（round 21，2026-01-01 ~15:15–15:32）loop4：落地两次但仍在 cred 阶段 panic
+- 新增日志：cfg_write(cred+4) 成功后打 "cred write ok; now uid=%d euid=%d" 与 "calling setresuid"。
+- chain_loop（3 轮）：
+  · attempt1 slide=0x180000（base ffffffc0aa318000）：落地（owner-zero probe pwrite=8、write slot pwrite=8、
+    uuid 读 comm=7370726f6f745f78）；随后在「清 slot」pwrite 之后输出中断（未见 [sp] cred 行）→ 又挂了。
+  · attempt2 slide=0x40000：EINVAL（未落地）。
+  · attempt3 slide=0x90000：sproot 打印 nsamp=471 后设备 offline（offline 至今）。
+- 观察：落地→成功写→读 uuid 都 OK，但每次跑到「cred 相关步骤」附近就 panic；新加的
+  "cred write ok; now uid=..." 一行一直没机会打印出来 → 说明 panic 发生在写 cred+4 的过程中
+  （set_blob ioctl 或 pwrite），而不是 setresuid 之后。
+- 仍待查：为何写 cred+4 会在 set_blob/pwrite 中炸。可能方向：
+  · cred 记忆页是否 read-only/被特殊映射（kdp?）— 但 pwrite 走 copy_from_user 到 bin_buffer 直接写；
+  · 也许 cred 指针本身有问题（读 uuid 得到的是对的吗？comm 是对的是同一 task 的 cred 字段）。
+  · 考虑换法：不写 uid，而是把 cred 指针换成 init_cred（或 GOT-W29 的 leaf-zero 直写法）。
+
+### A746（round 24，2026-01-01 ~16:00–16:10）KDP_CRED 阻断 cred 写入；参考项目结论 + 下一步
+- HYJ 源码注释（fops.c:7665-7681）：HYJ1 开 CONFIG_UH_RKP + CONFIG_KDP_CRED，
+  "Committed task credentials are converted to hypervisor-protected read-only objects"；
+  其 attempt 41 live-cred 写后立即 reset → cred-writeonly route 标 fail-closed。
+- HYJ ROOT-PROOF：HYJ1 真机上确实拿到临时 uid=0（Attempt 68 派生 service，shell domain），
+  走的是 a59 的 override 路线（override_creds(new) 改 task->cred 指向新 cred），
+  不是直接改 cred 字段。
+- 我们实测：
+  · loop5 attempt3（slide 0x20000）landed → 读 cred ✓ → 执行 swap task->cred=init_cred
+    → 设备重启（panic）。loop7 attempt1（slide 0xe0000）同样：landed、读 cred、
+    swap 写 task->cred 开始 → 设备掉线（崩溃）。
+  ⇒ 直接写 cred（cred+4）和直接写 task->cred(0x7f8) 都会触发 kernel panic（KDP/RKP）。
+  ⇒ 合法路线应像 a59 那样从 kernel 内部函数（override_creds）改 cred 指针；
+    我们早前 a59 流程确实观察到 subjective_uid=0（然后 service-proof 失败才 revert）。
+- GOT-W29 TECHNICAL 关键信息（参考项目）：
+  · pselect/select 是它明确排除的载体（fd_set 位图被 zero_fd_set 清，w7 落 res_in[0] 差一格）；
+    它用 setsockopt(SOL_IP, MCAST_BLOCK_SOURCE, group_source_req 0x108) 投递，
+    __arm64_sys_setsockopt 对 level!=SOL_SOCKET 直接 blr ops->setsockopt，
+    do_ip_setsockopt 拷贝深度 0x210。
+  · 每次 attempt 用独立 empty_zero_page+n*0x20 槽（128 槽，全零，不复用）。
+  · 真机推荐 --fake-lock-window（栈内私有 fake lock）、--probe-cycle；--attempts 1（失败就重启）。
+  · 成功率：--bench 8 六轮一次成功；~250 attempt 只 3 次 oops（~1%）。
+- 本轮 loop6 三次全 EINVAL（0x130000/0xd0000/0x60000）；loop7 attempt1 landed 后又在 swap 处崩。
+  loop7 还有 attempt2-4 在跑。
+- 下一步选项：A) 移植 GOT-W29 的 setsockopt 写原语（改善“落地”概率）；
+  B) 回到 a59 的 override 路线补完 service-proof（HYJ1 已验证它能给 uid=0）。
+
+### A747（round 25，2026-01-01 ~16:05–16:22）诊断：写 task->cred 原值 OK，换成 init_cred 才崩
+- loop7（4 轮）attempt4（slide 0x150000, base ffffffc0bbc90000）落地，跑的是带 same-write diag 的新 sproot：
+  · diag: cred ptr readback=ffffffc031149b00（=当前 cred）
+  · diag: write credptr same ret=0  ← 往 task+0x7f8 写回**原值**成功（pwrite=8）
+  · diag same-write done
+  · swap task->cred -> init_cred ffffff800a6350d0 → set_blob begin → 之后设备失联（重启）。
+  ⇒ task_struct 可写、写 cred 指针字段本身没问题；
+  ⇒ 崩是「值换成 init_cred 之后」——很可能 init_cred 的 security(user_ns 等) 与当前 task 不兼容，
+     （SELinux 取 cred->security → sid 不符/NULL 之类 → oops；这个 kernel panic_on_oops=1 就重启）。
+- 之前 loop5 attempt3 / loop7 attempt1 的 swap 崩也是这个原因（当时没细日志）。
+- 对应 a59 的做法：他们不是指向 init_cred，而是 override_creds(new_cred) ——new_cred 是从
+  合法的 cred 复制/派生（source=pid1_cred 的 snapshot：sid=pid1 sid 等 invariants 都满足）。
+- 下一步：自制一份 cred 副本（拷贝当前 cred 的 security/user_ns 等，只把 uid/gid 改 0），
+  存到我们可控的 writable kernel 页（holder 页），再把 task->cred 指向它。
+  注意 KDP_CRED 保护的是「已提交 cred 的对象页」，我们新副本放普通页应该可写。
+
+### A748（round 26，2026-01-01 ~16:20–16:35）cfg_read 通路验证 + cred 副本作「no scratch found」
+- sproot v3 改动：
+  · 把 fake_fops+0x10（原 read=0，target-right 形状）写为 configfs_read_file
+    （image 0xffffff8008396054 + slide）→ 之后 fd 上 pread 走 configfs_read_file；
+  · 用 blob 字段 page(16-11=5)、needs_read_fill(96-11=85=0)、bin_buffer(93)、size(101) 做
+    pread 任意读（绕过 /proc uuid；避免 proc_do_uuid 在 byte8==0 时回写 16 字节到 cred 触发 KDP）。
+  · 读 cred 的 0xc0 字节（12×16B）→ 构造副本（uid..fsgid=0、securebits=0、caps 填
+    0x3fffffffff、usage=0x40000000）→ 在 holder 页找全零块 → 写入副本 → task->cred=副本。
+- loop8 attempt2（slide 0x40000, base ffffffc0bc628000）落地：
+  · 一路 pwrite=8；之后走到 "[sp] no scratch found"（rc=1）→ 说明前面的 cfg_read 读 cred 循环已通过
+    （否则会打 "cred bytes read fail"）。
+  · 无全零 16B 块：holder 页区域（base+0x2000..0x1dc00，步长 0x400）都不全零（uuid 读检查）。
+  · 因 adb 输出被 tail -25 截断，cred 读到的 uid/sec/meta 等值没看到。
+- loop8 attempt1（slide 0x170000）：prep 阶段设备 offline（未成）。
+- 下一步（d）：改 scratch 搜索：
+  · 用 cfg_read（已装 read fop）读候选区并 dump 若干 qword，找出页内真正空白区；
+  · 或者试 base 附近更小步长的空闲区（避开 fake_fops +0x180、lock +0x4d0/0x5180、
+    w0 0x13a0、task 0x2380、binwrite 0x2180 等已知对象）；
+  · 也可考虑先测：把副本写到候选处后读回验证，再换 task->cred。
+
+### A749（round 27，2026-01-01 ~16:35–17:00）cred 副本已写入 holder 页 + swap 已发起；do_chain 脚本事故
+- loop9 attempt1（slide 0x130000，base ffffffc0ef100000，落地；slide 采样 2:2 分歧但仍选中正确值）：
+  · 新 cfg_read 扫描：在 base+0x5f00 找到全零 16B 块（scan 命中 0x5f00）；
+  · 16 字节×12 次 pwrite = cred 副本写入成功 → "[sp] cred copy written at ffffffc0ef105f00"；
+  · 接着 "[cw] set_blob begin target=ffffffc0e486d438 len=8"（task+0x7f8 的 swap）后
+    do_chain 脚本报语法错误，输出中断（结果未知）。
+- do_chain 语法错误根因：之前用 python 模板改脚本时把 '\r' 写成了真 CR；且循环正在跑时改脚本，
+  attempt2 读到半截文件报 line 28 syntax error。已用 heredoc 重写整个 do_chain.sh（bash -n 通过），
+  并把 slide 采样改为 6 次多数投票（SLIDE=… votes=N），开机后再 sleep 10 再采样。
+- loop9 attempt3/4：EINVAL（未落地）。
+- loop10（16:53:33 起，用修好的 do_chain）：attempt1 EINVAL；attempt2 16:58:15 起进行中。
+- 下一步（e）：等 loop10 一次 landed，观察 "swap to copy ret=0" → "after copy swap uid=0"
+  是否打印（决定 cred 副本方案是否成）。
+
+### A750（round 28，2026-01-01 ~17:00–17:15）loop10 四轮全未成：3×EINVAL + 1 次 perf 后崩
+- loop10（用好 do_chain，slide 6 样本多数票）:
+  · a1 slide=0x150000 → EINVAL
+  · a2 slide=0x190000 → EINVAL
+  · a3 slide=0x80000 → EINVAL
+  · a4 slide=0xa0000 → sproot 正常出候选（cand ffffffc12c168000 cnt=509），
+    之后设备 offline（崩溃/重启）——还没到 ashmem 行。
+- 结论：仍没等到「landed + 修好脚本」的组合来验证 cred 副本 swap。
+- 设备已恢复（uptime 49），loop10 已退出。
+
+### A751（round 29，2026-01-01 ~17:13–17:25）loop11：两次中崩、仍未 landed
+- loop11（17:13:37 起）：
+  · a1 slide=0xd0000（6票一致）：holder ready，PREP done，FINAL 时设备 offline（崩）。
+  · a2 slide=0x120000：prep/final done，sproot perf 正常出候选（cand ffffffc18e7feac0 cnt=371），
+    但未打印 [sp] task= 就失联/重启。
+  · a3 slide=0x60000：17:23:36 起，进行中。
+- 观察：崩溃变得频繁（不在 landed 时也崩），怀疑与多次尝试后设备状态有关；仍是「每 attempt 重启」
+  的节奏。
+
+### A752（round 30，2026-01-01 ~17:24–17:35）loop11 四轮收尾：2 次 FINAL 崩 + 1 EINVAL + 1 perf 后崩
+- a1 (0xd0000)：PREP ok → FINAL 时 offline（崩）
+- a2 (0x120000)：prep/final ok → sproot perf 出候选后崩（无 task= 行）
+- a3 (0x60000)：落地检测 EINVAL
+- a4 (0x100000)：PREP ok → FINAL 时 offline（崩）
+- 没等到 landed。开始 loop12。
+
+### A753（round 31，2026-01-01 ~17:35–17:45）loop12 a1 落地：cred 副本写入成功，swap 后又崩
+- loop12 a1（slide 0xb0000, base ffffffc042a00000）：prep/final done → sproot 落地（读 cred ✓）
+  → 扫描到 0x5f00 空白 → 12×16B pwrite → [sp] cred copy written at ffffffc042a05f00
+  → 随后设备失联（loop 进 attempt2 17:38:45）。没看到 "swap to copy ret=" 日志。
+- 同 loop7 a4（swap->init_cred 崩）类似：换成 cred 副本（copy 了当前 cred 0xc0 字节、ids=0、caps full、
+  usage=0x40000000）后仍在 swap 处崩。
+- 待查疑点：
+  · 是否 cfg_write(task+0x7f8, …) 的 pwrite 之后（syscall 返回/下次 syscall 用新 cred）才崩；
+  · 或"是否命中 KDP_CRED 校验"（cred 指针必须指向受保护 cred？）；
+  · 或崩溃与操作无关、是「hijack 驻留」期间随机发生（别的进程用 ashmem→fake fops 触发）。
+- loop12 attempt2 于 17:38:45 起；继续等 landed 复现验证。
+
+### A754（round 32，2026-01-01 ~17:40–17:55）loop12：a3/a4 也落地；cred 副本读取值确认；swap 后崩
+- loop12 结果：a1 落地→副本写入→swap 后崩；a2 EINVAL；a3 落地→副本写完→崩；a4 落地→
+  副本写到第 12 块时崩（最后一个 chunk 中途）。
+- 从设备 sproot.log（a4）确认：
+  · [sp] cred copy read: uid=2000 gid=2000 sec=ffffffc0317e6340 meta=ffffffc0141c2f40
+  · scan off=5f00/5f80/4f00/3f00/2f00/1f00/f00/800 全为零 → 空白区很多
+  · scratch=ffffffc09f36df00 → [sp] cred copy written at ffffffc09f36df00
+  · 之后（swap cfg_write）崩。
+- 已改 do_chain：不再 rm sproot.log（保留现场供事后读）。
+- 观察：a4 在“写副本”途中就崩（未到 swap）→ 说明并非 swap 专属；崩溃时机随机（多发生在
+  hijack 后一段时间/多次写之后），怀疑与 fake fops 驻留期间其它进程使用 ashmem 有关。
+
+### A755（round 33，2026-01-01 ~18:00–18:15）IDLE 测试：landed 后空闲 55s 不崩 → 崩与后续操作有关
+- loop13（SPROOT_IDLE=1 诊断）：a1 open ashmem 失败（/dev/ashmem<bootid> ENODEV errno=19；
+  /dev/ashmem EACCES errno=13）→ 退出；附 prep 日志出现过 "consumed=0 writer_verified=1" 新形态。
+  a2 EINVAL。a3 FINAL 时设备掉线（崩）。
+  a4（slide 0xc0000, base ffffffc0de7d8000）**landed**：owner-zero probe ret=0 →
+  SPROOT_IDLE 心跳出 "idle alive 0..10"（≈55s，60s 的 adb timeout 截断最后两行）→ **未崩**。
+- 结论：hijack 落地后自身并不马上崩（≥55s 稳定）；之前“landed 后一会儿就崩”是和我们随后的
+  大量 cfg_write（set_blob ioctl×110 每次）/cfg_read 操作相关（数量大：读 cred 12 次 + 扫描 8 次
+  + 写副本 12 次 + swap，前后 ~40 次 cfg 操作）。
+- 另：a1 的 open 失败（both path fail）值得注意：可能 /dev/ashmem<bootid> 的命名 region 需存在
+  （此前多数成功 boots fd=4）。留待后续。
+- 下一步可做：landed 后按步（少操作）测试——比如只做一次 cfg_write 就 idle，看阈值/触发点在哪。
+
+### A756（round 33 续）复用 landed 状态直接重跑 sproot：崩在 swap pwrite 之后
+- IDLE 测试后设备仍 landed（同 boot，holder base ffffffc0de7d8000，FF ffffffc0de7d8180，slide 0xc0000），
+  直接重跑 `./sproot 0xc0000 run 0xffffffc0de7d8180`：
+  · 正常 perf → open → probe → comm/cred 读 → 读 cred 副本 → 写副本
+    `[sp] cred copy written at ffffffc0de7ddf00` ✓
+  · 然后 swap: `[cw] set_blob begin target=ffffffc04f676378 len=8` → `set_blob ok, pwrite begin`
+    → 设备掉线（panic）。
+  ⇒ **写 task->cred 换成别值（init_cred 或 copy）→ 崩；写回原值（loop7 a4 diag）= 安全**。
+    说明：崩不是“写字段”本身，而是“换值之后”（下一次 syscall 用新 cred / 或 KDP 校验触发）。
+- 现在设备已重启（uptime 43），state 全丢。
+- 下轮方向：
+  · 试“换 cred 后不做任何 syscall 就停下”（理论上做不到，syscall 返回本身会用到 cred）——可在
+    pwrite 返回后立刻用 raw 汇编 ret？不现实；
+  · 或者像 a59 那样由 kernel 内部函数做（override_creds(new)）；或把新 cred 放到 KDP-allowed 的
+    cred_jar 新对象（比如 promise：先 prepare_creds 分配一个新 cred，再改它）；
+  · 另一条：回到 a59 的 taskwork 路线（它曾到达 subjective_uid=0）。
+
+### A757（round 34，2026-01-01 ~18:15–18:35）按 a59 顺序给 sproot 加 defex-zero + getresuid（v4）
+- 从 HYJ 注释读到的关键 a59 顺序（fops.c:70-95）：
+  1) task_work 先删目标的 DEFEX 记录（task_defex_zero_creds）；
+  2) override_creds(pid1 的已保护 cred)；
+  3) 目标返回时**不做任何 syscall**，等 helper 验证（cred 是受保护 root、DEFEX 槽已空）；
+  4) 然后一次 raw getresuid 让 DEFEX 自己重建 PROOT 记录；之后才 fork/exec。
+  → 说明我们“换 cred 后第一个 syscall 就崩”很可能就是 DEFEX 记录与新 cred 不一致造成的。
+- 找到本机 creds_fast_hash = 0xffffff800b469260（image；HYJ 是 0xffffff800b348260+他们的 base）。
+  defex record：slot = creds_fast_hash + tgid*8 → pointer → 16 字节
+  { flags u16, tcnt u16, uid u32, fsuid u32, egid u32 }（HYJ a55_read_defex_record 的字段布局）。
+- sproot v4 改动（/tmp/sproot.c）：
+  · 新增 cfg_rd()（cfg 任意读，用已装的 configfs_read_file）；
+  · swap 前：读 creds_fast_hash 的 pid 槽 → 记录 → 打印 → 写 16 字节零（defex-zero）；
+  · 然后 g_quiet_after=1 做 swap（pwrite 后不打印），随即 **第一条 syscall = raw getresuid**，
+    之后才打 "swap ret=getresuid ret=… ruid=…"。
+- loop14 结果：a1（旧 v3 落地）又崩在 swap；a2/a3/a4 EINVAL（v4 未得机会）。
+- 启动 loop15 继续等 landed 验证 v4。
+
+### A758（round 35，2026-01-01 ~18:36–19:00）v4 实测：defex-zero 成功但 swap 仍崩 → 改为用 pid1 的合法 cred
+- loop15：a1/a2/a3 EINVAL；a4 落地，sproot v4 走到：
+  · defex rec slot=ffffff800b4d2aa8 ptr=ffffffc1bafb0c00
+  · defex rec flags=65537 tcnt=1 uid=2000 fsuid=2000 egid=2000
+  · [cw] set_blob begin target=ffffffc1bafb0c00 len=16 → pwrite 16 → [sp] defex record zero ret=0
+  · 然后 swap（target=task+0x7f8）→ set_blob ok, pwrite begin → 设备掉线（崩）。
+- ⇒ defex 记录清零没救；崩仍在“换 cred 指针”那一步（pwrite 返回/其后 syscall）。
+- 新判断：a59 注释说 override_creds 用的是 **PID 1 的 live protected credential**
+  （不是自造副本）→ 说明 KDP_CRED 要求 cred 指针指向受保护的合法 cred 对象；
+  我们 page 里的副本不符 → 崩。
+- sproot v5：走 task list（init_task+0x540 遍历，pid@+0x640）找 pid1 的 task → 读其 cred @+0x7f8 →
+  仍做 defex-zero → swap 到 **pid1_cred**（若没找到退回 scratch）→ 立即 raw getresuid。
+- loop16 已启动验证 v5。
+
+### A759（round 36–37，2026-01-01 ~19:00–19:16）v5（swap 到 pid1 的合法 cred）也崩；改 v6 父改子
+- loop16 a1（slide 0x90000）落地，sproot v5 走到：
+  · defex record zero ret=0
+  · [sp] pid1 task=ffffffc0103e8000 cred=ffffffc0318ad900
+  · swap: [cw] set_blob begin target=ffffffc13bca5438 (task+0x7f8) → set_blob ok, pwrite begin → 崩。
+  ⇒ **换成 PID1 的合法（KDP 已保护）cred 照样崩**：问题不在“cred 对象是否受保护/是否合法”，
+    而是“把自己这个 task 的 cred 指针换掉”这个动作本身：
+    pwrite 之后（syscall 返回路径 / 立即的 getresuid syscall）就 double fault 了。
+- 于是 v6：**父进程改子进程的 task->cred**。子进程 fork 后阻塞在 pipe read（用户态等），
+  父进程：task list 找子的 task（pid 比对）→ 清零子 defex 记录（creds_fast_hash + child_pid*8）
+  → cfg_write(child_task+0x7f8 = pid1_cred) → write pipe 唤醒子 → 子调 raw getresuid 打印 uid。
+  父进程自己的 cred 不变（继续正常 syscall）。
+- loop16：a2/a3/a4 全 EINVAL（v6 无 landed 机会）。
+- loop17 已启动。
+
+### A760（round 37，2026-01-01 ~19:20–19:40）★ 查到根因（网络资料）：RKP security_integrity_current 会在每个 LSM hook 前检查 cred
+- 资料：
+  · 三星 RKP 深度剖析（七）sechub.in/view/2279128：
+    - 内核要改 cred 时走 prepare_ro_creds → uh_call(RKP_KDP_X46)，EL2 里 rkp_assign_creds：
+      校验 bp_cred_va==curr_cred_va && bp_task_va==curr_task_va，不匹配 → rkp_policy_violation；
+      然后 copy 到 RO cred 并写 use_cnt 等。
+    - cred 结构多出：use_cnt 指针、bp_task(0xb0)、bp_pgd(0xb8)；task_security_struct 里有 bp_cred。
+  · Galaxy's Meltdown (vngkv123, SVE-2020-18610) 的 “Samsung Galaxy's kernel mitigations”：
+    - `security_integrity_current()` 被 call_int_hook/call_void_hook 包在每个 LSM hook 前，
+      检查：cred/security 是否在 RKP-RO 区、bp_cred==cred、bp_task==task、bp_pgd==mm->pgd、
+      nsproxy mnt_ns 一致性等；不符 → panic("RKP CRED PROTECTION VIOLATION")。
+    - DFI/RKP 把 init_cred、cred/security、ptmx_fops 等都放进 RO 区；想改只能经 rkp 的 uh_call，
+      且当前所有 rkp 函数都做完整性检查。
+- 结论（解释我们所有崩溃）：只要 task->cred 被换成“非 RKP-RO 区 / 回指针不符”的对象
+  （init_cred / page 里的副本 / pid1 的 cred），下一个 LSM hook 触发 security_integrity_current
+  就 panic。⇒ **直接改 cred 指针这条路在三星 RKP 下根本走不通**。
+- 唯一被证明可行的路子：让内核自己调 override_creds/commit_creds/copy_creds
+  （prepare_ro_creds→uh_call 生成合法 RO cred，bp_task=current）——即 a59 的 task_work 路线
+  （他们用 task_work + gadget 调 ovl_override_creds(pid1 的 live protected cred) 得到 subjective_uid=0）。
+- 下一步：回到 a59 那条（有现成 n98e payload：已能跑到 subjective_uid=0），把它的 service-proof 缺口补上；
+  不再在“直接写 cred 指针”上耗。
+
+### A761（round 38，2026-01-01 ~19:25–19:45）回 a59 主线：取回 catcher12.log（probe=8 那次）service-proof 细节
+- 已停 loop17（chain_loop killed）；设备在（uptime 42）。
+- 设备文件仍在：/data/local/tmp/smg781w_a68_server/a59_server.so、/data/local/tmp/gl/ionstack_n98i.so。
+- 产生 catcher12.log 的启动脚本 = /tmp/launch_catcher8.sh（ionstack_n98i.so，holder base ffffffc0e1570000，
+  slide 0x130000，FAKE_FOPS 0xffffffc0e1570180）。
+- catcher12.log 关键段：
+  · override-proof: subjective_uid=0 objective_uid=2000 kdp_protected=1 old_cred=ffffffc0314b2c00
+    new_cred=ffffffc0318cc500 pid1_cred=ffffffc0318ccd00 source_cred=…8ccd00 owner_task=ffffffc1c37fadc0
+    sid=77 metadata_usecount=4 defex_root=1 defex_flags=1 defex_tcnt=1 defex_ids=1/1/1 task_work_clean=1 ok=1
+  · fork-gate: cred=ffffffc0318cc500 real_cred=ffffffc0314b2c00 old…=1
+  · child-parts: child=ffffffc008110000 child_sid=77 old_sid=2111 pid1_sid=77
+    rec_flags=1 rec_tcnt=1 rec_ids=1/1/1 exe=/system/bin/sh bound=1 shaped=1 slots=1
+  · child-trigger: ids=0/0/0 cred=ffffffc0318cc100 real_cred=…c100 owner_task=ffffffc008110000
+    cred_eq_real=1 uid=0 euid=0 kdp_protected=1 … self_identity_published=1 starttime=33587
+    ppid=21539 real_parent=ffffffc1c37fadc0 parent=…fadc0 target_task=…fadc0 parent_bound=1 ok=1
+  · service-proof: service_pid=21543 exact_pid=0 preexec_starttime=33587 task_struct_preserved=0
+    service_task=0 real_parent=0 parent=0 parent_bound=0 comm_sh=0 sid=0 expected_shell_sid=2111
+    cred=0 real_cred=0 cred_eq_real=1 uid=0 euid=0 kdp_protected=0 owner_task=0 task=0 defex_flags=0
+    defex_tcnt=0 defex_ids=0/0/0 socket_roundtrip=0 sensitive_env_absent=0 first_exec=/system/bin/sh
+    second_exec=/system/bin/sh trusted_exec_marker=0 exec_pid_preserved=0 pdeathsig=0 service_sid=0
+    service_pgid=0 detached=0 dumpable=0 fd_sanitized=0 listening_sockets=0 steady_open_fds=4
+    abstract=smg986u1.g49 auth_uid=2000 pathname_socket=0 map_shared_readiness=0 ok=0
+  ⇒ override + child-trigger 都成功（uid=0），卡在“把 uid=0 的子进程变成服务”这一步
+    （exec → shell → preload a59_server → 抽象 socket → 认证…全为 0）。
+- 下一轮从这条 service-proof 继续。
+
+### A762（round 39，2026-01-01 ~19:45–20:00）a59 service-proof 相关：IONSTACK_A59_TRUSTED_EXEC_CHAIN
+- 在 ionstack_n98i.so 里找到内嵌脚本串：
+  `export IONSTACK_A59_TRUSTED_EXEC_CHAIN=system_sh_to_system_sh_v1; export LD_PRELOAD="$IONSTACK_A59_SERVER_SO_PATH"; exec /system/bin/sh`
+  ⇒ 服务启动的 exec 链要求 env 值 = system_sh_to_system_sh_v1。
+- launch_catcher8.sh 并没有设 IONSTACK_A59_TRUSTED_EXEC_CHAIN（24个 IONSTACK_ 变量里无它）——它应该由 payload 在
+  exec 前自己 export。
+- service-proof 的 trusted_exec_marker=0 ⇒ 该 exec 链/环境没被 proof 识别到。
+- n98i 里 service-proof 输出格式：first_exec=/system/bin/sh second_exec=/system/bin/sh trusted_exec_marker=%d
+  exec_pid_preserved=%d pdeathsig=%d service_sid=%d service_pgid=%d detached=%d dumpable=%d fd_sanitized=%d
+  listening_sockets=%d steady_open_fds=4 abstract=%s auth_uid=2000 pathname_socket=0 map_shared_readiness=0
+- 未竟：payload 在 child-trigger 之后到 service-proof 之间无日志行；需要看 n98e 反汇编的这段流程
+  （child 用 exec 把自身换成 /system/bin/sh + preload a59_server → socket → 认证）究竟是哪一步没做/失败。
+- 本轮上下文很紧，先记录到此。
+
+### A763（round 40，2026-01-01 ~20:00–20:15）child-trigger 之后父进程 = 等待 service-proof；服务由子进程自己 exec 起
+- n98e 反汇编：0x48554 打印 child-trigger 后，0x48680 `bl a59_wait_for_service_proof`（0x583bc），
+  0x487d8 `bl a55_root_cred_invariants`（0x56b3c）——父进程在等子进程把服务建起来。
+- 内嵌 exec 链串（IONSTACK_A59_TRUSTED_EXEC_CHAIN=system_sh_to_system_sh_v1; export LD_PRELOAD=$IONSTACK_A59_SERVER_SO_PATH; exec /system/bin/sh）位于
+  vaddr 0xc072，尚未找到其 xref（adrp/add 低12位搜不到 0x72）。
+- 待做：找到执行该 exec 链的子进程代码 & 为什么 service-proof 全 0（trusted_exec_marker=0 等）。
+- 本轮上下文很紧，记录到此。
+
+### A764（round 41，2026-01-01 ~20:15–20:30）★★★ 找到 service-proof 恒 0 的根因：a59_server.so 推错了版本（glibc vs bionic）
+- 设备上 /data/local/tmp/smg781w_a68_server/a59_server.so = 71840 字节、md5 23bd61f7e2af4d3223e968a56f726675
+  → ELF NEEDED: libc.so.6、ld-linux-aarch64.so.1（**glibc** 编译，非 Android）。
+  实测 LD_PRELOAD：`CANNOT LINK EXECUTABLE "/system/bin/sh": library "libc.so.6" not found` →
+  a59 的 exec 链（export IONSTACK_A59_TRUSTED_EXEC_CHAIN=...; export LD_PRELOAD=$IONSTACK_A59_SERVER_SO_PATH; exec /system/bin/sh）
+  在这里必然 fail → 服务永远起不来 → service-proof 全 0（trusted_exec_marker=0 …）。
+- HYJ 原始 artifact /tmp/HYJ/artifacts/attempt68/a59_server.so = 29208 字节、md5 1a0375cb26a9c42c2f3c42f08620b2c0，
+  NEEDED libdl.so / libc.so（**bionic**，安卓可载）。
+- 已把正确 bionic 版推回设备（md5 1a0375...，chmod 444）；LD_PRELOAD 重测：
+  `timeout 3 env LD_PRELOAD=...a59_server.so /system/bin/sh -c "echo preload_ok"` → rc=124（超时，无 linker 报错）
+  ⇒ 正确版能加载（构造函数阻塞在等连接）。
+- ⇒ 下一轮：新 boot 走 hyb32 落地 + 跑 a59 catcher（用 launch_catcher8 的 env 模板，按新 boot 改 base/fake 地址），
+  期望 service-proof 能过。
+
+### A765（round 42，2026-01-01 ~19:30–19:40）修好 server 后用 do_a59.sh 重跑 a59：两次都先卡在“未落地”
+- 写 /tmp/do_a59.sh：boot → kaslr64k×6 多数 → holder → hyb32 prep/final → 按 hold-ready 生成
+  launch_catcher15.sh（从 launch_catcher8 模板替换 KASLR_BASE/EXPECT_FAKE_FOPS/FOPS_FAKE_LOCK/LOCK2/PAGE_BASE，
+  输出 catcher15.log）→ detach 跑 → tail 日志。
+- 第 1 次：SLIDE=0x160000，holder base ffffffc18abd8000；prep/final OK；catcher: install-window-miss ×3
+  （probe=-1 errno=22），a59-post-gate-probe ok=0 → **hijack 未落地**。
+- 第 2 次：SLIDE=0x90000，base ffffffc0a0558000；同样 probe=-1 errno=22（未落地）。
+- 已起后台 /tmp/a59_loop.sh（最多 4 轮：reboot → do_a59 → 查 catcher15.log 里 service-proof ok=1）。
+- 待下轮看 a59_loop_run.log。
+
+### A766（round 43，2026-01-01 ~19:39–19:45）★★★ 成功：a59 路线拿到 uid-0（service-proof ok=1）
+- 换成正确 bionic a59_server.so 后，a59_loop attempt2 一次通过：
+  · stage-a59-child-trigger … uid=0 euid=0 … ok=1
+  · stage-a59-service-proof … exact_pid=1 task_struct_preserved=1 … **ok=1**（首见）
+  · stage-a59-result pid=21065 ok=1 route=taskwork-native-setexec-shell-root service_pid=21067
+    attempts=1 service_ready=1 parent_reverted=1 defex_normal=1 scratch_restored=1
+    setexec_procattr=1 trusted_sh_execs=2 preload_server=1
+  · stage-a59-supervisor-ready … supervisor=1 uid=2000 …（supervisor=21065）
+- 设备侧验证：
+  · /proc/21067/status → Name: sh, **Uid: 0 0 0 0**, Gid: 0 0 0 0；PPid=21065；comm=sh
+  · /proc/net/unix: `… @smg986u1.g49`（抽象 socket listener 在）
+- ✓ 目标完成：KASLR 泄漏 → page holder → hybrid rb_erase 写 ashmem_misc.fops →
+  catcher taskwork route → uid-0 service（@smg986u1.g49）。
