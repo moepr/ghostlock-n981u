@@ -1,6 +1,6 @@
 #!/bin/bash
 DIR=$(cd "$(dirname "$0")" && pwd)
-D=192.168.31.142:5555
+D=<dev>:5555
 ADB="timeout 12 adb -s $D"
 sleep 10
 samples=""

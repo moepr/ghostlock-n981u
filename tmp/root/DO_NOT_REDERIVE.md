@@ -3540,7 +3540,7 @@ Step2  G12_CLEAN1=1 G12_R1_PC_REL=0x2c4d990 G12_R1_RIGHT_REL=0x2ba5dc8 ⇒ 期�
 
 ### 设备确认离线（不是 IP 变了）
 ```
-全网段扫 5555：只有 <host>（本机）与 192.168.31.135（禁止触碰）开放
+全网段扫 5555：只有 <host>（本机）与 <lan-ip>（禁止触碰）开放
 ip neigh: <device> → INCOMPLETE（不在线）
 ⇒ 必须现场断电重启
 ```

@@ -1,6 +1,6 @@
 #!/bin/bash
 # 判据 B 端到端：A 自检 → B 起 fake cred 载体 → C 一次进程写 cred+real_cred → 看 [ids]
-ADB="adb -s 192.168.31.142:5555"; BIN=/tmp/glf.d6      # 37e8f764
+ADB="adb -s <dev>:5555"; BIN=/tmp/glf.d6      # 37e8f764
 waitdev(){ for t in $(seq 1 40); do timeout 8 $ADB connect >/dev/null 2>&1
   U=$(timeout 8 $ADB shell 'cut -d. -f1 /proc/uptime' 2>/dev/null|tr -d '\r')
   [ -n "$U" ] && [ "$U" -gt 40 ] 2>/dev/null && { echo "[dev] up=${U}s"; return 0; }; sleep 8; done; return 1; }

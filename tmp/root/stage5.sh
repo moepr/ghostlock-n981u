@@ -2,9 +2,9 @@
 # stage5：CLEAN1 时序 + 完全不喷涂（G12_SKIP_SPRAY）——判"干净悬垂"
 #   ALIVE  ⇒ 悬垂干净，之前的崩确实来自喷涂（可放心换 pselect）
 #   CRASH  ⇒ 悬垂是脏的（waiter 仍在真实锁树里），CLEAN1 时序本身不成立
-ADB="adb -s 192.168.31.142:5555"; BIN=${BIN:-/data/deepseek_harness_projects/dsh-go-repos/tmp/root/bin/glf.p27}
+ADB="adb -s <dev>:5555"; BIN=${BIN:-/data/deepseek_harness_projects/dsh-go-repos/tmp/root/bin/glf.p27}
 ENVS="G12_TEXT_BASE=0xffffff8008080000 G12_LEAK_VERIFY=1 G12_W_TIMEOUT_MS=3000 G12_W_TIMEOUT_ABS=1 G12_RQ_DELAY_MS=50 G12_CLEAN1=1 G12_SKIP_SPRAY=1 G12_TRIG_N=1 G12_PARK_FOREVER=1 G12_NO_EXIT=1 G12_MARK_SD=1"
-wait_up(){ for i in $(seq 1 60); do timeout 8 $ADB connect 192.168.31.142:5555 >/dev/null 2>&1
+wait_up(){ for i in $(seq 1 60); do timeout 8 $ADB connect <dev>:5555 >/dev/null 2>&1
   U=$(timeout 8 $ADB shell 'cut -d. -f1 /proc/uptime' 2>/dev/null|tr -d '\r'); [ -n "$U" ] && { echo "$U"; return 0; }; sleep 10; done; return 1; }
 U0=$(wait_up) || { echo "no device"; exit 0; }
 [ -f "$BIN" ] || { echo "BIN missing"; exit 1; }

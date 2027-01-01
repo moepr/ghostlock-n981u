@@ -1,5 +1,5 @@
 #!/bin/bash
-ADB="adb -s 192.168.31.142:5555"; BIN=/tmp/glf.e2
+ADB="adb -s <dev>:5555"; BIN=/tmp/glf.e2
 for t in $(seq 1 30); do timeout 8 $ADB connect >/dev/null 2>&1
   U=$(timeout 8 $ADB shell 'cut -d. -f1 /proc/uptime' 2>/dev/null|tr -d '\r')
   [ -n "$U" ] && [ "$U" -gt 40 ] 2>/dev/null && break; sleep 8; done

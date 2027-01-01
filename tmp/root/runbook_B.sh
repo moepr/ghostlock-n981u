@@ -1,6 +1,6 @@
 #!/bin/bash
 # 判据 B 全流程 runbook（设备回来后逐条跑）
-ADB="adb -s 192.168.31.142:5555"; BIN=/tmp/glf.d4      # 43190ccb (A246 自带 fake user_ns)
+ADB="adb -s <dev>:5555"; BIN=/tmp/glf.d4      # 43190ccb (A246 自带 fake user_ns)
 CH_PC=0x2c4d990          # boot_id 的 .data 槽 - 8
 CH_LOGGERS=0x2ba5dc8     # &loggers[0][0]
 step(){ echo; echo "=== $* ==="; }

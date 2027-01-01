@@ -1,13 +1,13 @@
 #!/bin/bash
 # A604: 设备掉线看门狗 —— 超过 THRESHOLD 秒没能探测到设备就推微信
-#   通知地址: http://192.168.31.12:10666/pushWechat?text={title}：{body}
+#   通知地址: http://<proxy>:10666/pushWechat?text={title}：{body}
 #   用法: bash tmp/root/watch_device.sh [阈值秒=600]
 #   日志: tmp/root/device_watch.log
 cd "$(dirname "$0")/../.." || exit 1
 THRESH=${1:-600}
-DEV=192.168.31.142
+DEV=<dev>
 PORT=5555
-PUSH=http://192.168.31.12:10666/pushWechat
+PUSH=http://<proxy>:10666/pushWechat
 LOG=tmp/root/device_watch.log
 STATE=tmp/root/.watch_state          # 记录: 上次在线时间 本轮是否已通知 上次通知时间
 

@@ -2,7 +2,7 @@
 # 一次开机内连跑 N 次 comm 身份测试（该配置落地也不崩 ⇒ 不受 churn 限制）
 # 用法: burst_comm.sh [N=6]
 cd "$(dirname "$0")/../.." || exit 1
-N=${1:-6}; DEV=192.168.31.142:5555; LOG=tmp/root/burst_comm.log
+N=${1:-6}; DEV=<dev>:5555; LOG=tmp/root/burst_comm.log
 E=$(grep -oP 'ENVS="\K[^"]+' tmp/root/stage7.sh | tr ' ' '\n' | grep -vE '^G12_(T2_DELAY|CREDHIJACK|OWNER_TASK|LM_WAITER|LAND_PROBE|LM_FAKE|CRED_REAL|CREDHACK|WRITE_VAL|TGT_REL)' | tr '\n' ' ')
 for i in $(seq 1 30); do adb connect $DEV >/dev/null 2>&1
   U=$(timeout 6 adb -s $DEV shell 'cut -d. -f1 /proc/uptime' 2>/dev/null|tr -d '\r')
@@ -29,4 +29,4 @@ for k in $(seq 1 $N); do
   if [ -n "$BAD" ]; then echo "  ★★★ GARBAGE-COMM: $BAD" | tee -a $LOG; break; fi
   timeout 10 adb -s $DEV shell 'killall -9 glfZ 2>/dev/null' >/dev/null 2>&1
 done
-ping -c1 -W2 192.168.31.142 >/dev/null 2>&1 && echo "  存活=yes" >> $LOG || echo "  存活=no" >> $LOG
+ping -c1 -W2 <dev> >/dev/null 2>&1 && echo "  存活=yes" >> $LOG || echo "  存活=no" >> $LOG
