@@ -14112,3 +14112,16 @@ synchronized(this):
   另 4 个 helper 被 .gitignore 当 external prerequisites（README 写明），谁 clone 都没有；
   它们在 release APK 里（lib/arm64-v8a/）。commit `09f6d18`，回复 comment 8310856256。
 - 文档同步：README 当前状态/下一步重写、NEXT_SESSION 顶部加快览。
+
+## A847（round 296）多轮重启可靠性测试（Magisk app 内置 exploit 方式）
+
+脚本：`tmp/root/artifacts/reboot_test.sh`（rounds 参数，默认 5）—— 每轮：reboot → mDNS 重连
+（端口每轮变，连不上就重新 `mdnsq.py` 取）→ 等 `oneclick start` 计数 +1 且尾部 `oneclick_end`
+→ 记耗时 → 查 ss/lspd/zygiskd → 用 `/system_ext/bin/su` 查 `/proc/<ss>/maps` 的 lsposed 与
+`/proc/<zygote64>/maps` 的 libzygisk → 查 bootreason（kernel_panic 则等 uptime>300 再进下一轮）。
+日志：`tmp/root/artifacts/reboot_test_*.log`。
+
+实测（进行中，2027-01-03 00:18 起）：
+- round 1: n=17，elapsed **406s（6:46）**，state `up=394.93 z=1133 ss=1546 lspd=31102 zd=32171
+  === done ss=1546 lspd=31102 zygiskd=32171 oneclick_end`，maps lsposed=3 libzygisk=3，bootreason=reboot,shell。
+- （后续轮次结果补在此处）

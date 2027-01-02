@@ -13,6 +13,7 @@
 | `tmp/root/target_c1q_419.h` | 本机（c1q）符号/结构偏移表（本机 `kernel.bin`+`relocs.txt` 验证） |
 | `tmp/root/qemukit_rebuild/` | 触发/写入原语的 C 源码（`gl12_c1q.c` 等） |
 | `tmp/root/a59/` | a59 路线：`a55_root_client`、`a59_server.so`、`ionstack_perf_target`、`smg781w_hybrid_exp32`、runner 脚本（README 有对应表） |
+| `tmp/root/artifacts/reboot_test.sh` | 多轮重启可靠性测试（reboot → oneclick_end → 验证 LSPosed） |
 | `WRITEUP.md` | 英文版技术说明（exploit 链 + userspace Magisk + payload/profile 怎么造） |
 
 > 内核镜像（`kernel.bin`/`vmlinux.elf`）、KP 原始日志（`kp/*.gz`）体积过大，未入库。

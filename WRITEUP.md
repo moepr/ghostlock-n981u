@@ -85,13 +85,18 @@ patches: `daemon.rs` drops the `/proc/self/exe must be in magisk tmpfs` check; `
 `use_memfd=false`; `module.rs` disables magisk bin injection (the PATH dir is not in the
 DEFEX whitelist). Binary sha256 `b7cff558…`.
 
-## 4. The PhantomSU app and how its payload / profile is made
+## 4. The exploit payload / profile (originally PhantomSU, now inside the Magisk app)
 
 **PhantomSU is only the exploit trigger** (the app that carries the GhostLock exploit and the
 `RUN_NOW` entry point). The root solution itself is the userspace Magisk above — KernelSU is
 not used.
 
-The fork is `moepr/PhantomSU` (release `v0.1-n981u`, APK attached). Inside:
+**Update (2027-01-03):** the exploit now lives inside the Magisk app (`moepr/Magisk` branch
+`n981u`): `N981uExploit.kt` reads the same profile, stages the payload + helpers + gl scripts
+to `/data/local/tmp/ghostlock-app` via Shizuku `newProcess`, then runs the payload command
+with `LD_PRELOAD`. The PhantomSU app is **no longer needed** (uninstalled on the device, and
+the one-click flow still succeeds on reboot). The PhantomSU fork `moepr/PhantomSU`
+(release `v0.1-n981u`) is kept as the reference build. Inside it:
 
 - **Profile** — `app/src/main/assets/kernel_profiles/4.19.113-27095354.conf`.
   A profile is just a set of numbers for *your* kernel: `task_struct` offsets, `cred` shape,
@@ -130,7 +135,9 @@ README.md                                this map (Chinese version: README.md)
 tmp/root/DO_NOT_REDERIVE.md              full evidence log A1–A844 (Chinese)
 tmp/root/NEXT_SESSION.md                 current status + next experiments
 tmp/root/target_c1q_419.h                N981U symbol/structure offsets
-tmp/root/a59/                            a59 route scripts + a55_root_client + a59_server.so
+tmp/root/a59/                            a59 route scripts + a55_root_client + a59_server.so +
+                                         ionstack_perf_target + smg781w_hybrid_exp32 (+ README)
+tmp/root/artifacts/reboot_test.sh        reboot → oneclick_end → verify (multi-round)
 tmp/root/artifacts/magisk_v31_nomemfd/   patched Magisk v31.1: patch, daemon.rs, module.rs, README
 tmp/root/artifacts/magisk_v3_nomemfd     patched magisk binary (sha256 b7cff558…)
 tmp/root/artifacts/n981u_lsposed/        13-step Zygisk+LSPosed flow (README, t9.sh, redo.sh,
@@ -138,6 +145,9 @@ tmp/root/artifacts/n981u_lsposed/        13-step Zygisk+LSPosed flow (README, t9
 tmp/root/artifacts/v32_redo.sh           redo.sh copy
 ```
 
-Status (2027-01-02): temporary root + Zygisk + LSPosed activation works on N981U (13-step
-manual flow, ~9 min after reboot). Work in progress: making the whole boot → root → Zygisk →
-LSPosed path one-click (adbkeep starts Shizuku → broadcast → Magisk app job → runAll).
+Status (2027-01-03): **one-click flow works** — reboot → ~6.5–7 min → LSPosed activated
+(adbkeep starts Shizuku → broadcast `N981U_ONECLICK` → Magisk app `N981uJobService` →
+`N981uAuto.runAll`: Shizuku → in-app exploit (`N981uExploit`) → a55su → t9 → redo →
+chcon → DEFEX symlink → policy → kill zygote64 → lspd → RegSerial → kill zygiskd64 →
+fork → kill system_server). PhantomSU uninstalled. Reboot reliability test:
+`tmp/root/artifacts/reboot_test.sh` (round 1: n=17, 406 s, lsposed×3 / libzygisk×3).
