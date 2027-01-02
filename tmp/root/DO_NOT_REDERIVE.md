@@ -14055,3 +14055,22 @@ synchronized(this):
 - 186 `/root/mk311/Magisk-31.1git`：`apk/.../ui/n981u/N981uAuto.kt`（am start、nsenter 软链、时序、boot_id 守卫、kill 守卫）、`N981uJobService.kt`（job 日志）
 - 产物：`tmp/root/artifacts/adbkeep_trigger4.apk`（md5 1d49074f…）、`magisk_n981u_v5.apk`（30.4MB）
 - LSPosed 管理器入口：通知「LSPosed 已加载」→ 点按打开；管理器包名 = com.android.shell（寄生）
+
+### 4) A845 追加：多次重启测试（round 294 续）
+| 轮 | 时间 | 结果 |
+|---|---|---|
+| reboot#7 | 21:45:24 | ✅ 成功（oneclick_end，LSPosed 已激活） |
+| reboot#8 | 21:55 | ✅ 成功 |
+| reboot#9 | 22:11:32 | ✅ 成功 |
+| reboot#10 | 22:18:25 | ❌ adbkeep 两线程同时过广播守卫 → 广播发两次 → JobScheduler 跑两次 runAll → redo 跑两次（第二次 `magiskpolicy: applet not found`）→ 第⑤步 su 写脚本失败 |
+| reboot#11 | 22:27:24 | ✅ 成功（修了 adbkeep `synchronized triggerOneClick` + runAll `AtomicBoolean running` 后） |
+| reboot#12 | 22:35:53 | ❌ exploit 自己 panic：`kernel_panic,null`（stage-a 阶段），adbkeep 正确 skip auto oneclick；22:45 uptime>300 后手动广播重试 → ✅ 成功 |
+| reboot#13 | 22:51:40 | ✅ 成功 |
+| reboot#14 | 22:58:41 | ✅ 成功 |
+| reboot#15 | 23:06:45 | ✅ 成功 |
+- 成功 8 次 / 失败 2 次；2 次失败原因：1 次广播竞态（已修），1 次 exploit 概率性 kernel panic（非流程 bug）。
+- 新增修复（A845 追加）：
+  - adbkeep `ProxyService.triggerOneClick` 加 `synchronized`（两线程并发触发时 check-and-set 原子）。
+  - `N981uAuto.runAll` 加 `AtomicBoolean running` 互斥（JobScheduler 重复投递时直接 skip，日志 `runAll already running -> skip`）。
+  - 产物：`adbkeep_trigger5.apk`（md5 7033a020…）、`magisk_n981u_v6.apk`。
+- 测试方法备忘：kill zygote 后 adb 端口会变 → 轮询脚本在 adb 失败时用 `mdnsq.py` 重新找端口再连；用 `grep -c "oneclick start"` 计数判断新一轮，不要用 `tail -1`（旧 oneclick_end 会误判）。

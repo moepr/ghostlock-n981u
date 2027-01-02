@@ -330,7 +330,7 @@ public class ProxyService extends Service {
     }
 
     /** 通知 Magisk 管理器执行一键 root（N981U_ONECLICK 导出广播接收器） */
-    void triggerOneClick() {
+    synchronized void triggerOneClick() {
         try {
             if (bootReason != null && bootReason.startsWith("kernel_panic")) {
                 Keeper.log("kernel_panic boot (" + bootReason + "), skip auto oneclick");
