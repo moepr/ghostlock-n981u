@@ -14128,4 +14128,8 @@ synchronized(this):
   `stage-a59-install-window-miss attempt=2/3 probe_errno=25` → `stage-a59-post-gate-probe attempts=1 probe=-1 probe_errno=25 ok=0`
   → `stage-a59-writer-restore ... ok=0 proved=0` → `stage-taskwork-writer-terminal ... state=fail-closed`；
   `a55su: root service not found`；bootreason=reboot,shell（**没有 kernel panic**）。属于 exploit 概率性失败。
-- round 3: 00:37:07 reboot，00:38:03 重连（端口 46773）…（结果待补）
+- round 3: **成功**，n=18，elapsed **417s（6:57）**，state `up=407.74 ... ss=1813 lspd=31289 zd=32321
+  === done ss=1813 lspd=31289 zygiskd=32321 oneclick_end`，maps lsposed=3。
+  脚本小 bug：此时 `pidof zygote64` 返回 5 个 pid（`1554 8164 8167 8169 8173`）→ `grep -c libzygisk
+  /proc/$ZY/maps` 拼成多路径 → 输出 `/proc/1554:0`（没测到）。下次改 `pidof zygote64 | awk '{print $1}'`。
+- round 4: 00:44:09 reboot …（结果待补）
