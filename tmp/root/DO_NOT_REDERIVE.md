@@ -14124,4 +14124,8 @@ synchronized(this):
 实测（进行中，2027-01-03 00:18 起）：
 - round 1: n=17，elapsed **406s（6:46）**，state `up=394.93 z=1133 ss=1546 lspd=31102 zd=32171
   === done ss=1546 lspd=31102 zygiskd=32171 oneclick_end`，maps lsposed=3 libzygisk=3，bootreason=reboot,shell。
-- （后续轮次结果补在此处）
+- round 2: **失败**，TIMEOUT 686s（n 仍 17，没进 oneclick）。adbkeep 00:26:42 发了广播（`n981u oneclick broadcast sent bootWall=1798907151040`），Job 00:26:54 起了 N981uJobService 但 0.1s 就 REL → exploit 跑了但 **gate 窗口 3 次都没打中**：
+  `stage-a59-install-window-miss attempt=2/3 probe_errno=25` → `stage-a59-post-gate-probe attempts=1 probe=-1 probe_errno=25 ok=0`
+  → `stage-a59-writer-restore ... ok=0 proved=0` → `stage-taskwork-writer-terminal ... state=fail-closed`；
+  `a55su: root service not found`；bootreason=reboot,shell（**没有 kernel panic**）。属于 exploit 概率性失败。
+- round 3: 00:37:07 reboot，00:38:03 重连（端口 46773）…（结果待补）
