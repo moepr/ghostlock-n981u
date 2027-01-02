@@ -13,16 +13,16 @@
 
 ---
 
-# 当前状态速览（2027-01-01 更新）
+# 当前状态速览（2027-01-01 更新，历史）
 
 - **临时 root 已成功**：a59 taskwork-native-setexec-shell-root → service-proof ok=1、
   service pid `Uid: 0 0 0 0`、socket `@smg986u1.g49`。
   复现：`tmp/root/a59/a59_loop.sh`（重启后重跑）；客户端 `a55_root_client`（设备上 `a55su <cmd>`）。
 - 关键坑：`a59_server.so` 必须是 bionic 版（glibc 版 LD_PRELOAD 失败 → service-proof 恒 0）。
 - 死路（勿重走）：直接写 `cred+4` / `task->cred` 被三星 RKP `security_integrity_current()` panic（A760）。
-- 进行中：KernelSU 类 root 管理器 → PhantomSU 路线（fork `moepr/PhantomSU`，构建机 构建，
-  N981U profile 偏移已改 3 处，APK 已装/Shizuku 已授权，正在嵌 N981U payload + 修 hash/stage）。
-- 详见 `DO_NOT_REDERIVE.md` 的 A760–A775。
+- ~~进行中：KernelSU 类 root 管理器 → PhantomSU 路线~~ → **已完成**：PhantomSU 已装、Shizuku 已授权、
+  a55su 可用；后续 Zygisk+LSPosed 也已激活（见顶部 2027-01-02 速览 / A840–A842）。
+- 详见 `DO_NOT_REDERIVE.md` 的 A760–A775（旧）；A838–A842（新）。
 
 ---
 

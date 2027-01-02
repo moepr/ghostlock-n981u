@@ -13955,3 +13955,15 @@ synchronized(this):
 - **恢复可行**：按 A841 的 13 步流程 9 分钟恢复，桥接与激活状态与重启前一致。
 - 待办（可选）：把 A841 流程脚本化（chain+t9+redo+chcon+软链+policy+kill zygote → 等 → lspd+RegSerial+kill zygiskd → kill ss → 验证），一键恢复。
 - 设备状态（18:57）：uptime ~600 连续（zygote/system_server 是软重启），zygote64 28537、system_server 10807、lspd 4859、magiskd 24933、zygiskd64 8349、RegSerial 6801、adbkeep 3609；adb 端口 39065。
+
+## A843（round 289）改版 Magisk v31.1 源码归档（原在 /tmp，违反 R0#18，已迁移）
+- 改版 Magisk（no-memfd 3 处补丁）源码原在 186 `/tmp/mk311/Magisk-31.1git` → **已移到 `/root/mk311/Magisk-31.1git`**
+  （同盘 rename；`/root/mk311/Magisk-31.1`、`/root/mk311/build.log` 一起移了）。212 的 `/tmp/mg/Magisk-master`（上游副本）已删。
+- 归档进仓库（本机 212）：`tmp/root/artifacts/magisk_v31_nomemfd/`
+  - `magisk_v31_nomemfd.patch`（39 行，3 处补丁，sha256 bbe9e67a…）
+  - `daemon.rs`、`module.rs`（改后完整文件）
+  - `README.md`（补丁说明 + 186 构建命令 + 产物 sha256）
+  - 产物二进制 `tmp/root/artifacts/magisk_v3_nomemfd`（2,713,192 B，sha256 b7cff558…）
+- 3 处补丁：daemon.rs 去掉「/proc/self/exe 必须在 magisk tmpfs」检查；module.rs `use_memfd=false`；
+  module.rs 禁用 magisk bin injection（PATH 目录不在 DEFEX 白名单）。
+- 文档同步：README.md「当前状态」改 2027-01-02（LSPosed 已激活 + 改版 magisk 归档）；NEXT_SESSION.md 旧 2027-01-01 段标「历史」。

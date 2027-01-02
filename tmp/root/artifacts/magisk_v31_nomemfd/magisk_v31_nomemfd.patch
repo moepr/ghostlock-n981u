@@ -1,0 +1,39 @@
+diff --git a/native/src/core/daemon.rs b/native/src/core/daemon.rs
+index 8891437..68bdf70 100644
+--- a/native/src/core/daemon.rs
++++ b/native/src/core/daemon.rs
+@@ -450,9 +450,7 @@ pub fn connect_daemon(code: RequestCode, create: bool) -> LoggedResult<UnixStrea
+             }
+ 
+             let mut buf = cstr::buf::new::<64>();
+-            if cstr!("/proc/self/exe").read_link(&mut buf).is_err()
+-                || !buf.starts_with(get_magisk_tmp().as_str())
+-            {
++            if cstr!("/proc/self/exe").read_link(&mut buf).is_err() {
+                 return log_err!("Start daemon on magisk tmpfs");
+             }
+ 
+diff --git a/native/src/core/module.rs b/native/src/core/module.rs
+index 12a6228..7196fb1 100644
+--- a/native/src/core/module.rs
++++ b/native/src/core/module.rs
+@@ -781,7 +781,7 @@ fn collect_modules(zygisk_enabled: bool, open_zygisk: bool) -> Vec<ModuleInfo> {
+     .log_ok();
+ 
+     if zygisk_enabled && open_zygisk {
+-        let mut use_memfd = true;
++        let mut use_memfd = false; // [patched] 4.19 kernel has no memfd_file class; pass real fd instead
+         let mut convert_to_memfd = |fd: i32| -> i32 {
+             if fd < 0 {
+                 return fd;
+@@ -883,9 +883,7 @@ impl MagiskD {
+         // We directly inject file nodes into the virtual filesystem tree we built in the previous
+         // step, treating Magisk just like a special "module".
+ 
+-        if get_magisk_tmp() != "/sbin" || get_path_env().split(":").all(|s| s != "/sbin") {
+-            inject_magisk_bins(&mut system, self.is_emulator);
+-        }
++        // [patched] disable magisk bin injection: on this device PATH dirs are not DEFEX whitelisted
+ 
+         // Handle zygisk
+         if self.zygisk_enabled.load(Ordering::Acquire) {

@@ -26,23 +26,28 @@
 - **栈写入原语**：`pselect6(nfds=320)` 的 `fd_set` 栈缓冲落在 `栈基+0x3cc8`，
   其偏移 `0x40` 正好是 `waiter->lock` ⇒ 可完整控制 waiter 结构（全填充实验已证：内核会解引用该值）。
 
-## 当前状态（2027-01-01 更新）
+## 当前状态（2027-01-02 更新）
 
-**临时 root 已打通（SM-N981U / 4.19.113-27095354）**：KASLR 泄漏 → page holder → hybrid rb_erase
-写 `ashmem_misc.fops` → a59 taskwork 路线（`taskwork-native-setexec-shell-root`）→ **uid=0 服务**
-（`service-proof ok=1`，service pid `Uid: 0 0 0 0`，abstract socket `@smg986u1.g49`）。
+**LSPosed 已激活（Zygisk + LSPosed 2.2.3 (7982) API 102）**：临时 root 链 →
+`t9.sh` → `v32/redo.sh` → chcon → DEFEX 软链 → live policy → kill zygote64 →
+lspd + RegSerial（serial 代理）→ kill system_server → LSPosedBridge 桥接成功，
+管理器显示「已激活」。详见 `tmp/root/DO_NOT_REDERIVE.md` A838–A842。
 
-- 关键坑：`a59_server.so` 必须用 **bionic** 版（glibc 版 `NEEDED libc.so.6` → LD_PRELOAD 必失败，
-  服务永不建立、service-proof 恒 0）。见 `tmp/root/DO_NOT_REDERIVE.md` A764。
-- 复现：`tmp/root/a59/a59_loop.sh`（重启后重跑；成功后 `a55_root_client -c <cmd>` / 设备上 `a55su <cmd>`）。
-- 已确认死路（不要重走）：直接写 `cred+4` 或 `task->cred` 会被三星 RKP 的
-  `security_integrity_current()`（bp_cred/bp_task 校验）panic 掉（A760）。
+- 临时 root：KASLR 泄漏 → page holder → hybrid rb_erase 写 `ashmem_misc.fops` →
+  a59 taskwork 路线（`taskwork-native-setexec-shell-root`）→ **uid=0 服务**
+  （`service-proof ok=1`，service pid `Uid: 0 0 0 0`，abstract socket `@smg986u1.g49`）。
+- 关键坑：`a59_server.so` 必须 **bionic** 版（glibc 版 `NEEDED libc.so.6` → LD_PRELOAD 必失败，A764）。
+- 已确认死路（不要重走）：直接写 `cred+4` / `task->cred` 被三星 RKP 的
+  `security_integrity_current()` panic 掉（A760）。
 - root 客户端：`tmp/root/a59/a55_root_client`；a55 协议（abstract name / nonce / expected pid）。
 - 临时 root 特性：`u:r:shell:s0`、重启即失。
+- **改版 Magisk v31.1（no-memfd 3 处补丁）**：`tmp/root/artifacts/magisk_v31_nomemfd/`
+  （patch + 改动源文件 + README；产物 `tmp/root/artifacts/magisk_v3_nomemfd`，sha256 `b7cff558…`）。
+- **重启后恢复**：按 `DO_NOT_REDERIVE.md` A841/A842 的 13 步流程（实测 ~9 分钟）。
 
-**下一步（进行中）**：KernelSU 类 root 管理器 —— 走 PhantomSU 路线（fork `moepr/PhantomSU`，
-构建机 上构建，已改 N981U profile 三处 offset；APK 已装、Shizuku 已授权；正在把 N981U payload 放进 APK
-并修 hash/stage 报错）。详见 `tmp/root/DO_NOT_REDERIVE.md` A769–A775。
+**下一步（待做）**：把 13 步重启恢复流程脚本化/一键化（Shizuku → PhantomSU → t9 → redo →
+chcon → 软链 → policy → kill zygote → lspd → RegSerial → kill zygiskd64 → kill system_server）；
+并评估把「启动 root 会话」+ magiskd 拉起合并成 PhantomSU 单按钮（讨论见会话记录）。
 
 ## 免责
 
