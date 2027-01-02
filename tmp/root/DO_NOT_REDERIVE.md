@@ -14016,3 +14016,42 @@ synchronized(this):
 - `com.sukisu.nova`（SukiSU/KernelSU 管理器，KernelSU 路线已弃）
 - 保留：com.topjohnwu.magisk、com.phantomsu.app（GhostLock/PhantomSU，exploit 触发）、com.yg.adbkeep、moe.shizuku.privileged.api。
 - 卸完确认 lspd=4859/zygiskd=8349/ss=10807 仍在，通知「LSPosed 已加载」在。
+
+## A845（round 294+）一键 root 全自动链路打通（开机 → adbkeep → Shizuku → 广播 → Magisk app job → exploit → 一键脚本 → LSPosed 已激活）
+
+### 1) 本轮修掉的 bug（都是真重启测出来的）
+- **adbkeep 空串误判**（A844 已改）：`shizuku before` 空串被当成「已在运行」→ 改 `!out.isEmpty() && !"0".equals(out)`，加 connect 重试 5 次 + 原始输出日志。
+- **Shizuku 13.6.0 旧 starter**：`/storage/emulated/0/Android/data/moe.shizuku.privileged.api/starter` 是 13.5.4 的旧二进制
+  （`strings` 里是 `%s!/lib/%s`，ABI `arm64-v8a`），13.6.0 需要 `%s/lib/%s`（ABI `arm64` 解压目录）。
+  旧 starter → `RishConfig.libraryPath = base.apk!/lib/arm64-v8a` → server 崩：`dlopen failed: library ".../base.apk!/lib/arm64-v8a/librish.so" not found`。
+  修：adbkeep `activateShizuku` 用 `pm path moe.shizuku.privileged.api` 推出 `lib/arm64/libshizuku.so` 直接执行（app 的 nativeLibraryDir 里就是新 starter，md5 `24cfabcf…` = APK 内 `lib/arm64-v8a/libshizuku.so`）；失败再回退 start.sh。
+- **BAL 拦 PhantomSU**：JobService 后台 `context.startActivity` → `E ActivityTaskManager: Abort background activity starts from 10396`。
+  修：N981uAuto 改用 `shizukuShell("am start -n com.phantomsu.app/com.ghostlock.app.ui.MainActivity --ez com.phantomsu.app.extra.RUN_NOW true")`（uid 2000，允许后台启动）。
+- **缺 policy_live.sh**：一键脚本第⑦步 `sh /data/local/tmp/gl/policy_live.sh` → rc=127。文件在仓库 `artifacts/n981u_lsposed/policy_live.sh`，设备上没有 → 已 push。
+  另：live policy 里没有 `magisk_file`/`magisk` 类型 → 5 条里 4 条报 `target type ... does not exist`（rc 仍 0），只有 `allow zygote domain fd use` 真正生效。
+- **DEFEX 软链（最关键的坑）**：一键脚本经 app 的 `su -c` 跑，在 **app 的 mount namespace** 里（`/proc/<app>/mountinfo` 无 `/debug_ramdisk/magisk` 挂载），
+  而该路径在 init/shell namespace（`mnt:[4026534240]`）里是 bind mount → `rm` 报 `Device or resource busy`、`ln` 报 `File exists`（`is_local_mountpoint` 是全局判断）。
+  手工流程经 `adb shell su` 在 shell ns 里做，所以能成功（umount -l 循环 20 次）。
+  修：脚本里用 `nsenter -t 1 -m -- sh -c 'umount -l /debug_ramdisk/magisk; rm -f /debug_ramdisk/magisk; ln -s /system/bin/blkid /debug_ramdisk/magisk'`；循环 20 次 + 非软链就 `FATAL ... abort before kill zygote`（绝不带病 kill）。
+  软链失败 → zygote 重启后 magiskd fork 的 zygisk companion `exec /debug_ramdisk/magisk` 被 DEFEX 杀（doc 13756-13760）→ 系统挂 → 100s 看门狗 `kernel_panic,sobugarm_watchdog_timer_exhardd_100s`。
+- **时序**：kill zygote 后只 sleep 10 就 lspd/regserial/kill zygiskd64/kill systemui（手工流程这里隔了几分钟）。
+  修：等 `system_server` 换新 + `getprop sys.boot_completed=1` + 再 `sleep 45`；fork 触发改用 `am force-stop com.android.settings; am start -n com.android.settings/.Settings`（不再 kill systemui）；kill 空 pid 加 `[ -n ]` 守卫。
+- **panic 循环**：adbkeep「每 boot 一次广播」的守卫在 panic 重启后失效（bootWall 变了）→ 又触发 → 又 kill → 又 panic。
+  修：adbkeep 读 `getprop ro.boot.bootreason`，`kernel_panic*` 启动直接 `skip auto oneclick`（只记日志，不自动触发）。
+- **boot_id 守卫**：一键脚本开头写 `/data/local/tmp/gl/n981u_zygote_boot`（boot_id），同一 boot 只 kill 一次 zygote。
+- **job 日志**：N981uJobService 给 runAll 传 `jl()` 写 `/data/local/tmp/gl/n981u_job.log`（app uid 10396 写不了 shell 目录 → 实际没写成；日志以 oneclick.log 为准）。
+
+### 2) 测试结果（连续 2 次成功）
+- reboot#7（21:45:24）→ 21:46:19 adbkeep 广播 → 21:49:33 一键脚本：`symlink i=1`、`policy rc=0`、`killed zygote64=900 oldss=1287`、`new zygote64=25001 25206`、`settle i=9 ss=25924 bc=1`、`lspd=31324`、`regserial started`、`killed zygiskd64=25219`、`fork trigger settings`、`zygiskd64=32217`、`killed system_server=25924`、`=== done ss=1707 lspd=31324 zygiskd=32217 oneclick_end`。
+  RegSerial：`code=2 (lspd 31324)` → `code=1 (ss 1707)` → `code1 replied binder`；system_server maps `lsposed ×3`、zygote maps `libzygisk ×3`。
+- reboot#8（21:55 左右）→ 21:56:07 广播 → 21:59:27 一键脚本 → `=== done ss=2933 lspd=32419 zygiskd=1830 oneclick_end`。
+  22:01:11 `LSPosedBridge: system server context dispatched` + `binder received`。
+- **LSPosed 管理器（寄生）**：`dumpsys notification` 有 `pkg=android id=2000` 通知「LSPosed 已加载」→ 下拉通知栏点它 → 管理器界面显示 **已激活 2.2.3 (7982) · API 102**，Dex 优化器包装器「支持（已挂载）」，管理器包名 `com.android.shell`，弹窗「你正在使用寄生管理器，可以从通知打开它」。
+  注意：`am start -p com.android.shell -a android.intent.action.MAIN -c org.lsposed.manager.LAUNCH_MANAGER -f 0x10000000 -n com.android.shell/.BugreportWarningActivity` 在本机只弹出系统「错误报告」警告框（没 hook 上）；ONPatch 是原神 xposed 模块，跟 LSPosed 管理器无关。
+- 5555：adbkeep 代理正常（`adb connect 192.168.31.142:5555` → `via5555_ok`）。
+
+### 3) 本轮改动的文件
+- 212 仓库：`tmp/adbkeep/src-net/com/yg/adbkeep/ProxyService.java`（新 starter + bootreason 跳过 + 每 boot 一次广播 + 空串修复）
+- 186 `/root/mk311/Magisk-31.1git`：`apk/.../ui/n981u/N981uAuto.kt`（am start、nsenter 软链、时序、boot_id 守卫、kill 守卫）、`N981uJobService.kt`（job 日志）
+- 产物：`tmp/root/artifacts/adbkeep_trigger4.apk`（md5 1d49074f…）、`magisk_n981u_v5.apk`（30.4MB）
+- LSPosed 管理器入口：通知「LSPosed 已加载」→ 点按打开；管理器包名 = com.android.shell（寄生）
