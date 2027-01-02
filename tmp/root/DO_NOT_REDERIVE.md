@@ -14132,4 +14132,28 @@ synchronized(this):
   === done ss=1813 lspd=31289 zygiskd=32321 oneclick_end`，maps lsposed=3。
   脚本小 bug：此时 `pidof zygote64` 返回 5 个 pid（`1554 8164 8167 8169 8173`）→ `grep -c libzygisk
   /proc/$ZY/maps` 拼成多路径 → 输出 `/proc/1554:0`（没测到）。下次改 `pidof zygote64 | awk '{print $1}'`。
-- round 4: 00:44:09 reboot …（结果待补）
+- round 4: **失败**，TIMEOUT；exploit start uptime=68.49（kaslr_base=0xffffff8008228000）→ holder-ready →
+  arming uptime=222.41 → `window-miss ×3 probe_errno=25` → fail-closed；fake_fops=ffffffc12d340180。
+- round 5: **成功**，n=19，elapsed **394s（6:34）**，maps lsposed=3 libzygisk=3；第一次 attempt 就过：
+  `pselect returned attempt=1 ret=77 errno=0` / `pselect route done calls=1 success=1 step=4 errno=0`
+  / `stage-a59-install-live live=1 size=0` / `post-gate-probe attempts=1 probe=8 ok=1`；kaslr_base=0xffffff8008130000
+  fake_fops=ffffffc0410c0180。
+- **5 轮汇总：成功 3（406/417/394s）/ 失败 2（round 2、4，均卡 a59 install window）**。
+
+## A848（round 297）失败原因定位 + 改 IONSTACK_INSTALL_ATTEMPTS 3→8
+
+- 失败模式（round 2/4 相同）：`stage-a59-install-window-miss attempt=1..3 probe=-1 probe_errno=25(ENOTTY)` →
+  `stage-a59-post-gate-probe attempts=1 ok=0` → `stage-a59-writer-restore ok=0 proved=0` →
+  `stage-taskwork-writer-terminal state=fail-closed`（无 kernel panic）。成功轮第一次 attempt 就 `probe=8 ok=1`。
+- 对比：成功 `install-live size=0` / `pselect returned ret=77 errno=0` / `route done errno=0`；
+  失败 `size=-1` / `ret=81` / `route done errno=25`。
+- 反汇编 payload（`libghostlock_s20.so` not stripped；llvm-objdump 在 186）：
+  - `capture_fops_taskwork_pid1_root_stage`（0x3e774）里 `a59_readback_target_fops`（0x51790）= open +
+    `configfs_read_once(target_data_addr,8)`，返回 8 才算 ok；
+  - attempt 循环读 `IONSTACK_INSTALL_ATTEMPTS`（0x1aec2，默认 3，`env_u64_or`）；每次 attempt 重跑整条
+    pselect self-install + readback；
+  - `IONSTACK_PSELECT_ROUTE_ATTEMPTS`（0xf8b8）控制 pselect route body 内的尝试（未设时默认 4，见 0x4ccf8）。
+- **改动**：`app/apk/src/main/assets/gl/g49_wrapper.sh` 的 `export GL_INSTALL_ATTEMPTS=3` → `8`
+  （app_run_g49.sh:184 转成 `IONSTACK_INSTALL_ATTEMPTS=$GL_INSTALL_ATTEMPTS` 追加到 CENV）。
+  186 重建 → `magisk_n981u_v8.apk`（30709482B）→ 装设备 lastUpdateTime=2027-01-03 01:05:12。
+- 待验证：v8 5 轮重启测试（后台 job bash-812bb11bf3c146cb）。
