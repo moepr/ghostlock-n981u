@@ -12632,3 +12632,1326 @@ echo "=== KP 尾 4 ==="; grep -a "^KP " tmp/root/credhack_attempts.log|tail -4|s
 - profile task_struct 偏移与我们 N981U 的用法一致(pid=1600/0x640, cred=2040/0x7f8, comm=2048/0x800)。
 - 待办：把 n98i 之类 N981U payload 装进 jniLibs 并同步 profile sha；plpha 余下偏移对齐；
   构建机 重建 APK → 装 → app 自举跑（不依赖 /data/local/tmp 手工文件）。
+
+### A777（round 64-65）网搜到的 4.19 非 GKI KernelSU 方案（来源 + 步骤）
+来源：
+- mouyase/ghostlock-cve-2026-43499-4.19-alioth（Redmi K40 SM8250 4.19.157）docs/04-sukisu.md、
+  lkm/sukisu/{build.sh,compat,overrides,patches×17,mod_glue.c}；gl12 sukisu
+- Repobor/ghostlock-cve-2026-43499-4.19-thyme docs/06-sukisu-nova.md（同 SM8250 4.19）
+- miyoubi/Fracture docs/kernelsu-late-load.md（CONFIG_KSU=m backslashxx fork；Module.symvers/gen symvers）
+- GoRhanHee/kernel_samsung_sm8250：三星 SM8250 4.19.113 内核源码（含 KernelSU-Next，韩国 S20）
+- thedavidweng/ghostlock-z3q：SM-G988U 同 4.19.113-27095354；target.h 22 个符号偏移（VA39）
+- ZTE A2322 4.19：exploit 关 module signature enforcement 后 late-load KernelSU
+- CKwasd/zenfone9-ghostlock、CBwasd…（KernelSU LKM late-load 通用流程）
+
+结论：
+- 标准 KernelSU v1.0 起放弃非 GKI（末版 0.9.5）；4.19 非 GKI 用 SukiSU-Nova v3.0.0（support 4.14+）+ LKM。
+- 官方 LKM 需 KPROBES/5.9+；4.19 有 3 硬缺口：无 CONFIG_KPROBES、无 seccomp action cache、
+  free_module sysfs 拆除 → 需 patches/0015/0016/0017 + compat/overrides。
+- 本机 config（/proc/config.gz 实测）：MODULE_SIG=y, MODULE_SIG_FORCE=y, MODULE_SIG_ALL=y,
+  MODULE_FORCE_LOAD=n, MODVERSIONS=y, ARM64_MODULE_PLTS=y, KPROBES=n, IKHEADERS=n, MODULE_UNLOAD=y。
+  → sig_enforce 是 bool_enable_only 参数，用户态写不了 0 → 必须 exploit 内核写（sigw image 0xffffff800ac4c9c0+slide）。
+  → 无 IKHEADERS，拿不到 /sys/kernel/kheaders.tar.xz → 用三星 4.19.113 源码 + 本机 config 生成 headers。
+- 产物 vermagic 必须逐字等于设备：4.19.113-27095354 SMP preempt mod_unload modversions aarch64。
+- 模块需参数 kln=<kallsyms_lookup_name 地址> level=3（4.19 不导出 kallsyms_lookup_name）。
+- mod_glue.c 用 1 字节空 __versions（alioth 文档：4.19 check_version 对"节存在、零条目"warn 后继续）。
+- 管理器 com.sukisu.nova v3.0.0，内核按 APK 签名 crown 管理器；ksud 从 APK 抽到 /data/adb/ksud。
+- 坑：一次 boot 只能提权一次（悬垂 pi_blocked_on，再跑会崩）；不要 rmmod；屏幕解锁（Direct Boot）；
+  init_module 必须在 setresuid 前（要 CAP_SYS_MODULE）；init_module 后 SELinux 回 enforcing + 进程变
+  u:r:kernel:s0 写不了 /data/local/tmp（标记由子进程写）。
+
+下一步（按方案，非盲试）：
+1) 本机 vmlinux.elf 确认 kallsyms_lookup_name 偏移 + 符号。
+2) 186 clone SukiSU-Nova v3.0.0 与 GoRhanHee/kernel_samsung_sm8250；用本机 config 生成 kheaders。
+3) 用 alioth 的 lkm/sukisu 适配层编译 → 检查 vermagic 与 struct module==0x340。
+4) 一次 boot：a59 拿 uid0（不重启循环）→ 关 sig_enforce+selinux_enforcing → init_module(ko) →
+   ksu-setup → 验证 su -c id = uid 0 / u:r:ksu:s0。
+
+### A778（round 66-71）LKM 编出来了；但 insmod 被三层拦
+- 186：clone SukiSU-Nova v3.0.0（kernel/）+ GoRhanHee/kernel_samsung_sm8250（4.19.113）。
+  config 用设备 /proc/config.gz → make CC=aarch64-linux-gnu-gcc olddefconfig（注意厂商 Makefile 把 CC 设成
+  gcc-wrapper 会让 init/Kconfig:17 语法错，要用 make 参数传 CC）；prepare/modules_prepare 得 headers。
+  utsrelease 是 4.19.113-g86954d832-dirty（不影响，vermagic 由 mod_glue.c 硬写：4.19.113-27095354 SMP preempt
+  mod_unload modversions aarch64）。
+  生成 flask.h：scripts/selinux/genheaders/genheaders security/selinux/flask.h security/selinux/av_permissions.h。
+- 用 alioth lkm/sukisu 适配层（17 补丁+compat+overrides+mod_glue）+ NDK 28 编译：
+  修了 mod_glue 分号；补 compat/include/vdso/{datapage.h,clocksource.h}；加 patches/0018 把 cpu_spoof 的
+  vdso clock_mode 块对 <5.10 关掉（三星 4.19 无 clock_mode）；compat419.h 补 strscpy_pad 声明；
+  shims419.c 加 __flush_dcache_area/put_cred 两个转发 shim。
+  产物 ~/alioth_gl/lkm/sukisu/kernelsu-thyme.ko（395208B）；check-exports：154 imports 全在设备导出表(12712)。
+- 设备：a59 一次成功（service_pid=20758；a55su id = uid0 context u:r:shell:s0，CapEff=0000003fffffffff）。
+  slide=0x1a0000；kln=0xffffff8008339fe4（=0xffffff8008080000+slide+0x119fe4）；sig_enforce=0xffffff800ac4c9c0+slide
+  =0xffffff800adec9c0；selinux_enforcing=0xffffff800a4e5200+slide=0xffffff800a685200。
+  APK SukiSU_Nova_v3.0.0_35000-arm64-v8a-release.apk（sha256 1202adb8…）已装；ko_load（init_module 调用器）已推。
+- 结果：adb 直接 ko_load → init_module errno=1 EPERM；a55su 跑 /system/bin/insmod 也 EPERM
+  （a55su 下执行 /data 下的自编二进制会被 SIGKILL 137 —— 疑似 DEFEX）。写 sig_enforce sysfs = Permission denied
+  （SELinux）；setenforce 0 = Permission denied；setcurrent 切 kernel/su/init 域无效；/dev/mem /dev/kmem 不存在。
+- sigw 的 configfs/ashmem 写原语本次 boot 已不可用：pwrite ret=-1 errno=22（A744 那条 hijack 是一次性的/
+  已被 a59 catcher 消费）。
+- 三星 4.19 还有：CONFIG_UH_LKM_BLOCK=y（kernel/module.c lkm_block() 无条件 RET_UH_LKM_BLOCK_FORCE →
+  elf_header_check 在签名校验前返回 -ENOEXEC）+ MODULE_SIG_FORCE=y。HYJ 同代 G781W 也没做出 KernelSU
+  （docs/KERNELSU-STATUS.md：attempt65 手动重定位 panic）。
+- n98i payload 自带 pipe physrw 能力（字符串有 install_pipe_physrw / stage-physrw-result /
+  pipe-physrw-summary），HYJ 的 root.c 是拿到 uid0 后写 /sys/fs/selinux/enforce=0 并改 cred sid=kernel。
+- 下一步：想办法调 payload 的 physrw 路线（或再拿一次内核写）→ 关 selinux_enforcing + sig_enforce，
+  并patch UH lkm_block/signature 检查 → 才能 init_module。
+
+## A779（goal round 69）★★ PhantomSU(ghostlock) app 在 N981U 上跑通：g49 链拿到 uid0 服务
+- 关键发现（preload.c）：constructor 只有 stage=="full" 才 _exit；stage=none 时 return，外层 sh 继续跑命令 →
+  g49_wrapper.sh → app_run_g49.sh（四阶段脚本链）。之前每次 "readonly_build_stage_rejected" 之后链其实在跑，
+  日志在 /data/local/tmp/gl/app_run_g49.log（不在 shizuku 日志里）。
+- fork 状态：profile payload.sha256=2a4d7d84（n98i，未打补丁）、env { IONSTACK_STAGE = "none" }、
+  offsets 用 N981U 值；app_run_g49.sh：MISC=0x2CE5620、INIT_TASK=0x2BAF980。
+  另改回 slide_loggers_0_1=45768152、slide_nfulnl_logger=45768360（按 A773）。
+- 实测（22:33）：phase1 perf KASLR base=0xffffff80080a8000（slide 0x28000）→ phase2 holder ready →
+  phase3 catcher → arm accepted（16s）→ stage-a59-result ok=1 service_pid=24203 service_ready=1；
+  app UI「root 会话已激活 / 运行成功」；/data/local/tmp/gl/a55su id → uid=0(root) context=u:r:shell:s0。
+- 踩坑（勿重走）：给 n98i 打二进制补丁跳过 readonly（0x2d470 cbz→b）会让 payload 先进自己的 full 流水线
+  （slide/ks prepare）再跑 g49 链 = 同一 boot 两次 exploit → 内核 panic 重启。保持原版 n98i 即可。
+
+## A780（goal round 70-72）SELinux / sig_enforce 直写依旧被拒；R5 AVC-node 缺 SSID 输入
+- 复测（PhantomSU root 会话 uid0 shell 域，slide=0x28000）：`insmod kernelsu.ko kln=0xffffff80081c1fe4 level=3` → EPERM；
+  setenforce 0 / 写 /sys/fs/selinux/enforce / 写 /sys/module/module/parameters/sig_enforce 全 Permission denied。
+- app_run_g49.sh 的 SELinux 开关：GL_SELINUX_CVE_STATE=read、GL_SELINUX_AVC_NODE=1 已在 g49_wrapper.sh 导出；
+  可选 GL_SELINUX_DIRECT/EL0MAP/ADDR、GL_AVC_PROBE/DENY_ONLY/NODE_STORE/MASK/RETRY/LOAD_TEST（都会转成 IONSTACK_* 进 catcher）。
+- payload 有 `IONSTACK_AVC_SSID` 这个 env，但 gl 脚本里**没有**把它透传进 CENV（grep 无 SSID）。
+  上一轮日志的失败点即 `avc-node no_sid task=0000000000000000 sid=0` / `gate-done instead=1 word_ok=0 store=-1 ok=0`。
+  ⇒ 下一步候选：给 catcher 补 IONSTACK_AVC_SSID（从 a59 日志里看过的 sid 值：child_sid=77 / old_sid=2128 / pid1_sid=77，
+  需确认 shell 域的数值化 sid），让 AVC-node 的 sid 查找不再是 0。
+
+## A781（goal round 73）shell 域的数值 SID 是 per-boot 的；AVC-node 需要动态喂 IONSTACK_AVC_SSID
+- 从 /data/local/tmp/gl/catcher.log 读到：`old_sid=2125`（本 boot shell 域 SID）、`child_sid=77`、`pid1_sid=77`
+  （上一 boot 的值是 2128）⇒ SID 数值每次 boot 不同，不能写死。
+- 试 `echo u:r:shell:s0 > /sys/fs/selinux/context`（shell 域）→ rc=1（写不进），拿不到现成换算。
+  payload 日志有 `avc-precache-context ... file=/sys/fs/selinux/context rc=1 msg=none expect=1`（与这边吻合）。
+- 结论：要在 g49 chain 里补 `IONSTACK_AVC_SSID`，值必须运行时拿：
+  ① catcher.log 里 a59 阶段已有 `old_sid=<n>`（catcher 在 a59 之后能读该日志？）；
+  ② 或解析 selinuxfs。等下次 boot 跑完看 catcher.log 里 old_sid 出现时机能否先于 avc-node。
+
+## A782（goal round 76-80）PhantomSU 跑通复现 + R5(avc_client) 从未真正执行
+- round76 重启重跑：stage-a/stage-b 过，stage-a59-result ok=1，a55su id=uid0；本 boot shell sid=2100（catcher.log:71 old_sid）。
+- avc-node 仍 no_sid（CENV 在 old_sid 出现前就固定）；`IONSTACK_AVC_SSID` 已从 GL_AVC_SSID / catcher.log 兜底传，没生效。
+- 关键：/data/local/tmp/gl/avc-client.log / avc-final / r5-avc-node-flip.boot 全不存在 ⇒
+  avc_client.sh 从未被执行（app_run_g49.sh:460/496 要 catcher.log 出现 `stage-selinux-avc-node .*write=4` 才走到 516 的补发）。
+- avc_client.sh 机制：uid0 写 /sys/fs/selinux/enforce（被拒→造 AVC 节点）→ 写 avc-request 等
+  “forged-fops process”(catcher payload) patch 该节点(写 avc-done) → 再写 enforce → 内核走 RKP cmd 0x60。
+  它是配对协议，必须 catcher 还活着的时候跑；链 done 后单跑无对端。
+- 下一步方向：在 catcher 存活窗口内触发 avc_client（并把当前 boot 的 shell sid 传给它/给 gate）。
+
+## A783（goal round 84-90）AVC_SSID 手工重跑结果：未到 avc-node；当前状态不变
+- 同 boot 手工重起 catcher（stage=fops-write-root，带 IONSTACK_AVC_SSID=2100）：
+  踩了三个格式坑后进 gate：① EXPECT_FAKE_FOPS 等必须带 0x 前缀（否则 invalid → using 0）；
+  ② 须 `setsid sh -c "LD_PRELOAD=… /system/bin/sh -c :"`（否则 setsid_ready=0 → prearm_identity_failed）；
+  ③ arm 文件要 `umask 077; …; chmod 600; mv` 写入（否则 verdict=refused_mode read=-1）。
+  进 gate 后 self-install live=0 / probe_errno=22（因为没跑 stage-a/b hybrid park，fake fops 未装进
+  ashmem_misc->fops）→ 未到 avc-node，失败。
+- 再用 `GL_AVC_SSID=2100` 手工跑 g49_wrapper.sh：phase1/2 过，catcher 中途 gone，未打印 [gl] done，
+  日志无 avc-node 行 → 未得结论。getenforce 仍 Enforcing。
+- 现状态：uptime 1029s 同一 boot，a55su id=uid0（root 会话在），PhantomSU app 进程在；
+  /data/adb 空；无 srmd 常驻。
+- 下一步仍：完整 app 流程（stage-a/b + catcher 同轮）带 AVC_SSID，或继续调 payload 的 physrw/selinux-write 路径。
+
+## A784（goal round 101）★ 不能直接关 selinux_enforcing —— RKP KDP_X60 会重启
+- 依据 app_run_g49.sh 注释（第 481–488 行附近）：R5 AVC-node flip 后任何成功的 enforce 写会进入 enforcing_set()
+  → uh_call(UH_APP_RKP, RKP_KDP_X60, ...) → 手机被重置/重启；avc_client.sh 的那次 enforce 写因此被 phase4 跳过。
+- 结论：写 /sys/fs/selinux/enforce（或 setenforce 0）成功 = 立即触发 RKP reset，不是可行路线。
+- 唯一可行方向仍是 R5 AVC-node（翻 AVC 缓存节点的 permissive 位，不写 enforce），需要给 catcher 的 selinux_gate_avc_probe
+  传 `IONSTACK_AVC_SSID`（当前 boot 的 shell 域 SID，per-boot 变：见过 2128/2125/2100）。
+- 另：目前 shell 域连 enforce 都写不进去（Permission denied），所以还没实际触发过该 reset。
+
+## A785（goal round 103）AVC-node gate 先于 old_sid；env 传 SID 改了也没用（no_sid 另有来源）；mempatch 机制成立
+- 新机制验证：shell 域（uid2000）可经 /proc/PID/mem 改写同域进程的环境串。写了 /data/local/tmp/gl/mempatch
+  （186 aarch64-linux-gnu-gcc -static 编译后 scp 到本机 /tmp 再 adb push；之前踩坑：误在本机 push 186 的 /tmp 路径）。
+  测试：`IONSTACK_AVC_SSID=00000000 sleep 300` → mempatch PID "…=00000000" "…=00002100" → HIT + patches=1，
+  /proc/PID/environ 读回 00002100。
+- 改 app_run_g49.sh（186 assets + 重建 APK 装机）：AVC_SSID 默认 `0000000000` 占位、EXTRA_ENV 恒带
+  `IONSTACK_AVC_SSID=`；catcher-prepared 后起 watcher 轮询 catcher.log 的 old_sid=，一出现就用 mempatch 改 catcher 的环境串。
+- 实测（boot ad6969b9，SID=2112）：watcher 在 uptime 227.41 成功改写（avc-sid-watch.log: HIT … patches=1），
+  但 `avc-node no_sid … sid=0` 依旧 —— catcher.log 行号显示原因：
+  - line 56 `stage-selinux-avc-node pid=22178 ok=0 reason=no_sid`
+  - line 73 `stage-a59-child-parts … old_sid=2112`
+  ⇒ **gate 在 old_sid 出现之前就跑完了**，进程内改环境来不及（这是顺序问题，不是没改到）。
+- 同 boot 用 GL_AVC_SSID=2112 重跑 g49_wrapper（uptime 337→690）：selinux-env 行确认
+  `extra=… IONSTACK_AVC_SSID=2112 …`（已进 CENV），但仍是：
+  ```
+  stage-selinux-gate-target pid=10847 image=ffffff800a69d200 text=ffffff8008240000 voffset_at=ffffff800a6875a8 kdp=ffffff800a69d0c8 len=1
+  stage-selinux-gate-read pid=10847 inst=8 rfd=16 voffset=706f74203a732536 voffset_ok=0 alias=0000000000000000 word=255 word_ok=0 kdp=ffffffffffffffff
+  stage-selinux-avc-node pid=10847 ok=0 reason=no_sid
+  stage-selinux-gate skipped reason=word_or_page_not_ready voffset=706f74203a732536 voffset_ok=0 word=255 kdp=ffffffffffffffff
+  ```
+  ⇒ no_sid 不是 env ssid=0 造成的；反汇编 0x3ffd0 路径显示它来自 selinux_find_current 失败/w23==0
+  （gate-read 读不到 voffset：word=255、word_ok=0、kdp=ffffffffffffffff、alias=0）。env 那个 IONSTACK_AVC_SSID
+  属于另一个函数 selinux_gate_avc_probe（本路线日志没走到它）。真卡点是 gate-read 的 word_ok=0。
+- 本 boot 次轮链路起来后 catcher 到 a59 阶段又退了：最后 sample state=gone，无 [gl] done；getenforce 仍 Enforcing。
+  首轮（app 触发）链是成功的（a59-result ok=1、uid0）。
+
+## A786（goal round 105）★ payload 的 G986U1 地址常量重定位到 N981U：gate 从 no_sid 走到 sid=2117 且 word_ok=1
+- 根因：payload（g49/sm_g986u1 构建）里的 selinux/kdp 常量是 G986U1 的，跟 N981U 符号表差一截。
+  G986U1 原 profile 值：selinux_enforcing=0xa4dd200（=38130176）、sec_hook=0xa4c7be0、ezp=0xa4da000、init_task=0xac2f9c0；
+  N981U：selinux_enforcing=0xa4e5200、security_hook_heads=0xa4cf7f8、kimage_voffset=0xa4cf1c0。
+- 按 N981U syms.txt 重定位并改 n98i.so（49 条指令，python 按 objdump 反汇编定位 + 改 mov/movk 立即数）：
+  · 0xa4dd200 → 0xa4e5200（9 处：A_low MOVN 立即数 0xadff + movk 0xa4e）
+  · 0xa4c75a8 → 0xa4cf1c0（2 处，voffset_at/kimage_voffset；MOVN 0xe3f）
+  · 0xa4c76e0 → 0xa4cf2f8（2 处，MOVN 0xd07）
+  · 0xa4c7c20 → 0xa4cf838（1 处，MOVN 0x7c7）
+  · 0x245d0c8 → 0x24650c8（10 处 = init_cred-8）
+  · 0x245d200 → 0x2465200（1 处）、0x245d000 → 0x2465000（2 处）
+  新 payload sha256=cf8fa788070aa8900bdc273e09e5718b99916e52643fe913c3bab4b2790e2e54（已同步进
+  jniLibs、build.gradle.kts verifyS20Payload、profile payload.sha256），重建 APK 装机。
+- 实测（boot da6887b8，text=0xffffff8008188000 slide=0x108000）：
+  `pre-voffset holder=ffffff800a5d71c0 ... before=1`
+  `avc-node sid=2117 task=ffffffc0d0fedb80 comm=sh`        ← 拿到真 SID
+  `avc-node threshold state=ffffff800c4c2000 avc=0 before=0 write=-1 errno=0 after=0 ok=0`
+  `avc-node prime open_errno=0 rc=-1 errno=13`
+  `avc-node probe rc=-1 avc-probe ok=0 reason=no_avc state=ffffff800c4c2000 probe=read_only`
+  `gate-done instead=1 word_ok=1 store=-1 ok=0`
+  ⇒ word_ok 从 0 变 1（gate 读通了），sid 拿到了（2117，本 boot 值，来自 selinux_find_current 而非 env）。
+  新卡点：`avc-probe reason=no_avc`（决策缓存里没找到节点）；state=0xffffff800c4c2000（-slide=0xc3ba000）
+  疑似还有一处 G986U1 的 avc 相关常量没重定位。
+- 本轮 getenforce 仍 Enforcing；a59 链成功（uid0 root 会话在）。
+
+## A787（goal round 106）avc-probe no_avc（0x52e5c selinux_avc_probe）与 state 线索
+- 日志（boot da6887b8）：`avc-node sid=2117 ...` 后：
+  `avc-node threshold state=ffffff800c4c2000 avc=0 before=0 write=-1 errno=0 after=0 ok=0`
+  `avc-node prime open_errno=0 rc=-1 errno=13`（prime 打开的是 /sys/fs/selinux/create，写被拒=13）
+  `avc-node probe rc=-1 avc-probe ok=0 reason=no_avc state=ffffff800c4c2000 probe=read_only`
+- 反汇编定位：'avc-probe ok=0 reason=no_avc...' 在 selinux_avc_probe（0x52e5c 附近 snprintf）；
+  threshold 打印在 0x426c8（x2=x25=state，x3=[sp,6320]=avc，x4=[sp,6352]=before，x5=x27=write，w6=w26=errno，
+  w7=[sp,6344]=after；之后 0x426f4 打开 /sys/fs/selinux/create 做 prime）。
+- state=0xffffff800c4c2000 - slide(0x108000) = image 0xc3ba000 → N981U syms 里落在 g_fd_dev+0x91468（表尾），
+  不像合法符号 ⇒ 疑似还有一处 G986U1 的 avc 相关常量未重定位（或 state 是从别处读出）。
+- 下一步：定位 0x42658 一带 state/avc 的真实来源常量并换算 N981U 值；再重跑 gate 看 no_avc 是否消失。
+
+## A788（goal round 107）★★★ AVC-node flip 成功！kernel 4字节写原语可用（write=4, flags 0->1）
+- 又一处 G986U1 常量：payload 里 state 用的是 base+0x433a000（7 处：mov w?,#0xa000 + movk #0x433），
+  在 N981U 上应为 selinux_state（vmlinux.elf 符号 0xffffff800c52f000 → 偏移 0x44af000）。
+  改 7 对指令 → 新 payload sha256=1308038c36754e77c4d006e1991a228b0de36ac605970a397c9edd5371f76045，
+  同步 jniLibs/gradle/profile，重建装机。
+- 实测（boot c062f1fb，base=0xffffff8008240000，slide=0x1c0000）：
+```
+avc-node sid=2117 task=ffffffc0df81eac0 comm=sh
+avc-node threshold state=ffffff800c6ef000 avc=ffffff800b5e2a50 before=512 write=4 errno=0 after=131072 ok=1
+avc-node prime open_errno=0 rc=-1 errno=13
+avc-node probe rc=0 avc-probe ok=1 slot=93 avc=ffffff800b5e2a50 node=ffffffc1df820e10 ssid=2117 tsid=2 tclass=1 allowed=0x00000009 auditallow=0x00000000 auditdeny=0xffffffff flags=0x00000001 setenforce=0x00000000 probe=read_only
+avc-node rc=0 stage-selinux-avc-node pid=23454 uid=2000 node=ffffffc1df820e10 target=ffffffc1df820e2c flags=0->1 write=4 i_mode_patch=0
+avc-node effective-probe rc=-1 errno=22 open_errno=0 verdict=effective_permissive
+avc-node recheck found=1 nodes=1 flags=0x00000001 allowed=0x0000000b ok=1
+gate-done instead=1 word_ok=1 store=-1 ok=0
+```
+  ⇒ 翻转成功：node=…0e10 flags 0→1，write=4，effective-probe verdict=effective_permissive，recheck ok=1。
+  tclass=1=security（/sys/fs/selinux/class/index 查得）、tsid=2。
+- 但 `a55su /system/bin/insmod /data/local/tmp/gl/kernelsu.ko kln=0xffffff8008359fe4 level=3` 仍 **Operation not permitted**
+  ⇒ 该 flip 只作用于 security 类那条拒绝节点，不管 capability:sys_module；getenforce 仍 Enforcing。
+- ★ 重大意义：payload 的 configfs_write_once 能对内核地址做 4 字节写并成功（写 AVC 节点 flags 0->1）。
+  这条原语可用于直接写 `sig_enforce`（image 0xffffff800ac4c9c0 → 本 boot runtime = +0x1c0000）。
+  下一步：找把该写原语指向任意地址的入口（IONSTACK_AVC_NODE_STORE / IONSTACK_SELINUX_ADDR /
+  selinux_stage_store_word 等）或对 capability:sys_module 节点做同样 flip。
+
+## A789（goal round 108）AVC node flip 后：insmod 仍 EPERM；同 boot 重跑链未到 gate
+- 已确认 flipped 节点是 (ssid=2117, tsid=2, tclass=1=security)：tclass=1 由 /sys/fs/selinux/class/*/index 查得 = security。
+- `a55su /system/bin/insmod /data/local/tmp/gl/kernelsu.ko kln=0xffffff8008359fe4 level=3` 在 flip 后仍 EPERM。
+- 同 boot 内先做 insmod（产生 capability:sys_module 拒绝），再手动跑 g49_wrapper 想再 flip：
+  phase1/2 过、catcher pid=20936 起，最后 sample state=gone、无 avc-node 行、无 [gl] done —— 与 round85 一样
+  同 boot 重跑链失败。getenforce 仍 Enforcing。
+- payload 开关线索（反汇编）：IO...AVC_NODE_STORE/MASK 在 capture_fops_taskwork_pid1_root_stage
+  （42fe8/42ff8，默认 mask 0x80）；IONSTACK_SELINUX_ADDR/STOREGATE/SLIDE64/SEED 只在 selinux_el0map_flip；
+  selinux_avc_probe 入参 w1=ssid（2117），x2=读回调表；键/过滤条件待解。
+- 下一步：找 avc-probe 查找键是否可按 ssid 扫（能翻 capability 节点）；或走 el0map_flip(SELINUX_ADDR) 直写 sig_enforce。
+
+## A790（goal round 109）gate 两条路的分叉点与 direct-store 路径（可指向 sig_enforce）
+- 在 capture_fops_taskwork_pid1_root_stage 0x3fcf0：getenv("IONSTACK_SELINUX_AVC_NODE")（字符串 0x12626）；
+  - 非空 + fd≥0 → 走 AVC-node gate（我们已跑通，flip 成功）。
+  - 为空 → 跳 0x401cc：那里 getenv("IONSTACK_SELINUX_DIRECT")（0xa5cd）。若为空 → 0x401f0 继续读
+    base+0x2447598 等；若非空且（w8 奇）→ 0x40734：strcmp 值为 scratch/store/resolve，
+    `store`/`resolve` 分支 → 0x40880 调 selinux_el0map_flip（0x53764）。
+- selinux_el0map_flip 读 env：IONSTACK_SELINUX_ADDR(0x10234, strtoull)、IONSTACK_SELINUX_STOREGATE(0x11e6c)、
+  IONSTACK_SELINUX_SLIDE64(0x14319)、IONSTACK_SELINUX_SEED(0x19b42)。
+  日志 `stage-selinux-el0map pid=%d uva=%p pte_at=%016zx old=%016llx new=%016llx target_pa=%016llx enforce=%s`
+  ⇒ 它走 EL0 别名/PTE 重映射路径写目标地址。
+- 该路径当前被 GL_SELINUX_AVC_NODE=1（g49_wrapper 恒导出）挡着不走；g49_wrapper 还 unset 了 GL_SELINUX_DIRECT/EL0MAP。
+- 下一步尝试：改 wrapper（不导出 AVC_NODE、导出 GL_SELINUX_DIRECT=store 与 GL_SELINUX_ADDR= sig_enforce 地址
+  + SLIDE64），走 0x401cc → el0map_flip；先要弄清 ADDR 是 image 地址还是 runtime 地址 + SLIDE64 语义。
+
+## A791（goal round 110）“store”是被跳过的 cve-word 写（指向 enforcing 词的线性别名）
+- 成功 run 的 cve 段（boot c062f1fb）：
+  `pre-voffset holder=ffffff800a68f1c0 text=ffffff8008240000 before=1`
+  `voffset read=8 value=ffffff7f68000000 phys_base=00000000a0240000 load=00000000a0080000 range_ok=1`
+  `pre-read addr=ffffffc0226a5200 voffset=ffffff7f68000000`
+  `read word=1 ok=1 kdp=0000000000000001`
+  `probe rc=0 stage-selinux-cve-read pid=23454 uid=2000 target=ffffffc0226a5200 word=1 ok=1 writes=0`
+  `... avc-node flip ... gate-done instead=1 word_ok=1 store=-1 ok=0` / `store-skip route=avc word=1`
+- target=ffffffc0226a5200 是 enforcing 词的线性别名（phys 0xa6a5200-0x8000000+0xffffffc000000000 形式的 direct-map）；
+  cve-read 读到 word=1（enforcing 开）。store(-1/skip) = cve-word 写（形如 `stage-selinux-cve-word ... write=%zd after=%u`）
+  在 route=avc 时被跳过（脚本 R5_GUARD 的设计：不写 enforce 防 RKP KDP_X60 reset）。
+- 汇总路径：
+  a) AVC-node gate（已成功，仅 security 类）；
+  b) direct/el0map（IONSTACK_SELINUX_DIRECT=store/resolve + ADDR/SLIDE64/SEED/STOREGATE，需 AVC_NODE 不设）；
+  c) cve-word 直接写 enforcing 词（被 skip）。
+- 设备现状：uptime~、a55su id=uid0、getenforce=Enforcing（同前）。
+
+## A792（goal round 111）★ srm/tests/support/selinux_stage.h 给出完整阶段语义（G986U1 模型）
+- 位于 186 `~/PhantomSU/srm/tests/support/selinux_stage.h`（758 行）与 kdp_target.h/c。
+- gate action (IONSTACK_SELINUX_CVE_STATE)：unset=none；read=只读探测；"1"=写0（Permissive）；"enforce"=写1；
+  "kdp-safe"=永不写 enforcing 词（用内核自己的门 /sys/fs/selinux/enforce → sel_write_enforce 发 RKP cmd0x60，或走 AVC node）。
+- kdp_page = rkp_init_data（G986U1 image+0x245D000；N981U 已改 0x2465000），内含 selinux_enforcing。
+  `selinux_target_in_kdp_page` 命中即拒绝（EL2 reset 保护）。
+- AVC node 布局：ssid@0(u32) tsid@4(u32) tclass@8(u16) allowed@0xc auditallow@0x10 auditdeny@0x14 seqno@0x18 flags@0x1c；
+  hash slot=(ssid^(tsid<<2)^(tclass<<4))&511；bucket head=avc+8+8*slot；node=list_head-0x28；next@node+0x28。
+  avc 指针在 selinux_state+0x10。
+- 常量：SELINUX_TSID_SELINUX=2、SELINUX_TCLASS_SECURITY=1、SELINUX_PERM_SETENFORCE=0x80、SELINUX_PERM_LOAD_POLICY=0x10。
+  ★ 注释：“policy load 与 setenforce 共享同一个 AVC node 键 (ssid,2,1)，只差这个 bit”。
+  ⇒ 我们翻的节点 permissive 后（avc_denied 返回 0 放行任意位）不只 setenforce，**security:load_policy 也会被放行**！
+- selinux_stage_run：须 uid=2000 且有 channel；avc_node!=0 → avc_node_flip；
+  cve_requested：cve_read_only→probe；否则需 opt_in→cve_write（before==1 时写0字节，受 kdp 页保护）。
+- avc_node_flip：target=node+0x1c，before→before|1（kdp_avc_plan），再写 4 字节。
+- 新方向：用已放行的 load_policy 加载一版自制策略（加 allow shell self:capability sys_module 等），或直接走 cve_write 写 sig_enforce。
+
+## A793（goal round 112）★★★ 用 flip 允许 load_policy → 加载 (typepermissive shell) 策略 → insmod 变 ENOEXEC
+- 步骤（新 boot 2e472ea8，base=0xffffff8008120000，sid=2116）：
+  1. app 链跑一次 → AVC flip 成功（node flags 0->1 write=4，effective_permissive，recheck ok=1）。
+  2. 186 上把设备策略转 CIL（写 p2cil.c：sepol_policydb_read + sepol_kernel_policydb_to_cil）→ /tmp/policy.cil
+     → 首行插 `(typepermissive shell)` → 写 cil2bin.c（cil_db_init + cil_set_policy_version(db,30) + cil_add_file +
+     cil_compile + cil_build_policydb + sepol_policydb_write）→ policy_mod30.bin（1584954 B，version 0x1e=30）。
+     ★ 不设 version=30 时 CIL 默认产出 33（0x21），内核直接 EINVAL/0 bytes。
+  3. a55su（uid0）dd if=policy_mod30.bin of=/sys/fs/selinux/load bs=2000000 count=1 → **rc=0 加载成功**。
+     （cat 分块写会 EINVAL: xwrite: Invalid argument —— selinuxfs 要求一次 write 整份镜像。）
+  4. 再 insmod（kln=base+0x119fe4=0xffffff8008239fe4 level=3）：
+     `insmod: failed to load /data/local/tmp/gl/kernelsu.ko: Exec format error`（ENOEXEC）
+     ⇒ SELinux 的 capability:sys_module 已过，卡在 **UH_LKM_BLOCK**（CONFIG_UH_LKM_BLOCK，ELF 头检查里无条件 ENOEXEC）。
+- 关键前提：flip 后的 AVC permissive 节点会被 policy reload 的 avc_ss_reset 清掉；但加载后 shell 已 typepermissive，不再需要节点。
+- 另验证：同内容策略 reload（上轮）成功后节点消失 → 无法再 load（这也是上一轮改版失败的原因之一：那次是 EINVAL/内容问题）。
+- 新村：getenforce 仍 Enforcing（全局 enforce=1，但 shell 域 permissive）。
+
+## A794（goal round 113）UH_LKM_BLOCK 是硬编码无条件拒绝（源码确认），唯有改内核
+- 源码 ~/ksrc_samsung/kernel/module.c:
+  - 2787-2791: `static int lkm_block(){ return RET_UH_LKM_BLOCK_FORCE; }`（无参数无变量）
+  - 2897-2902: elf_header_check() 里 `#ifdef CONFIG_UH_LKM_BLOCK if (lkm_block()!=RET_LKM_BLOCK_SUCCESS)
+      { pr_warn("UH: LKM is not allowed by Samsung security policy.\n"); return -ENOEXEC; }`
+  - include/generated/autoconf.h:2151 `#define CONFIG_UH_LKM_BLOCK 1`
+- ⇒ 没有 sysctl/参数/环境可绕，必须在 ELF 头检查之前改内核（text 或页表），或改走非 init_module 的路径（不存在）。
+- 现有写原语回顾：configfs_write_once 能写内核**数据**（AVC node flags 已验），但写 text 会因 RO 映射 fault。
+  要改 text 需要改页表（payload 的 selinux_el0map_flip 路线：IONSTACK_SELINUX_DIRECT=store + IONSTACK_SELINUX_ADDR，
+  内部 uva/pte_at/old/new/target_pa 重映射）—— 还没试验过。
+- 另：cve_target 由固定常量（selinux_enforcing 常量+kimage_voffset 推算）算得，源码段 0x3f8f0-0x3f9e8 没读 env
+  IONSTACK_SELINUX_ADDR；所以 cve_write 不能改指到 sig_enforce。
+- 下一步：试 el0map_flip（改 PTE 映射后写），目标：lkm_block() 的 text 或 sig_enforce。
+
+## A795（goal round 114）首次跑 el0map direct-store：rc=0 但地址链有误（hookheads 不在 N981U 符号）
+- 改 g49_wrapper.sh（186 assets）：注释掉 export GL_SELINUX_AVC_NODE=1；加 export GL_SELINUX_DIRECT=store、
+  GL_SELINUX_ADDR=0xffffff800ac4c9c0（sig_enforce image）、GL_SELINUX_EL0MAP=1；删掉原 unset GL_SELINUX_EL0MAP。
+  重建 APK 装机（/tmp/psu5.apk）。
+- 实测（boot 0xffffff80080a8000，slide=0x28000）：
+  - selinux-env: extra 含 IONSTACK_SELINUX_DIRECT=store / …ADDR…/…EL0MAP…
+  - catcher.log: `stage-selinux-direct-hooks pid=23789 va=ffffff800a50d208 q0=0 read=8`
+    `stage-selinux-direct-hookheads pid=23789 va=ffffff800a4efbe0 q0=204943480032322e q1=6120656369766564 read=8/8`
+    `stage-selinux-el0map-ret pid=23789 rc=0`
+    `stage-selinux-gate skipped reason=word_or_page_not_ready voffset=ffffff7f68000000 voffset_ok=1 word=1 kdp=0000000000000001`
+  - a59-entry.log: `phase=el0map-flip-ret pid=23789 ppid=23785 v=0`
+  - 因 AVC_NODE 未设 → R5_GUARD=0 → phase4 跑了 avc_client.sh：
+    `avc-client start uid=0 …; before=Enforcing; write1=1 enforce=1`（被拒，没触发 RKP）
+  - 未崩溃；getenforce 仍 Enforcing。
+- 发现：hookheads 的 va 减 slide = 0xa4c7be0 = G986U1 的 security_hook_heads（N981U 应 0xa4cf7f8），
+  且读出的 q0/q1 是 ASCII 垃圾 ⇒ el0map 路上还有 G986U1 常量没重定位（不是 0x7be0 立即数，来源待查）。
+  direct-hooks va−slide=0xa4e5208（= selinux_enforcing+8，随 enforcing 常量已对）。
+- 无法验证 sig_enforce 值：/sys/module/module/parameters/sig_enforce 对 uid0 也 Permission denied（SELinux）。
+
+## A796（goal round 115）修 memstart_addr 常量 → hookheads 读对（真指针）；el0map rc=0 但无细节日志
+- 补丁：n98i_u2 里 4 处 0x2447598（G986U1 memstart_addr，= kimage_voffset-0x10）→ N981U 0x244f1b0：
+  `mov w?, #0x7598` → `#0xf1b0`（movk #0x244 不变），4 处：0x40210、0x4062c、0x407c8、0x537a4。
+  n98i_u3 sha256=df84ed2a7856cd76625bf7b0ceca1e9be77720260415121a6d85352ce50fd725（jniLibs/gradle/profile 已换），重建装机。
+  （+0x648 = 0x244f7f8 = N981U security_hook_heads ✓）
+- 实测（同上 direct-store wrapper 配置）：
+  `stage-selinux-direct-hooks pid=23778 va=ffffff800a67d208 q0=0000000000000000 read=8`
+  `stage-selinux-direct-hookheads pid=23778 va=ffffff800a6677f8 q0=ffffff800a67d208 q1=ffffff800a67d230 read=8/8`
+  `stage-selinux-el0map-ret pid=23778 rc=0`（a59-entry: phase=el0map-flip-ret v=0）
+  ⇒ hookheads 读到真指针了（之前是 ASCII 垃圾）；但**没有**出现详细行 `stage-selinux-el0map pid=… uva=… pte_at=… old=… new=… target_pa=… enforce=…`。
+- AVC_NODE 关闭 → 跑 avc_client（write1 被拒）同 r114；getenforce 仍 Enforcing。
+- 下一步：搞清 el0map_flip rc=0 但无细节日志的原因（可能还需 env：SEED/SLIDE64/STOREGATE），或读其反汇编看它是否真的做了 PTE 改写/写哪里。
+
+## A797（goal round 116）STOREGATE 已生效：state/two-channel 出现；direct-pt e1/e2/e3=0；sig_enforce sysfs 不可写
+- 给 app_run_g49.sh 补映射：GL_SELINUX_STOREGATE/SEED/SLIDE64 → IONSTACK_SELINUX_*；
+  wrapper 加 `export GL_SELINUX_STOREGATE=1`（连同 DIRECT=store、ADDR=0xffffff800ac4c9c0、EL0MAP=1）。重建 APK 装机 reboot 跑。
+- 实测（boot base=ffffff80080c0000 slide=0x40000）：
+  - `kaslr-external-ok pid=23190 base=ffffff80080c0000 slide=0000000000040000 source=IONSTACK_KASLR_BASE`
+  - `stage-selinux-direct-pt map=image va=ffffff800a525200 memstart=0000000080000000 e1=e2=e3=0 ap2=-1 why=1`
+    （另有 map=alias/hooks/hookheads/modprobe/modprobe-alias 同 e=0）
+  - `stage-selinux-direct-hooks va=ffffff800a525208 q0=0`
+  - `stage-selinux-direct-hookheads va=ffffff800a50f7f8 q0=ffffff800a525208 q1=ffffff800a525230 read=8/8`
+  - `stage-selinux-state pid=23190 base=0x0 enforce=1`
+  - `stage-selinux-two-channel pid=23190 base=0x0 hit=0 enforce=1`
+  - `stage-selinux-el0map-ret pid=23190 rc=0`
+  - `stage-selinux-gate skipped reason=word_or_page_not_ready voffset=ffffff7f68000000 voffset_ok=1 word=1 kdp=0000000000000001`
+  ⇒ 加 STOREGATE 后多了 state/two-channel 行；但 PageTable 走查 e1/e2/e3 全 0（why=1）→ el0map 没真正改 PTE。
+- 关键结论（源码）：sig_enforce 是 `module_param(sig_enforce, bool_enable_only, 0644)`（kernel/module.c:307-308）；
+  params.c:315 param_set_bool_enable_only 在 `!new_value && orig_value` 时返回 -EROFS ⇒
+  即使 shell 域 permissive，也无法 sysfs 写 0 关 sig_enforce，必须内核内存写。
+- 本轮 getenforce 仍 Enforcing（没加载策略），root 会话 a55su uid0 在。
+
+## A798（goal round 117）gate 的 store 判定：CVE_STATE=read → store-skip；=1/enforce → selinux_kernel_store 写 enforce 文件（RKP 陷阱）
+- 反汇编 0x419a4：getenv("IONSTACK_SELINUX_CVE_STATE") → selinux_gate_plan(env) 得 action（NONE=0 READ=1 STORE_ZERO=2 STORE_ONE=3 KDP_SAFE=4）；
+  0x419b4 `and w8,w0,#6; cmp #2` → 只有 action∈{STORE_ZERO,STORE_ONE} 才进 store 分支；否则 0x41ac8 打印 `store-skip route=... word=%d`
+  ⇒ 我们一直传 cve=read（action=1）→ 永远 skip。这就是日志里 "store-skip route=avc word=1" 的来源。
+- store 分支（0x419c0→0x41aac）：用 0xffffff800ac2f9c0（G986U1 的 init_task 常量 0xf9c0，**没打补丁**）算
+  kaslr_image_addr/kimage_linear_alias，然后调 `selinux_kernel_store`（0x55d9c）。
+  - selinux_kernel_store 先 open("/sys/fs/selinux/enforce")（字符串 0x192c7），
+    再用 a53_find_current_task→读 task+0x7f8 等 链式定位，最后 `pwrite(fd,"0"/"1",1,0)`（0x560a0）；
+    写失败还会调 `selinux_avc_allow_setenforce`（0x5c4ec）再试。
+  - ⇒ action STORE_ZERO("1"/"0") 走的是写 /sys/fs/selinux/enforce 文件（enforcing_set → RKP KDP_X60 reset，
+    按 A784 已知陷阱）。**不能用 CVE_STATE=1 或 enforce**（要么被 SELinux 拒(我们已见过)，要么触发 RKP 重置）。
+- 目前只剩 el0map direct 路（IONSTACK_SELINUX_DIRECT=store + ADDR），其卡点是 direct-pt e1/e2/e3=0（页表项读不出）。
+- 另：payload 用来跑 page-table 走查的基址 base+0x2462000 = N981U empty_zero_page（值巧合/或已对）；
+  STORE 分支里 0xf9c0=G986U1 init_task（N981U 是 0xf980）未修。
+
+## A799（goal round 118）★ swapper_pg_dir 常量补丁 → direct-pt 页表走查通了（e1/e2/e3 有值 why=0）
+- 判因：direct-pt 读 e1 的地址是 x26 + ((va>>27)&0xff8)，x26 = kaslr_base + 0x2462000。
+  0x2462000 在 N981U 是 empty_zero_page(全零) → e1=0 → why=1。它本意是 swapper_pg_dir。
+  N981U: swapper_pg_dir=0xffffff800a4ea000 → offset 0x246a000。
+- 补丁（2 处，在 n98i_u3 基础）：0x402ac（mov w8,#0x2000→#0xa000，配 movk w8,#0x246）、
+  0x40848（mov w10,#0x2000→#0xa000）。new payload sha256=d3f2a38f5df561b8f3a2ea9e5591ffbecce49e667d5a7e2a8587423e422fe242；
+  同步 jniLibs/gradle/profile，重建装机，reboot 跑一次。
+- 实测（boot text=ffffff8008148000）：
+  ```
+  stage-selinux-gate-target image=ffffff800a5ad200 text=ffffff8008148000 ...
+  stage-selinux-gate-read ... voffset_ok=1 alias=ffffffc0225ad200 word=1 word_ok=1
+  stage-selinux-cve-read pid=22816 uid=2000 target=ffffffc0225ad200 word=1 ok=1 writes=0
+  stage-selinux-direct-pt map=image     e1=00000000b1bfe003 e2=00600000a2400791 e3=00600000a2400791 ap2=1 why=0
+  stage-selinux-direct-pt map=alias     e1=00000000b1bfb003 e2=... e3=... ap2=1 why=0
+  stage-selinux-direct-pt map=hooks     e1=00000000b1bfe003 ... ap2=1 why=0
+  stage-selinux-direct-pt map=hookheads e1=00000000b1bfe003 ... ap2=1 why=0
+  stage-selinux-direct-pt map=modprobe  e2=080000027fffd003 e3=0 why=4
+  stage-selinux-direct-hookheads va=ffffff800a5977f8 q0=ffffff800a5ad208 q1=...230 read=8/8
+  stage-selinux-state pid=22816 base=0x0 enforce=1
+  stage-selinux-two-channel pid=22816 base=0x0 hit=0 enforce=1
+  stage-selinux-el0map-ret pid=22816 rc=0
+  stage-selinux-gate skipped reason=word_or_page_not_ready voffset=ffffff7f68000000 voffset_ok=1 word=1 kdp=0000000000000001
+  ```
+  → 页表走查通过（image/alias/hooks/hookheads ap2=1 why=0）。但 el0map 仍然 rc=0 无详细行，
+    state/two-channel base=0x0 hit=0 → el0map_flip 还是没做真正的 PTE retarget（早退）。
+- 设备：uptime 354s，a55su uid0 在，getenforce Enforcing（本轮未加载 permissive 策略）。
+
+## A800（goal round 119）el0map 的 base=0：走 53ca4 `cbz w22 → 53d58 mov x28,xzr` 早退分支
+- selinux_el0map_flip 内：54180 `str x28,[sp,#120]`；54660 后打印 stage-selinux-state `base=` 即 x28。
+  - 正路：54134 `ldr x28,[x24]`（x24=GOT 0x70708 → &kaslr_base）→ kaslr base（非 0）。
+  - 早退路：53ca4 `cbz w22, 53d58` → 53d58 `mov x28,xzr` → b 54148 → x28=0 → base=0。
+    w22 = 53c5c `ldr w22,[x29,#104]`；[x29,#104] 全反汇编只有这一处读，没找到写
+    （可能经 stp/计算地址写入，或来自别的函数栈帧）。前一指令区有 `a53_bounded_read(fd, x28, buf=x29-0x68, 8)` 后查 `x1&3==3`。
+  - 另确认 base+0x1980000 = __start_rodata（N981U 0xffffff8009a00000）→ base 就是内核 base。
+- 结论：el0map_flip 这次走 base=0 的早退分支（rc=0），没有做 PTE retarget/写入。
+- 候选下一步：查 w22 为什么 0；或给 IONSTACK_SELINUX_SLIDE64 设 slide（app_run_g49.sh 可用 $BASE 算）。
+- 设备：uptime ~382s(前轮)；a55su uid0；getenforce Enforcing。
+
+## A801（goal round 120）CVE_STATE=1 + 常量→sig_enforce：gate-read 读到 1，但无 cve-write；第一次 run kernel_panic
+- 改 wrapper：GL_SELINUX_CVE_STATE=read→1；export GL_AVC_DENY_ONLY=1。payload 常量 0xa4e5200→0xac4c9c0
+  （MOVN 0xadff→0x363f、movk #0xa4e→#0xac4，9+9 处；sha 50a9ab0a…），重建装机。
+- 第 1 次 run：stage-b 阶段 kernel_panic（bootreason=kernel_panic，uptime 归零）→ 判定为 hybrid 阶段偶发（A717 类）。
+- 第 2 次 run（同 build）：跑完 a59-result ok=1。日志：
+  `stage-selinux-gate-target image=ffffff800adec9c0 text=ffffff8008220000 ...`（=sig_enforce runtime）
+  `stage-selinux-gate-read ... alias=ffffffc022dec9c0 word=1 word_ok=1 kdp=0000000000000001`
+  `stage-selinux-direct-pt map=image ... e2=080000027fffc003 e3=0 ap2=-1 why=4`（sig_enforce 的 PTE 走到 2MB block 层）
+  `... map=alias ... ap2=0 why=0`
+  `stage-selinux-state base=0x0 enforce=1`
+  `stage-selinux-el0map-ret rc=0`
+  `stage-selinux-gate skipped reason=word_or_page_not_ready ... word=1 kdp=...1`
+  `stage-selinux-gate-restore enforce=1 ok=0`
+  ⇒ **没有任何 `stage-selinux-cve-*` 行**（round 118 时 CVE_STATE=read 是有 cve-read 的）→ CVE_STATE=1 未触发 cve_write。
+  a59-entry.log 的 gate 段 phase 也只到 gate-kdp-ret → el0-probe-restored，无 cve phase。
+- 待查：CVE_STATE=1 为何不走 cve_write 分支（可能 read_only=false 时走别处/提前返回）。
+- ★ 子代理调研（magisk-research）：Magisk 是**用户态**实现（magiskinit/magiskd/su），官方文档有 Exploits 部署路径
+  （euid=0 + 能 reload sepolicy），有 Huawei/Honor 真机 live 安装先例（NOH-AN00、LIO-AL00、Honor AAP-AN00）；
+  KernelSU/SukiSU/APatch 全要内核/boot 修改，锁定 BL 下无解；三星 4.19 同分支 G781W 公开项目 KernelSU 明确失败。
+  ⇒ 备选路线：用现有 uid-0 + sepolicy reload 能力跑 Magisk 用户态 live 安装（官方 avd_setup.sh 流程）。
+
+## A802（goal round 121）★ 转 Magisk 用户态 live 路线；突破 DEFEX：bind-mount 白名单 + exec -a
+- 调研（子代理）：Magisk 用户态（magiskinit/magiskd/su），官方 Exploits 路径 = euid0 + 能 reload sepolicy；华为真机先例。
+- 恢复 round-112 配置（AVC wrapper /tmp/g49_wrapper.bak + u4 payload d3f2a38f），rebuild/install/reboot →
+  app 链 AVC flip 成功（`stage-selinux-avc-node flags=0->1 write=4`，ssid 2113）→ a55su dd policy_mod30.bin → rc=0
+  → shell 域 permissive（/data/adb 可 ls 了）。
+- Magisk v26.4 三星专用 APK（/mnt/e/shuaji/Note20/）：unzip lib/arm64-v8a/libmagisk64.so→magisk、
+  libmagiskpolicy.so→magiskpolicy、libmagiskinit.so→magiskinit、libbusybox.so→busybox（+magisk32）→
+  推到 /data/local/tmp/gl/magisk_files/（755，uid2000 可执行：`magiskpolicy --help` rc=0）。
+- ★ DEFEX 发现（源码 ksrc_samsung/security/samsung/defex_lsm）：
+  - `task_defex_safeplace()`：`CHECK_ROOT_CREDS(cred)`（uid==0||gid==0||euid==0||egid==0）且目标路径不在
+    `feature_safeplace_path` 白名单 → 判 violation → `kill_process()`（SIGKILL）；
+  - 白名单是编译进内核的 defex_rules.c 静态表（/system/bin/blkid、/system/bin/sh、/system/bin/cmd…），
+    没有运行时可改的 sysfs（/sys/kernel/defex 不存在）。⇒ uid0（a55su）执行任何 /data 二进制都被 Killed
+    （实测 magisk、magiskpolicy、busybox 全 Killed）。
+  - **绕过**：uid0 有 mount 权限——`mount --bind /data/.../magisk /system/bin/blkid` rc=0（blkid 是白名单里的真二进制），
+    然后 `exec -a magisk /system/bin/blkid -v` 正常输出 "No daemon is currently running!"。
+- 下一步：按官方 avd_setup.sh 做 Magisk live（MAGISKTMP=/debug_ramdisk 需 mount tmpfs；/data/adb/magisk 等目录；
+  `magisk --preinit-device` → `magiskpolicy --live --magisk` → `--post-fs-data` → `--service` → `--boot-complete`）。
+
+## A803（goal round 122）★ Magisk 用户态 live 跑通：magiskd + su (u:r:magisk:s0)
+- 重跑 AVC chain 多次（stage-a panic → a59 install-window-miss ENOTTY → kernel_panic → 成功）：
+  `stage-selinux-avc-node flags=0->1 write=4`，`avc-node effective-probe ... effective_permissive`，recheck ok=1；
+  `a55su sh t9.sh` → dd policy_mod30 → load_rc=0（shell permissive）。
+- ★ mount 传播坑：toybox mount 不认 `--make-rprivate`（报 bad /etc/fstab），`unshare -m` = Operation not permitted；
+  bind 到 blkid 会沿 peer group 污染源路径（/debug_ramdisk/* 或 /data 源）。绕法：**每一步用全新源文件**
+  （mg_a/mp_a/mg_b/mg_c），并每步 ls 核对大小；源路径被污染后不再复用。
+- ★ magisk 二进制补丁（绕 `connect_daemon` 的 exe 前缀检查，daemon.cpp:439-445 `str_starts(/proc/self/exe, get_magisk_tmp())`）：
+  `get_magisk_tmp()` 只判 /debug_ramdisk/.magisk 或 /sbin/.magisk 存在；而 uid0 执行 /debug_ramdisk 下文件被 DEFEX 杀。
+  反汇编定位：字符串 0x75bd → 引用 0x1dbb8；分支 `1db74 ldrb w8,[x21]; 1db78 cbz w8,1dbb4; 1dbac bl str_starts; 1dbb0 cbz w0,1dbc0`。
+  补丁：file offset **0x1dbb0**: `80000034` → `04000014`（`cbz w0,1dbc0` → `b 1dbc0`）。
+  生成 /tmp/mf/magisk_p（sha 待补）→ 推设备为 mg_c（298824）。
+- live 流程（live3/live4）：mount tmpfs /debug_ramdisk; mkdir /data/adb/magisk 等; cp mg_a/mp_a/mg_b;
+  .magisk/{device,worker}、config、live; `exec -a magisk /system/bin/blkid --preinit-device`（输出 cache rc0）；
+  `exec -a magiskpolicy … --live --magisk` rc0；补丁 magisk `--post-fs-data`/`--service`/`--boot-complete` 全 rc0；
+  `-v` → `9df4eb0b:MAGISK:R`，ps 见 magiskd(uid 0)。
+- ★ su 判定：daemon `is_client(pid)` 要求客户端 /proc/pid/exe 的 dev/ino == magiskd 的 exe inode → 必须以同一文件调用：
+  `exec -a su /system/bin/blkid -c id` → uid=0 u:r:magisk:s0（成功）。
+  另 /debug_ramdisk/su 原指向 tmpfs 另一份 magisk（inode 不同）→ ACCESS_DENIED；改 ln -sf /system/bin/blkid /debug_ramdisk/su 后可用。
+  su 授权：sqlite `INSERT OR REPLACE INTO policies VALUES (2000,2,0,1,1)`（ALLOW=2），需 uid0 客户端发（SQLITE_CMD 要求 is_root）。
+  实测 uid 2000、10388 均可 su（10388 用 busybox setuidgid 验证）。
+- Manager app（/mnt/e/shuaji/Note20/Magisk-v26.4-三星专用.apk，包名 com.topjohnwu.magisk）已装；
+  但首页「安装/当前」显示**无法获取**：app ShellInit 的 root shell 初始化会 `exec $localBB sh`
+  （/data/app/.../libbusybox.so）或 $MAGISKTMP/.magisk/busybox/busybox → uid0 执行非白名单路径被 DEFEX 杀。
+  已试：/system_ext/bin 挂 tmpfs 放 su/magisk 符号链接→/system/bin/blkid（PATH 已可见）；
+  app 的 libbusybox.so 换成 symlink→/system/bin/sgdisk（sgdisk 已 bind busybox）；重启 app 仍「无法获取」。
+  疑点：daemon 一直 `pkg: cannot find com.topjohnwu.magisk for user=[0]`（签名不匹配，manager 静默放行没生效）。
+- 设备状态（round 122 末）：magiskd 在跑（pid 7152）；su 可用；/system/bin/blkid=mg_c bind；/system/bin/sgdisk=busybox bind；
+  /system_ext/bin=tmpfs(su,magisk)；/debug_ramdisk=tmpfs(magisk等)。**重启即全部消失**（live 模式）。
+  脚本：/data/local/tmp/gl/{magisk_live3.sh,magisk_live4.sh,mg_fixsu.sh,mg_path.sh,mg_appbb2.sh,mg_allow.sh,mg_allow2.sh}。
+
+## A804（goal round 123）★ Manager 修好：SELinux 标签（chcon system_file）→ 首页显示 9df4eb0b(26400) + 超级用户列表 Shell
+- 现象：Manager 装好但首页「安装/当前 无法获取」；本地 100 次 ps 采样 app 启动全程**无 su/blkid 进程** → app 根本没 exec 成。
+- 排查：app 命名空间内 /system_ext/bin/su、/system/bin/blkid 都在；`ls -Z` 显示
+  `/system/bin/blkid` `u:object_r:shell_data_file:s0`（bind 自 /data/.../mg_c）、
+  `/system/bin/sgdisk` 同 shell_data_file、`/system_ext/bin/su` `u:object_r:tmpfs:s0`、
+  `/debug_ramdisk/magisk` `system_file`。
+  ⇒ untrusted_app（enforcing）exec shell_data_file/tmpfs 被拒（无 AVC 可见，audit 静音）。
+- **修复**（uid0/a55su，shell 域 permissive）：
+  `chcon u:object_r:system_file:s0 /data/local/tmp/gl/mg_c`（同 inode→/system/bin/blkid 变 system_file）
+  `chcon u:object_r:system_file:s0 /data/local/tmp/gl/magisk_files/busybox`（→/system/bin/sgdisk）
+  `chcon -R u:object_r:system_file:s0 /system_ext/bin`（注：ls 仍显示 tmpfs，但已够用）
+  → 重启 app 出现「需要修复运行环境」弹窗（点取消，不做额外安装/重启）
+  → 首页：`Magisk 安装 当前 9df4eb0b (26400)`、`Ramdisk 是`、按钮「卸载 Magisk」
+  → 超级用户页：`[SharedUID] Shell (com.android.shell)`（我们插的 uid 2000 allow 行）。
+- 最终验证（round 123）：
+  `su -c "id; cat /proc/self/attr/current"` → `uid=0(root) … context=u:r:magisk:s0` / `u:r:magisk:s0`
+  `magisk -v` → `9df4eb0b:MAGISK:R` ；`magisk -V` → `26400`；`ps` → `7152 0 magiskd`
+  `ls -Z`：/system/bin/blkid、/system/bin/sgdisk = `u:object_r:system_file:s0`。
+- 结论：Magisk（同类 root 管理器）用户态 live 安装**完整可用**（Manager UI + magiskd + su）。
+  仍为 live：**重启则全部丢失**（需重跑 flip → policy_mod30 → live3/4 → chcon）。KernelSU LKM 路线已证不可行（A801 等）。
+
+## A805（round 124）版本调研 + 模块系统实测（装/挂载/脚本全链路通）
+- 版本：官方最新 **v31.1**（2026-10-25；v31.0 2026-09-04 UI Compose 重写+内置终端；v30.7 2026-02-23）；我们用 v26.4（2023-11）。
+- 「三星专用」= fei-ke/Magisk 的 mod：最新 **v28.0-mod**（2024-11-15），此前 v27.0-mod、v26.4-mod。
+- 官方无“临时 root”特性；只有 **Exploits 部署路径**（euid=0 + reload sepolicy）+ avd_setup.sh。
+  先例：NOH-AN00（HarmonyOS 5.10.43）用 **Magisk 31.1** live 安装 + 模块系统（Zygisk Next/Vector）成功 ⇒ 新版同样可 live。
+  注意：NOH 文档称 31.1 已无内置 Zygisk，但官方 v31.0 changelog 仍有 `[Zygisk]` 条目（支持 Android 17）——矛盾，未核实。
+- 其它分支：Kitsune Mask(Magisk Delta/HuskyDG) 31.0-kitsune；KernelSU-Next Samsung 5.10 fork；DFRoot S21（5.4, 锁 BL 临时 root + KernelSU）；**没有 4.19/N981U 现成分支**。
+- Magisk 源码可 build（build.py）；我们的 connect_daemon exe 前缀检查可直接改源码而非二进制补丁。
+- 模块实测（live 26.4）：
+  * `magisk --install-module zip` 要求 /data/adb/magisk/{busybox,util_functions.sh} + `$MAGISKTMP/.magisk/busybox/busybox` 存在；
+    缺 util_functions.sh → “Incomplete Magisk install”。补 APK assets/*.sh（util_functions/boot_patch/module_installer/uninstaller/addon.d/stub.apk）后安装成功。
+  * install_module 写 **/data/adb/modules_update**，下次 daemon boot `Upgrade / New module` 整目录替换 /data/adb/modules/<id>
+    （所以事后往 modules/<id> 补的脚本会被覆盖；要写进 modules_update）。
+  * 模块 system 文件 magic mount 成功：`/system/etc/gltest_marker` 出现，mountinfo bind 自
+    `/adb/modules/gltest/system/etc/gltest_marker`。
+  * 模块脚本(post-fs-data.sh)起初 **DEFEX 杀**：magiskd 用 `$MAGISKTMP/.magisk/busybox/busybox` 执行(uid0 非白名单) → rc=137。
+  * 绕过：`bootstages.cpp:237 cp_afc(DATABIN/busybox → $MAGISKTMP/.magisk/busybox/busybox)`，Rust `copy_to` 保留 symlink
+    (files.rs:690-694)。故把 /data/adb/magisk/busybox 做成 symlink→/system/bin/sgdisk(绑 busybox)；
+    启动时 cp 过去仍是 symlink → exec 判定路径=/system/bin/sgdisk(白名单) → 不被杀。
+  * ★ 顺序陷阱：**`magisk --stop` 会把 shared 组的 /system/bin/sgdisk bind 一起清掉** → 必须 stop 之后再 bind，再起 daemon(live4)。
+  * 实测：stop → bind → live4 → `ls /system/bin/sgdisk`=busybox(2149248) 且 `.magisk/busybox/busybox -> /system/bin/sgdisk` →
+    `cat /data/local/tmp/gl/mod_ran.txt` = **gltest_ran** ✓；logcat `gltest: exec [post-fs-data.sh]`。
+  * 结论：**模块安装 + 文件挂载 + 脚本执行 全通**（当前 live 26.4）。
+  * 未做：Zygisk / LSPosed / Zygisk Next —— 需 zygisk 开关 + zygote 重启（或 Zygisk Next 模块自身脚本），留待下一轮。
+
+## A806（round 125）v31.1 源码编译（打补丁）→ live 部署：su 通，Manager 未识别
+- 源码：/tmp/mk311/Magisk-31.1git = `git clone --depth 1 --branch v31.1 --recurse-submodules --shallow-submodules`
+  （子模块必需：cxx-rs/libcxx/lsplt/crt0/lz4/system_properties/xz-embedded；tarball 里是空目录）。
+- 构建：`python3 build.py ndk` 下载 ondk **r30.1** 到 /opt/android-sdk/ndk/magisk；
+  `config.prop` 写 `abiList=arm64-v8a`（只编 1 个 ABI，4 个 ABI 太慢）；`python3 build.py -r native`
+  → native/out/arm64-v8a/{magisk 2721504, magiskpolicy 2628640, magiskinit 1956080, magiskboot 2989856}。
+- **源码补丁**（native/src/core/daemon.rs，v31 已用 Rust）：
+  去掉 exe 前缀检查 —— 原 `if cstr!("/proc/self/exe").read_link(&mut buf).is_err() || !buf.starts_with(get_magisk_tmp().as_str())`
+  改成 只判 `read_link(...).is_err()`。其余无改动（is_client 同 inode 逻辑仍在）。
+- 配套：官方 Magisk-v31.1.apk（v31 里 magisk 二进制叫 `libmagisk.so`；extract lib/arm64-v8a/libbusybox.so → busybox）
+  + APK assets/*.sh（util_functions.sh 等）→ 推到 /data/local/tmp/gl/v31/。
+- live 脚本 v31_live2.sh（/data/local/tmp/gl/）：umount/mount tmpfs /debug_ramdisk → cp magisk/magiskpolicy →
+  mkdir .magisk/{device,worker}、touch config、live → `exec -a magisk /system/bin/blkid --preinit-device`（cache）
+  → `exec -a magiskpolicy ... --live --magisk`（policy=0，warnings Type magisk already exists / class memfd_file does not exist）
+  → `--post-fs-data / --service / --boot-complete`（全 0）→ `-v` = **0972f67d:MAGISK:R**。
+  （源文件用 m_a / p_a / m_b 三份全新名，否则 mount 传播把源污染成 magiskpolicy —— 同 A803 坑。）
+- 坑：v31 magiskd 启动后把 **/system_ext/bin** 换成它自己的挂载（magisk/magiskpolicy 文件 + `su->./magisk`、`resetprop->./magisk`、`supolicy->./magiskpolicy`），
+  且 readonly。于是 su 客户端 exe inode（=/debug_ramdisk/magisk）≠ magiskd exe inode（/system/bin/blkid）→ ACCESS_DENIED。
+  解法：`mount --bind /system/bin/blkid /debug_ramdisk/magisk` → 三处同 inode 66334/1585839 → `su -c id` = uid=0 u:r:magisk:s0 ✓
+  再叠挂 tmpfs 到 /system_ext/bin（umount 失败但 mount 成功）→ ln -sf su/magisk/resetprop → /system/bin/blkid → `magisk -v` 可用。
+- 现状（round125 末）：su ✓、magisk -v=0972f67d:MAGISK:R ✓、/data/adb/modules/gltest 仍在；
+  v31.1 Manager APK 已装（先 uninstall 了三星专用 26.4 app，签名冲突），但首页显示 **「Magisk 未安装 / Ramdisk 否」**
+  → app 的 ShellInit root shell 初始化还没通过（与 v26 时同类问题：libbusybox/DEFEX）。
+- 另：fei-ke 三星专用 mod 相对官方只多 6 行（bootstages 的 post-fs-data 里 bind 空目录到 /system/app/ActivationDevice_V2，
+  我们设备上该路径不存在，logcat 报 No such file or directory，不需要）。
+
+## A807（round 126）v31.1 Manager「未安装」修好：/product/bin 注入被 DEFEX 杀 → 源码禁用 inject + umount 旧挂载
+- 现象：v31.1 live 起来、su 正常，但 Manager 首页「Magisk 未安装」。
+- 排查：
+  - app ns 看不到 socket（旧 /debug_ramdisk）→ 用户重启后重做（单次 mount tmpfs /debug_ramdisk，不再 umount）→ app ns 能看到了。
+  - app 有 su 子进程、magiskd 有 libbusybox.so 子进程 → root shell 已建立。
+  - DB policies：(2000,2),(10394,2)；v31 SuPolicy 枚举 Query=0,Deny=1,Allow=2,Restrict=3 → 2=Allow ✓。
+  - ★ 真因：v31 的 inject_magisk_bins（module.rs:439，调用 887）把 magisk/magiskpolicy/su 等注入 PATH 里的 /product/bin
+    （MAGISK_BIN_INJECT_PARTITIONS 含 /product/），而 PATH 里 /product/bin 排在 /system_ext/bin 前 →
+    root shell 里 `magisk -v` 命中 /product/bin/magisk（非白名单）→ uid0 exec 被 DEFEX 杀（rc=137）→ fastCmd 空 → 未安装。
+    （同因也解释 `magisk --sqlite`/`magiskpolicy` 被 Killed。）
+- 修复：
+  1) 源码补丁 module.rs：删掉 `if get_magisk_tmp() != "/sbin" || ... { inject_magisk_bins(...); }` 那 3 行；
+     `python3 build.py -r native magisk` → 新 magisk 2713192 字节（/tmp/magisk_v2）。
+  2) 推为 /data/local/tmp/gl/v31/m_c；stop 旧 daemon → bind sgdisk=v31/busybox2、blkid=m_c →
+     preinit/postfs/service/bootc 全 0 → `mount --bind /system/bin/blkid /debug_ramdisk/magisk`（同 inode）。
+  3) `umount -l /product/bin`（旧 daemon 留下的 magic-mount worker 挂载）→ /product/bin 恢复原样（init.qti.display.sh/qvirtmgr）。
+- 验证：inode 一致 daemon_exe=blkid=dbg_magisk=66325/1490579；su -c id → uid=0 u:r:magisk:s0；magisk -v → 0972f67d:MAGISK:R；
+  Manager 首页：`Magisk 0972f67d (31100)`、`Zygisk 禁用`、`Ramdisk 是`、`App 31.1 (31100)`（弹「需要修复运行环境」点取消）。
+- 重做链（重启后）：Shizuku → PhantomSU 点「启动 root 会话」→ a55su → t9.sh → v31_full.sh（/debug_ramdisk tmpfs、sgdisk、4 阶段、
+  inode bind、/system_ext/bin tmpfs+symlinks、chcon）→ 若 /product/bin 有残留就 `umount -l /product/bin`。
+- 提醒：以后起 daemon 要用无 inject 的 m_c，不要再用 m_a2/m_b2（会把 /product/bin 注入带回来）。
+
+### A807 补：A807 之后「重启重做」用 v31_redo_final.sh（main 二进制用无 inject 的 m_c，不是 m_b2）
+- 脚本：/data/local/tmp/gl/v31_redo_final.sh（内容：mount tmpfs /debug_ramdisk → busybox2→/system/bin/sgdisk →
+  /data/adb/magisk/busybox symlink → cp m_c/p_a2 → .magisk/{device,worker,config,live} →
+  preinit(m_a2)/policy(p_a2)/postfs(service/bootc 用 m_c) → `mount --bind /system/bin/blkid /debug_ramdisk/magisk` →
+  /system_ext/bin tmpfs + su/magisk/resetprop/magiskpolicy 4 个 symlink → chcon → `umount -l /product/bin`）。
+- 需在 a55su（uid0）+ t9.sh 之后跑。若 /product/bin 之前被旧 daemon 注入过，最后那步 umount -l /product/bin 即可清掉。
+- Zygisk 状态：需要 settings 表里 `zygisk=1`（当前 DB 只有 bootloop=0 → 默认关）；v31.1 的 Zygisk 功能还在，
+  要开得 sqlite 写 'zygisk'=1 后重启 zygote（live 模式下有风险：zygote 重启我们曾见 adb 掉线/整机重启）。
+
+## A808（round 127）装模块不用重启整机：重启 magiskd 重跑 boot 阶段即可（脚本 /data/local/tmp/gl/v31_restart.sh）
+- 结论：模块是在 magiskd 的 post-fs-data 阶段挂载/执行的，**不需要重启整机**；`magisk --stop` 后重跑
+  --post-fs-data / --service / --boot-complete 就能生效（v26 时已验，v31 再验一次）。
+- 脚本 v31_restart.sh 步骤（a55su 下跑）：
+  /system_ext/bin/magisk --stop → kill 残留 magiskd → mount --bind v31/busybox2 /system/bin/sgdisk →
+  ln -sf …/sgdisk /data/adb/magisk/busybox → mount --bind v31/m_c /system/bin/blkid →
+  --post-fs-data → --service → --boot-complete → -v → `mount --bind /system/bin/blkid /debug_ramdisk/magisk` →
+  `umount -l /product/bin`。
+  （--stop 会清掉 shared 组的 bind，所以必须重新 bind sgdisk/blkid；/system_ext/bin 的 tmpfs+symlink 不受影响。）
+- 实测（03:23）：postfs/service/bootc 全 0，-v=0972f67d:MAGISK:R；logcat
+  `Running module post-fs-data scripts` / `Running module service scripts`；`/data/local/tmp/gl/mod_ran.txt` = **gltest_ran**
+  （模块 post-fs-data.sh 跑了）；`/system/etc/gltest_marker` 存在（内容 hello，magic mount 生效）；su 仍 uid=0 u:r:magisk:s0。
+- 模块仍然持久在 /data/adb/modules（重启整机后也还在，重跑 live 链会自动加载）。
+- 限制：涉及 zygote 的模块（Zygisk / LSPosed / Zygisk Next）需要重启 zygote 才生效——
+  而 live 模式下重启 zygote 有掉 adb / 整机重启风险（见 A807），暂不试。
+
+## A809（round 127）Zygisk 内置版成功 + LSPosed 手动安装 + ★apex bind 事故（设备需手动重启恢复）
+- 用户纠正：内置 Zygisk 与 Zygisk Next 冲突，二选一（droidrooter 2026 指南/ZygiskNext 官方要求/ReZygisk 页均明确）。
+  **内置已注入成功**：kill zygote 软重启后 zygote64 maps 里出现 /system/lib64/libzygisk.so（3 段映射，inode=magisk exe 1490579），
+  且软重启没丢 root（uptime 连续）。Zygisk Next 模块目录已删（/data/adb/modules 只剩 gltest + zygisk_lsposed）。
+- Zygisk 开启方式：settings 表写 `zygisk=1`（magisk --sqlite）→ 重跑 post-fs-data（读 DB 置 zygisk_enabled）→ boot-complete 时
+  zygisk.reset(true) 设 `ro.dalvik.vm.native.bridge=libzygisk.so` → 重启 zygote（kill zygote64 比 ctl.restart 安全：上次
+  setprop ctl.restart zygote 触发了整机 reboot，这次 kill 后 init 拉起、root 未丢）。
+- LSPosed v2.2.1 (7912) 手动安装（官方 --install-module 被卡在在线 license 的 sign_tool，/dev/tmp 下 uid0 exec 被 DEFEX 杀）：
+  186 上 7z 解 zip（zstd 压缩，python zipfile 不支持）→ tar → 推设备 → 解到 /data/adb/modules/zygisk_lsposed →
+  chmod/chcon、zn_modules.arm64-v8a.txt→zn_modules.txt、mkdir /data/adb/lspd + touch skip_online_request（离线 license 标记）、
+  补 machikado 文件（96B 二进制 blob）。magiskd 软重启后 service.sh 被执行，daemon 一次跑起来过
+  （LSPosedService starting server... version 2.2.1、log 文件生成于 /data/adb/lspd/log/）。
+- ★ lspd 被 DEFEX 杀的根因链（dmesg: safeplace violation child=/data/adb/modules/zygisk_lsposed/lspd uid=0）：
+  模块目录里的 lspd（app_process 包装脚本）exec d_path 在 /data/adb → uid0 非白名单 → SIGKILL(137)。
+  正确解法（未完成）：把硬编码 dir 的 lspd_fixed2 bind 到 /system/bin/vdc（白名单），脚本内 exec 的
+  /system/bin/sh 与 /system/bin/app_process64 也在白名单 → 应可存活。
+  之前 tombstone 的 ClassNotFoundException 是因为 lspd_fixed 里 dir 硬编码错了（/data/local/tmp/gl，classpath 找不到 daemon.apk）。
+- ★★★ 事故：为了给 lspd 找白名单目录，把含 lspd 的目录 bind 到 /apex/com.android.runtime/bin →
+  破坏 /system/bin/sh 执行（adb 全部命令 error: exec '/system/bin/sh' failed: Permission denied，push 仍可用）。
+  教训：**永远不要 bind /apex/* 目录**；文件级 bind 到 /system/bin/<白名单文件> 是安全路线。设备等用户手动重启恢复（挂载在 RAM）。
+- 重启后恢复链：Shizuku → PhantomSU 点按钮（注意 UI 变化后重新 dump bounds）→ a55su → t9.sh → v31_redo_final.sh →
+  lspd_fixed2（dir=/data/adb/modules/zygisk_lsposed）bind→/system/bin/vdc → setsid /system/bin/vdc 起 lspd → 验证 LSPosedService。
+
+## A810（round 128）LSPosed lspd 40秒死亡根因推理 + 正确依赖顺序 + 设备再次断连
+- 主板澄清：这是**裸主板**（无屏/无电池/无传感器），dumpsys 里 display/battery 数据全是假象；
+  "屏幕黑"实为 adb 掉线无法观测；panic 名里的 tcharger 是固件看门狗串。用户 8GB 内存确认（MemTotal 7829748kB）。
+- 连续两次 adb 全断（ping 丢）→ 主板自行恢复（04:35、04:44），每次恢复后 uptime 归零 = 实际发生了重启。
+  adbkeep 缺陷（子代理报告）：无网络变化回调、5555 自连 bug、代理死后恢复慢（15min Job）。
+- lspd（v2.2.1 daemon）7+ 次实例全部 ~40-50s 死，两种死法：
+  a) SEGV pc=0x314（lr=sp=pc 野跳转，x19/x20=4b88026d 栈上垃圾）——17085/18023/18730；
+  b) 无 tombstone 无 defex 无 kill 记录，binder ioctl -22 后消失——1235/13265/8761/14635。
+- ★ 推理（全证据链）：lspd 是 daemon，要连 zygote 内的注入模块；zygote maps 只有 libzygisk.so×3、
+  **从无 lsposed 的 so**。magiskd 04:39 日志 `openat 'zygisk/armeabi-v7a.so': ENOENT`——当时 32 位 so 缺失
+  （04:44 才补 armeabi-v7a.so；arm64-v8a.so 04:20 已补）。magiskd 的 zygisk module_fds 启动时缓存，
+  zygote 上次注入发生在 so 缺失时代 → zygote 内模块列表无效 → lspd 连上后拿到畸形数据 → 踩内存死。
+  相关性 100%：lspd 死 ⟺ zygote 内无 lsposed 模块。
+- ★ 正确依赖顺序（之前顺序一直错）：
+  1) 两个 zygisk so（arm64-v8a.so + armeabi-v7a.so）必须存在；
+  2) magiskd 必须在 so 齐之后启动（post-fs-data 扫描缓存 module_fds）——04:45 软重启过（13887）✓；
+  3) zygote 必须在 magiskd 之后重启（fork 时连 zygiskd 拿 fds → dlopen lsposed so）——**上次 kill 被中断，未完成**；
+  4) lspd 最后启动。
+  验证标准：kill zygote 后 maps 里必须出现 lsposed 的 so（不只是 libzygisk×3），lspd 才能活过 40s。
+- 遗留：m_c 无 inject 版 magisk 已在 /data/adb/magisk（2713192）；odex 已编译（oat/arm64/daemon.odex 1812840B）；
+  lspd_fixed3（cd 修正版）bind 到 /system/bin/vdc 执行（绕 DEFEX，脚本 d_path 是 /system/bin/vdc 白名单）。
+  设备 04:50 又 offline（可能又是重启/断网），待恢复后按 1-4 顺序执行。
+- 行为教训（用户两次点名）：① mount/bind 前 must 推演影响面（apex 事故）；② 遇到异常先汇报再边查边报；
+  ③ 思考强度开最大且要**输出思考内容**，不许打地鼠式执行。
+
+## A811（round 216）5分钟联网搜索完成 + 关键新认知 + 修正 machikado 假 blob 误判
+- 搜索窗口 04:58:20→05:03:29（309s，web_search + marvis_search + web_fetch 多轮）。
+- ★ 关键发现1：LSPosed 官方 CHANGELOG（github.com/LSPosed/LSPosed/blob/HEAD/CHANGELOG.zh.md）
+  v2.2.2 (2026-11-29) 修复：「框架在软重启后可能无法正常工作的问题」「管理器在部分三星 One UI 设备上启动时可能崩溃的问题」；
+  v2.2.3 (2026-12-18)「优化 Hook 性能及运行稳定性」；最新构建 v2.2.3-7998（2026-12-31 UTC）。
+  我们装的是 v2.2.1-7912（2026-10-05），比修复版旧 2 代，且我们的做法（kill zygote64）就是软重启！
+- ★ 关键发现2：Magisk issue #4777（yujincheng08）「Zygisk can only be loaded once」：
+  soft-reboot 是已知会破坏 Zygisk 的场景；Huawei/三星有 3 个 zygote，按鸽巢原理必有一个 zygote 注入不到。
+- ★ 关键发现3：JingMatrix/NeoZygisk issue #154：三星 DEFEX 会拦 /data/adb 下的 zygisk 注入
+  （app_process64 访问 libzygisk.so 报 Immutable root violation，zygote 崩溃）。三星上 zygisk 确有平台风险。
+- 关键发现4：LSPosed discussion #3076：7912 的 lspd 在 boot 期持全局 monitor ~15s，导致 15+ app 进程被 AMS 10s start timeout 杀掉；
+  维护者 Howard20181 回复「Update to the latest CI build before reporting」。
+- 关键发现5：ZygiskNext wiki：Magisk 用户要用 ZN 必须关闭内置 Zygisk（magisk compat 代管模块挂载）。
+- 修正：验证设备 machikado 哈希 = 1b4231d0605c31db34084261be90851bea34db40dc4bf85540d22548533196c5
+  与 186 官方 machikado.arm64 完全一致（不是 96B 假 blob，误判撤回）。
+- 设备现状（只读确认）：又发生 kernel_panic,fatal_daept 重启（uptime 689s）；a55su 可用 uid=0；
+  已跑 t9.sh（permissive）；无 magisk（su not found）；/data/adb/modules/zygisk_lsposed/zygisk 两个 so 在。
+- 修正后的下一步计划：
+  1) 升级 LSPosed 到 v2.2.3-7998（官方 zip，sha256 f813898532f1dfbf281b5c6e6969c9014d2e5ed534a47dd04e172e0deadf7ecb）；按 customize.sh 手工布署；
+  2) 恢复 v31 magisk（v31_redo_final.sh），确认 magiskd 是 so 齐全后的新鲜实例；
+  3) 只 kill 一次 zygote64 → 查 /proc/<zygote64>/maps 是否出现 lsposed so；
+  4) 成功才起 lspd（lspd_fixed3 → bind /system/bin/vdc），验证 >60s + manager 激活；
+  5) 如 maps 仍无 lsposed so：抓 logcat -b all | grep -iE "magisk|zygisk|defex" 找 module 加载失败原因，再考虑 Zygisk Next 备选。
+- 教训：每台 fresh boot 后先确认 a55su/root 与 so 状态，再动手；kill zygote 每次 boot 最多一次。
+
+## A812（round 226–237）adbkeep 教训：**原版没毛病，只缺网络监控**，别大改
+- 用户三次点名：「原版最多 5 秒出上游」「你改了就有问题」。定案：
+  - 原版 `src/`（仅 com/，6 个 java）上游发现是好的：`nsdLookup` 等 **12s**（mDNS `_adb-tls-connect._tcp`），
+    成功即 `nsd upstream :PORT`；失败才回退 `scanUpstream`（30000–61000，`join(90000)`）。
+  - **唯一真实缺口**：网络状态变化后不重算本机 IP / 不重绑上游。最终交付 = `tmp/adbkeep/src-net/`
+    = 原版 com/ + 仅 3 处：
+    1) `registerNetCallback()`（ConnectivityManager.NetworkCallback: onAvailable/onLost/onCapabilitiesChanged → `netDirty=true` + `curSs.close()` 唤醒 accept）；
+    2) `startIpWatch()` 5s 轮询 `localIp()` 变化 → 同样置 `netDirty`；
+    3) `serve()` 顶部 `if(netDirty){netDirty=false; UP_HOST=localIp(); upstream=-1;}`，accept 循环条件加 `!netDirty`。
+    其余（nsd 12s、scan 线程 16/30ms/join 90s、先 findUpstream 再绑 5555）**一字不动**。
+- **禁止再犯的改法**（都是我把原版改坏的点）：
+  - ✗ `NSD_TIMEOUT` 改 2.5s → mDNS 来不及，直接落进端口扫描，5 秒出结果变成 22 秒+；
+  - ✗ 扫描 `join` 改 20s → 31000 端口扫不完就截断重来，**永远扫不到**（join 必须 90s）；
+  - ✗ 调 `TH=64/25ms`、`后面改 join=60s` 之类的「提速」——不影响正确性但每次多一轮风险，别动；
+  - ✗ 把「先 bind 5555 再发现上游」重排；✗ 加 TLS 指纹判定；✗ 改 `startUpgradeWatchdog`。
+- 构建：`cd tmp/adbkeep/src-net && bash build.sh`（BT 已指向 `/opt/android-sdk/build-tools/36.0.0`，AJ=android-35，
+  keystore `../out/debug.keystore`，签 v2/v3，签名 SHA-256 与旧包一致可 `install -r`）。
+  本版 md5 `fc1af9ee49e05f79d56fda2f1e588e7a`。**废弃**：`src-fixed/`（激进版，会把上游发现搞坏）→ 不要用。
+- 原包备份 `/tmp/adbkeep_original.apk`（md5 232daca3…455e06，共 32 位 md5 232daca345bab6975254e3a543bd5e06）。
+- 已验：装完日志 `local ip = 192.168.31.142` → `net change -> ... reset upstream` → `nsd upstream :44531` → `listening :5555 -> 192.168.31.142:44531`（<1s）。
+
+## A813（round 226–237）adbd 无线调试端口：每次重启/重新开关都换随机高位
+- 见过：43311、44531（hex A92F、ADF3）、历史 33061/33461。
+- 取法（唯一可靠）：`adb shell "cat /proc/net/tcp /proc/net/tcp6" | awk '$4=="0A" && $8=="2000"{split($2,a,":");print a[2]}'` → hex→dec
+  （`$4=0A` 是 LISTEN，`$8=2000` 是 adbd 的 uid 2000）。
+- **不能写死端口**；adbkeep 必须每次重新发现（见 A812）。
+- 5555 显示 `offline` / 日志 `listening :5555 -> 192.168.31.142:-1 (upstream pending)` 是**正常中间态**，不是坏了：
+  等 nsd 拿到上游就变 device。别急着判「adbkeep 挂了」。
+- 直连随机端口（`adb -s IP:PORT shell`）始终可用，是 adbkeep 抽风时的备用通道。
+
+## A814（round 226–237）重装 adbkeep 会打断正在跑的 root 链 → 顺序铁律：先稳 adbkeep，再起链
+- 10:09 装 adbkeep 修复版时正好在跑 PhantomSU 链：链卡在 `stage-fops-write-root-arm-poll ... attempt=1161 verdict=absent`，
+  日志停更（10:14），`a55su` 报 `root service not found`。**根因是 install -r 杀进程/换 transport 打断链**。
+- 铁律：
+  1) 先确认 adbkeep 稳定（5555 device、`nsd upstream` 已在日志里）；
+  2) 再起 Shizuku → PhantomSU → 轮询 `/data/local/tmp/gl/app_run_g49.log` 到 `cleanup` → `a55su id`；
+  3) 任何 adbkeep 安装/重装，必须在链跑完 `cleanup` 之后做。
+- 若链被打断：回 PhantomSU 重新点「启动 root 会话」即可（不用重启手机）。
+
+## A815（round 226–237）PhantomSU UI 点击：首页有滚动，按钮坐标会变
+- 首页默认露出的是卡片头（型号/Android/内核/Zygisk/Shizuku 就绪），**「启动 root 会话」在折叠线下方**。
+- 必须先滑：`input swipe 540 1400 540 500 300`，再 `uiautomator dump`，找 `text="启动 root 会话"` 的 bounds 取中心点。
+- 实测 bounds：滑动后 `[419,1195][662,1252]` → 中心 **(540,1223)**；另一版 swipe 后 `[419,1406][662,1463]` → **(540,1434)**。
+- **必须检查 bounds 非全 0**：UI 未渲染完时 dump 的 bounds 是 `[0,0][0,0]`，此时 `input tap 0 0` = 空点击（踩过两次）。
+- 点完后看日志跑阶段：`phase 1: perf KASLR leak` → `phase 2: page holder`（读秒，约 100s+）→ `stage-a` → `arm-file-written`
+  → `gate-done ... ok=0` → `cleanup ...`。全程 ~120–180s。**不要中途重复点**（页面自己写着会互相干扰）。
+- 日志里有 null 字节：`tail -1 ... | tr -d '\000'`；不 tr 会让 bash 报 `warning: ignored null byte` 且内容截断。
+
+## A816（round 226–237）Magisk 4.19 内核：`memfd_file` class 不存在 → memfd 方案作废，**但改成 no-memfd 也救不了**
+- `magiskpolicy --live --magisk` 在 4.19 上报：`target type vndservice_manager_type does not exist`、
+  `class memfd_file does not exist` ×5，**rc=0**（不致命，但那条 allow domain magisk:memfd_file 规则被跳过）。
+- 已做的 no-memfd 源码补丁（186 `/tmp/mk311/Magisk-31.1git/native/src/core/module.rs`）：
+  `let mut use_memfd = true;` → `false`。构建 `ANDROID_HOME=/opt/android-sdk python3 build.py -r native`。
+  产物 sha256 `b7cff558af1c7e9473ee06eba3a3504b526e44a14bda4696605a2f09b0b7c23d`（2,713,192B），本机 `/tmp/magisk_v3_nomemfd`。
+- **实测**：magiskd(27107) fd 13/14 直接指向 `/data/adb/modules/zygisk_lsposed/zygisk/{armeabi-v7a,arm64-v8a}.so`（真 fd，无 memfd），
+  但 kill zygote 后 `W Magisk: Received unexpected number of fds: expected=2 actual=0` 依旧（count=229），maps 无模块。
+  → **「memfd 标签」假设被证伪**，别再当根因。so 已 `chcon u:object_r:magisk_file:s0`（0644 + 755 都试过）。
+- 已排除：SCM 机制本体（见 A817）、monitor 发送顺序、fd 数量（magiskd 侧 `[1,14]` 里 1 是 /dev/null 填充）。
+- **仍无 avc denied**（10:28 前后 logcat -b all 无）、**无 SELinux 拦截可观测**。audit 可能被限速（早前 audit_lost=17442；
+  `/proc/sys/kernel` 下**没有** audit_rate_limit 文件）。下一次要查得走 `dmesg`/auditd 或有 avc 就立刻抓。
+
+## A817（round 226–237）SCM_RIGHTS 机制测试：正常（排除内核/协议层）
+- `/tmp/scmtest3.c`（静态，arm64，`/data/local/tmp/gl/scmtest3`，**shell uid2000 跑**，避 DEFEX）：
+  `child read flags n=4 val=5` → `child recvmsg n=4 cnt=2 fds=1`。
+  → **先 read 4 字节 flags 再 recvmsg 收 SCM_RIGHTS，不会丢 ancillary**。协议层没问题。
+- `/tmp/scmtest4.c`：子进程 `setcon` 切 `u:r:zygote:s0` 后收 fd → `child status=14 signaled=1 sig=14`（SIGALRM），无结论：
+  切域后 stdout 也被拒，测试本身失效。**这是测试设计问题，不是结论**。
+- 一次独立取证被设备自动重启冲掉：10:33 尝试写 /sys/fs/selinux/enforce=0（setenforce 0）后 kill zygote，
+  结果重启（uptime 归零、su 消失）。
+  ★★ 10:33 与 10:46 两次「setenforce 0 + kill zygote64」→ 设备都在 ~30s 内重启（10:46 那次 uptime 归零；
+  重启后 permtest.sh 与 permtest.log 都消失 = 最近 /data 写入被丢；persist.sys.boot.reason.history 退回旧值 1798857154）。
+  这条 L12757 早已定案：「写 enforce 成功 = 立即 RKP reset」。**硬禁：永不 setenforce 0 / 永不写 /sys/fs/selinux/enforce。**
+  判 SELinux 只能走只读手段。禁做清单已搬到 `AGENTS.md` R0（每次会话在上下文里）。
+
+## A818（round 226–237）文件身份 / mount 传播 / DEFEX / 权限 —— 每次动手前先自查这四条
+- **一切以 sha256 为准**：早前 `v31/m_c`、`m_a2`、`magiskpolicy` 三个文件 inode 相同、又和 magisk 主程序混过。
+  真 magiskpolicy = sha256 `3f68902397456d0397a63fd1028350369d7f962abb96fc11451853d3f3990254`（2,628,640B）；
+  真 magisk 主程序 = `0972f67d…` 那套构建（v31: 2,713,192B）。动手前 `sha256sum` 对一遍，别再靠文件名/inode 认人。
+- **mount 传播**：`/system/bin/blkid` 和 `/system/bin/vdc` 在 `shared:44` 传播组，bind 其中一个会传播到另一个。
+  历史事故：把 su（`/system_ext/bin/su` → `/system/bin/blkid`）变成 magiskpolicy 而 su 失效。
+  **绑 vdc 之前先考虑传播**；要隔离先 `mount --make-private`（需 uid0，且 busybox 从 /data 直跑会被 DEFEX 杀）。
+- **DEFEX**：uid0 从 `/data/local/tmp` exec 会被 SIGKILL（`defex: safeplace violation`）。可用：shell uid2000 跑；
+  或 bind 到白名单路径（`/system/bin/vdc`）。`su -c` 跑脚本文件是可以的（/system/bin/sh 在白名单）。
+- **`/data/adb` 是 0700 root**：shell 读不到（errno 13）；要在 shell 里测 so，先 `cp` 到 `/data/local/tmp/gl/` 再 chcon。
+- **`adb shell 'su -c "…复杂引号…"'` 会被吃引号**：复杂命令一律写成设备端 sh 脚本再跑（`/data/local/tmp/gl/xxx.sh`）。
+- 设备重启频繁（10:33 又一次；开机后 uptime 归零、su 消失、SELinux 回 Enforcing、zygote 新 pid、adbd 端口换新）。
+  **每轮开场先 `cat /proc/uptime` + `pidof zygote64` + `a55su id` 三件套**，再决定要不要重做 root 链。
+
+## A819（round 226–237）v32 待执行清单（设备就位后照抄，别现想）
+- 设备上已推好：`/data/local/tmp/gl/v32/magisk`（sha b7cff558）、`/data/local/tmp/gl/v32/magiskpolicy`（sha 3f6890）、
+  `/data/local/tmp/gl/v32/redo.sh`（= 本机 `/tmp/v32_redo.sh`，日志 `/data/local/tmp/gl/v32_redo.log`）。
+- 顺序：`a55su id` 确认 uid0 → `a55su sh /data/local/tmp/gl/t9.sh`（load_rc=0）→
+  `a55su sh /data/local/tmp/gl/v32/redo.sh` → 验 `su -c id` = `u:r:magisk:s0` 且 `magisk -v` = `0972f67d:MAGISK:R` →
+  `chcon u:object_r:magisk_file:s0` 两个 zygisk so → **本 boot 只 kill 一次 zygote64** →
+  `logcat -d -b all | grep -c "Received unexpected number of fds"`（新计数从 0 起）+ `/proc/<newzygote>/maps` 看模块 →
+  成功才起 lspd（`lspd_fixed3` bind `/system/bin/vdc`，`setsid /system/bin/vdc`）。
+- 验证口径：maps 里必须出现 lsposed 的 so（不是只有 libzygisk×3 和 ART 自己的 `/memfd:jit-zygote-cache`）；
+  lspd 存活 >60s。
+
+
+## A820（round 238–239）本轮新踩/复踩的坑 + 定案（已同步 AGENTS.md R0）
+- ★ 复踩：`setenforce 0` → 重启（10:33、10:46 两次实证）。早已在 L12757 定案。根因：关键结论埋在 13000 行里没被查到。
+  对策：`AGENTS.md` 新增 **R0 禁做清单（14 条）**，每次会话都在上下文；并规定「写操作前先 grep 文档」。
+- ★ 新坑：**重启会丢掉最近 ~10s 的 /data 写入**——10:44 推送的 `/data/local/tmp/gl/permtest.sh`、
+  脚本里的 `exec > permtest.log` 在 10:46 重启后双双不存在；`persist.sys.boot.reason.history` 也退回旧条目。
+  ⇒ 重启后一律重新 push 最近文件；关键文件写完 `sync`。
+- ★ 新坑：**zygisk so 的 chcon 不跨开机**。10:43 实测（su -c "ls -lZ .../zygisk/"）两个 so 被 restorecon 还原为
+  `u:object_r:adb_data_file:s0`。⇒ 每次 boot 后必须重新 `chcon u:object_r:magisk_file:s0`，且在 kill zygote 之前做。
+- ★ 新认知（读 Magisk 31 源码 `native/src/core/socket.rs` + `zygisk/daemon.rs` + `zygisk/entry.cpp` + `module.cpp`）：
+  - 警告出自 `socket.rs:208 recv_fds()` 的 `if fd_count as usize != fds.len()`。`fd_count` 是对端在**同一 sendmsg**
+    （4 字节计数 + SCM_RIGHTS）里发来的，`fds` 是实际收到的 ancillary。
+  - 发送端 `zygisk/daemon.rs::get_process_info`：先 `write_pod(flags)`，再 `send_fds(&module_fds)`；
+    `get_module_fds()` 对**每个模块**取 fd，无效 fd（<0）用 **STDOUT_FILENO(=1, /dev/null)** 当占位。
+    ⇒ `expected=2` 恒等于**模块个数（gltest + zygisk_lsposed = 2）**，与实际有几个 zygisk so 无关。
+  - 接收端 `module.cpp::get_module_info`（每个 app 进程 fork 后调用）；`fd_count=2 fds=0` 意味着内核没装进任何 fd。
+  - 4.19 `net/core/scm.c:278-322`：`fdmax=(msg_controllen-sizeof(cmsghdr))/4`；循环 i=0 先 `security_file_receive(fp[0])`，
+    失败即 break，然后 `if(i<fdnum...) msg_flags|=MSG_CTRUNC`。⇒ 两个可能：(a) 接收端 msg_controllen 过小/为 0（fdmax=0）；
+    (b) first fd = /dev/null 的 `security_file_receive` 被 SELinux 拒。
+    已查策略（rules3.txt，05:41 dump）：`allow domain magisk_file file {… read write execute …}` 与
+    `allow domain null_device chr_file { ioctl read write getattr lock append map open watch watch_reads }` **都在**；
+    且 logcat 无 avc denied（audit 可能限速，audit_lost=17442）。⇒ 下一步按 (a)/(b) 做**只读判别**，
+    不再做任何 setenforce 类实验。
+- 设备当前（10:47 重启后）：uptime 新、root 全丢；链需重跑。
+  可复用脚本：`tmp/root/n981u_chain.sh`（Shizuku→PhantomSU 滑屏点按→轮询 cleanup→a55su id，已跑通 1 次）。
+  v32 三件（magisk/policy/redo.sh）在 `/data/local/tmp/gl/v32/`，10:47 后仍存在。
+  `magiskpolicy --print-rules` 用 su 直接跑会被 DEFEX 杀（Killed）→ 只能 bind 白名单或用 dump 文件。
+
+## A821 事故（round 239，11:05–11:22）设备进入 kernel panic 重启——责任在我的操作
+- 事实链（证据均为设备原始属性/时间戳）：
+  - 10:33、10:46：`setenforce 0` → 重启（见 L12757、A817 改文）。
+  - 11:03:05 chain 完成（up~1014s）→ t9 → redo → 11:04 kill zygote。
+  - 11:05:42 重启：`ro.boot.bootreason=kernel_panic,sobugarm_watchdog_timer_exhardd_100s`。
+  - 11:09:52 再起：`kernel_panic,fapal?`xceptbo.`（persist 记录 1798859401）。
+  - 11:16→11:19:04 chain 再完成 → t9 → redo → chcon → 11:20:2x kill zygote →
+    11:21:57 boot（`...exhardd_100s,1798860126`）；即 kill 后 ~90s 才 panic。
+  - 对照：同 boot 10:54 / 10:57 / 10:58 三次 kill zygote 都 recovered（72s 内 `adb shell` 回来、uptime 连续）。
+- 机制（对上 cmdline）：`softdog.soft_margin=100 softdog.soft_panic=1` ⇒ 100s 没人喂 softdog 就 panic。
+  kill zygote 触发 system_server+zygote 一起重启；正常 ~40-70s 恢复并继续喂狗；但如果压在 chain 刚做完的窗口里
+  （11:04、11:20 两次）系统起不来 → 100s 到点 → panic 重启。**这是"操作后重启"的真正机制**，
+  与之前在 04:47/04:52/05:17 的 panic 是同一类（不是硬件坏）。
+- 规则（已同步 AGENTS.md R0#15）：
+  1) **一个 boot 内不要重复 chain**：一次 boot = chain 一次 + t9 + redo + chcon + **一次** kill zygote。
+  2) kill zygote 后 60s 内若 `adb shell echo ok` 不回来 → 立即停手、不再发任何命令，等它自己 panic 重启（~100s）。
+  3) 看到 `kernel_panic,...` 的 bootreason → 先等 uptime > 300s 再动手（这次 11:09:52 后等了 6 分钟才稳）。
+  4) 拿到 `a55su uid=0` 后要**尽快**把 t9+redo+chcon+kill 做完（chain 后窗口有限），但**不能**在同一个 boot 重来第二遍。
+- 11:23 现状（panic 后 fresh boot）：root 无、`/data/adb/modules/` 只剩 zygisk_lsposed（gltest 已改名到 /data/adb/gltest.bak）、
+  adbkeep 5555 正常。下一轮先等 uptime>300s，再 chain → t9 → redo → chcon → kill zygote → 读 expected（应为 1，若 gltest 确实被排除）。
+
+## A822 事故（round 239，11:56）我把 /system/bin 搞坏 → adb shell/reboot 全废，只能物理重启
+- 起因：试 ZygiskNext 时，zygiskd 按 `dirname(/proc/self/exe)` 找 `machikado`；直接 bind 到 /system/bin/vdc 跑得起来但找不到 machikado；
+  我于是把 /system/bin 整个 bind 成一个「符号链接森林 + machikado + zygiskd」目录（NEW=/data/local/tmp/sysbin_new，每项 ln -s $ORIG/name）。
+  **踩雷：本机 /system/bin 本身是指向 /vendor/bin 的符号链接**，/vendor/bin 里大量绝对路径软链（如 /system/bin/mksh→/system/bin/toybox）在新树里自指 → 循环。
+  结果：`adb shell` = `error: exec '/system/bin/sh' failed: Permission denied`；`adb reboot` 同样报这个（走 shell）。
+  `adb root` → "adbd cannot run as root in production builds"。adb push/pull 还能用（sync 不走 shell），但无法 chmod/mount。
+  ⇒ **只能物理重启（长按电源）恢复**（mount 全在内存，重启即还原，/system 未写盘）。
+- 定案：
+  - ❌ 不要 bind /system/bin / 不要对 /system/bin 做符号树（本机是指向 /vendor/bin 的软链）。
+  - ❌ 不要 bind /system_ext/bin 跑 zygiskd（DEFEX 直接 SIGKILL，rc=137；只有 /system/bin 与 /system/bin/blkid(→vdc 同理) 这类白名单 ok）。
+  - zygiskd 找 machikado 是按**自身 exe 所在目录**（bind 到 /system/bin/vdc 时 dirname=/system/bin → 找不到 → 日志
+    `open machikado failed with 2` → `abort: Module files corrupted`）。要跑 ZN 必须有办法让 exe 的 dirname 里带 machikado。
+- 本轮其它实测/检索结论（一并记下）：
+  - ★ `audit: audit_lost=12930 audit_rate_limit=5 audit_backlog_limit=64`（dmesg 原文）→ **内核 audit 每秒只放 5 条**，
+    之前「看不到 avc denied」不能作为「SELinux 没拒」的证据——这也解释了 05:41 的 audit_lost=17442。查 avc 需想别的办法（如直接看 audit backlog）。
+  - 检索到同 CVE-2026-43499 项目 wlz-an00 的 DETAILS.md：**「没有 magiskinit，官方 Zygisk 无法注入；Zygisk 由用户态模块 Zygisk Next / NeoZygisk 提供」**；
+    「magiskpolicy --live 必崩（policydb_destroy）——不修，流程不需要 live 策略，禁止手工执行」（和我们的 panic 可能相关，值得对照）；
+    「每次开机只跑一次漏洞，不反复加固，不杀漏洞进程，出问题重启重来」「只重启 zygote 安全（框架约 40 秒回来）」。
+  - NyaZygisk issue #98（temp root + soft reboot → 硬重启）：维护者解释 `ro.boot.reason=restart,rescueparty` = system_server/zygote 反复崩 →
+    RescueParty 重启。和我们的「kill zygote 后起不来 → 100s softdog panic」同型。
+  - 社区帖（Root-My-Galaxy #600）：「用 NeoZygisk 和 Vector」「装 ZygiskNext + LSPosed，KernelSU 里点 soft reboot」。
+  - ZygiskNext v1.5.4 README 要求：Magisk v31.1(31100)+ 且 **内置 Zygisk 必须关闭**。
+  - ZN 模块 id=`zygisksu`，布局（customize.sh）：bin/zygiskd64 + bin/zygiskd32 + bin/zygiskd 软链 + lib/ lib64/ libzygisk.so libzn_loader.so libpayload.so + machikado + sepolicy.rule + webroot/。
+  - ZN 的 sepolicy.rule（要 live 载入）：`allow zygote zygote process execmem`、`allow zygote zygote capability sys_chroot`、
+    `allow zygote nsfs file {open read}`、`allow zygote unlabeled file {open read getattr}`、`allow zygote {su ksu} dir search`、`type unshare_lock_file file_type` … 
+- 11:57 现状：设备还开着但 adb shell 不可用 → 需物理重启；重启后 root 全丢、/data 里 ZN 模块（/data/adb/modules/zygisksu）还在。
+
+## A823（round 240）12:06:45 又一次 kernel panic —— 这次在 chain 的 stage-a（不是 kill zygote）
+- 时间线（本次 boot 11:57:37 起）：11:58–12:02 等 uptime→311；12:03 起跑 `/tmp/n981u_chain.sh`；
+  app_run_g49.log 尾部：`holder-settled t=1798862761 uptime=497.38` → `stage-a t=1798862761` 后无输出；
+  dmesg/history：`ro.boot.bootreason=kernel_panic,fatal_exceptinn`（epoch 1798862805 = 12:06:45），12:07:40 新 boot（uptime 65）。
+  catcher.log：`stage-fops-write-root-arm-poll pid=24853 attempt=181 elapsed_ms=9081 verdict=absent`（等待 arm 文件期间）。
+  残留：`/data/local/tmp/gl/a59-hold.state`（66B，12:05），`a59-arm` 已不在（No such file）。
+- 结论：本次没动 zygote 也没动 /system/bin（guard 生效）；就是 **exploit 链自己在 stage-a 挂了**（fatal exception）。
+  对照：11:46:57 曾成功一次；11:33 也有一次 fail-closed（没 panic，只是链失败 a55su 不可用）。
+  ⇒ 该链在 SM-N981U 上成功率不稳定，「失败形态」有两种：fail-closed（可重试）与 fatal exception panic（要等重启）。
+- 规则：chain 失败（panic 或 fail-closed）后 **不要马上重试**；先等 uptime>300s 且 `ro.boot.bootreason` 确认不是连发 panic，
+  再决定重试；重试前删残留 `/data/local/tmp/gl/a59-hold.state`。连续 ≥2 次 panic → 停手报告，不硬刚。
+
+## A824（round 242）ZygiskNext 路线把 daemon 跑起来了，但 kill zygote64 依旧 → softdog panic（5/5）
+- 本轮实测（boot 12:07:37，uptime>300 后）：
+  - 12:15:04 chain 成功（a55su uid0）；t9 load_rc=0；12:15:11 起装好的 ZN 模块可用。
+  - ZN 的 zygiskd 三个前置（都是我用 LD_PRELOAD shim `/data/local/tmp/gl/znshim.so` 抓 `open/openat/fopen` 得到的）：
+    1) **它要 `/system/machikado`**（`openat(7->/system, "machikado")`）；模块根目录里那份不够。办法：overlayfs 叠 `/system`
+       （`mount -t overlay overlay -o lowerdir=/system,upperdir=/data/local/tmp/ovl_u,workdir=/data/local/tmp/ovl_w /system`，
+       把 machikado 放进 upperdir）。**`mount -o remount,rw /` 报 I/O error（dm-verity）**，只能 overlay。
+    2) **它按 argv[0] 找模块目录**：`exec -a $M/bin/zygiskd /system/bin/vdc daemon`（先 `mount --bind $M/bin/zygiskd64 /system/bin/vdc`），
+       否则 `open machikado failed / Module files corrupted`。
+    3) **必须 `setsid`**：`( … ) &` 起的子进程会随脚本 shell 退出被 SIGHUP → 留下 `.abort_msg`（"Last injection failed!"）→ 下次直接 abort。
+       清理 `/data/adb/zygisksu/{.abort_msg,.injecting,.magic}` 后重来。
+  - 成功：zn-daemon pid 4169 / 7665 存活（>50s），日志 `write prop`；`getprop ro.dalvik.vm.native.bridge` 仍 = 0。
+  - **12:21:00 kill zygote64（本 boot 第一次）→ 12:22:26 重启**（uptime 41.82 追上）。bootreason 未刷新（旧值 1798862805）。
+- ⇒ **结论：不管用官方 Zygisk 还是 ZygiskNext，本机 `kill zygote64` 都会在 ~100s 后被 softdog(100s) panic 掉**（5/5：11:04/11:20/11:36/11:39/12:21；
+  只有 10:54–10:58 三次成功）。**此路目前是死路，别再 kill zygote 试。**
+- 下一步（若继续）：不再走「kill zygote」路线；要么等系统自然 soft reboot（`stop; start`？）/ 或查为什么 zygote 起不来
+  （system_server 起不来 → 没人喂狗）。可考虑：不做 zygote 重启，仅验证 ZN daemon 是否能对**新启动的 app 进程**注入（不 kill zygote）。
+- 设备状态 12:23：fresh boot（12:22:26），无 root；/data/adb/modules/zygisksu 还在；overlay 与 daemon 随重启消失。
+
+## A825（round 247）照 oxf 蓝图用 ctl.stop/start zygote —— 一样起不来（init 不再起服务）
+- 参考：jacket98/oxf-an10-vector 的 scripts/t_vecchain3.sh（同 CVE-2026-43499 临时 root + ZN + Vector）：
+  `setprop ctl.stop zygote` → `ctl.stop zygote_secondary` → `ctl.restart netd` → `sh post-fs-data.sh`(带 ZYGISK_ENABLED=1) →
+  `setprop ctl.start zygote` → `ctl.start zygote_secondary`。另：stop 后要 `setprop ctl.restart netd`（否则 WiFi 无 IPv4 默认路由）。
+  该仓库另在 docs/VECTOR.md 里推荐 NeoZygisk（「ptrace-injects the running zygote; no system reboot needed」）。
+- 我们照做（vecchain3.sh，日志带 sync，setsid 脱离 adb）：13:07:08 ctl.stop zygote；
+  13:07:11 zygote_after_stop=[] []；ctl.restart netd；13:07:14 netd=[]（没回来）；
+  13:07:14 起 zn-daemon → 13:07:17 zn-daemon=[26133]（成功）；
+  13:07:17 ctl.start zygote → **t=2..12s z64= z32= ss= 全空**；13:07:29 脚本停写；~13:08:5x 设备重启（softdog 100s panic）。
+- ⇒ **本机 `ctl.stop zygote` 之后 init 根本不把服务起回来**（netd 也起不来）→ 100s 后 softdog panic。
+  这跟直接 kill zygote64 的结果一样（累计 7 次）。**「重启 zygote」在本机目前不可行，别再试。**
+- 备注（上一轮的教训）：最后一次失败的 `vecchain2.sh` 没写 sync，重启后 vecchain.log 丢了（「/data 最近写入会被丢」再次复现）。
+  **设备端脚本写日志必须 `sync`（或 `exec > file` 后每步 echo; sync）**。
+- 下一步方向（不在本机试 zygote 重启）：① NeoZygisk 的 ptrace 注入「正在运行的 zygote」，无需重启；
+  ② 或 LSPatch/NP 这类「无 root」把 Xposed API 打进目标 APK 的方案。
+
+## A826（round 247）NeoZygisk v2.4（ptrace 注入「运行中的 zygote」）—— 也走到 softdog panic
+- 动机（用户明确否决无 root 方案）：只走临时 root。NeoZygisk 的卖点是 `trace <pid> --standalone` —— 用 ptrace 注入**正在运行的** zygote，不需要重启 zygote（我们卡的就是 zygote 重启 → 100s softdog）。
+- 步骤与实测：
+  1) 13:16:15 chain 成功（a55su uid0）+ t9（load_rc=1 打印）。
+  2) 装 NeoZygisk v2.4-289（module id 同样 `zygisksu`，覆盖 ZN）：按 customize.sh 布局 `bin/zygiskd64`、`bin/zygisk-ptrace64`（=libzygisk_ptrace.so 改名）、`lib64/libzygisk.so`，tgz → `/data/adb/modules/zygisksu`。
+  3) `sh ./post-fs-data.sh` rc=0 但 **`zygisk-ptrace64 monitor` 被 DEFEX 杀**：dmesg `defex: safeplace violation [task=sh (/system/bin/sh), child=/data/adb/modules/zygisksu/bin/zygisk-ptrace64, uid=0]`。
+  4) 用同一招绕 DEFEX：`mount --bind $M/bin/zygisk-ptrace64 /system/bin/vdc` + `setsid sh -c "exec -a $M/bin/zygisk-ptrace64 /system/bin/vdc monitor"` → **存活**（pid 27041），并成功 ptrace 住 init：`/proc/1/status TracerPid: 27041`。
+  5) 用 CLI 注入运行中的 zygote：`exec -a $M/bin/zygisk-ptrace64 /system/bin/vdc trace 908 --standalone`
+     → logcat：`attaching to zygote (PID: 908) to begin injection` / `attempting trace_seize on PID 908`；
+     `/proc/908/status TracerPid: 29588`；zygote 仍 S 态、系统还能跑（adb shell 正常）；
+     **之后无更多日志、进程 29588 一直挂着、/proc/908/maps 读不到（无 root 了）**。
+  6) ~13:21:5x 设备 offline → 13:23:41 重启（uptime 42.60 @13:24:23），`ro.boot.bootreason=kernel_panic,softdogarm_watchdog_timer_exhardd_100s`。
+- ⇒ **NeoZygisk 的 standalone ptrace 注入同样在 ~100s 内走到 softdog panic**。至此三条 zygote 路线（kill / ctl.stop+start / ptrace standalone）都是同一个 100s softdog 下场（累计 8 次 panic）。
+- 备注：NeoZygisk 源码（github JingMatrix/NeoZygisk master）里 monitor 只对「init fork 出的新 zygote」注入（`handleExecEvent`）；
+  对已运行 zygote 的注入要 `trace <pid> --standalone`，且它要求 monitor 先起（zygiskd 归 monitor 所有）。我们这两步都做了，还是挂。
+- 设备 13:23:41 fresh boot（uptime 42），root 无；`/data/adb/modules/zygisksu` = NeoZygisk（我在 /system/bin/vdc 上的单文件 bind 随重启消失）。
+
+## A827（round 248）NeoZygisk debug 版同样在 `trace_seize` 后立刻挂 → softdog panic（第 9 次）
+- 13:23:41 fresh boot → uptime 301 后 13:31:41 chain 成功（a55su uid0）+ t9。
+- 换装 **NeoZygisk v2.4-289-debug**（module id 仍旧 zygisksu，bin/zygiskd64、bin/zygisk-ptrace64、lib64/libzygisk.so），
+  带 `DEBUG=true RUST_BACKTRACE=1` 起 monitor（bind /system/bin/vdc + exec -a，被 DEFEX 杀的问题照旧绕开）。
+- 日志（logcat `zygisk-core64`）：
+  `13:31:51 NeoZygisk v2.4-289-08080ef-debug`；`13:31:54 attaching to zygote (PID: 905) to begin injection`；
+  `13:31:54 attempting trace_seize on PID 905` —— **之后没有任何 debug 日志，也没有 backtrace**；
+  13:32:01 起 adb 已 offline → 13:34:12 重启，`ro.boot.bootreason=kernel_panic,qobugarm_watchdog_tieer_exhardd_100s`（softdog 100s，第 9 次）。
+- ⇒ 失败点在 `trace_seize(zygote)` 成功之后的某个不返回的点（连 debug 版都不打印下一句，说明卡在库内，不在异常路径）。
+  **结论：NeoZygisk standalone 注入在本机同样走不通（9/9 softdog）。**
+- 设备 13:34:12 fresh boot，uptime 45.8，无 root。
+
+## A828（round 249）NeoZygisk daemon 起不来的根因找到了：get_module_dir() 被 bind 路径带偏
+- 读源码（JingMatrix/NeoZygisk master）：
+  - `get_module_dir()` = `dirname(dirname(/proc/self/exe))`（utils.cpp:593）。
+  - `ensure_daemon_created()` 里 `execl(module_dir + "/bin/zygiskd64", ...)`（zygote_abi.cpp ~99-125）。
+  - ⇒ 我们 `bind zygisk-ptrace64 → /system/bin/vdc` 后 exe=/system/bin/vdc → module_dir=**/system** → daemon 路径算成 `/system/bin/zygiskd64`，
+    该文件本来不存在 → daemon 从未启动（之前 ps 里只有 zygisk-ptrace64）→ 前面 trace 卡在等 daemon 心跳。
+- 试过的补救：
+  - overlay 叠 /system 把 module 文件放进 upperdir（先填 upper 再 mount 才可见，挂载后再往 upper 拷不生效）：/system/bin/zygisk-ptrace64 可见，
+    但 exec 它 → **DEFEX 照样 SIGKILL(137)**（DEFEX 看真实落盘路径，upper 在 /data 下）。
+  - `mount --bind $M/bin/zygiskd64 /system/bin/bc` → `/system/bin/bc version` 能跑：`NeoZygisk daemon v2.4-289-08080ef-debug` ✓。
+    （`/system/bin/vdc version` → `NeoZygisk Tracer v2.4-289-08080ef-debug` ✓）
+  - 想用 symlink `/system/bin/zygiskd64 -> /system/bin/bc` 绕路径：要改 upper 后重挂 overlay，但 `umount /system` rc=1（busy）
+    → 重挂 EINVAL → symlink 没生效，`/system/bin/zygiskd64` 还是 overlay 里那个（exec 仍 137）。
+- 这一轮 monitor 日志多了一句 `open original prop failed with 2`（module.prop 在 /system 下没读到，因为 overlay 重挂失败后 /system/module.prop 没了）。
+- 13:44:26 trace_seize zygote 907 之后无更多日志；~13:45:5x offline → **13:46:55 重启，ro.boot.bootreason=kernel_panic,init**（第 10 次）。
+- 下一步（未做）：干净地重来一次——重启后去掉 overlay（或先 `umount -l /system` 卸载干净）→ 只做
+  `bind zygisk-ptrace64→/system/bin/vdc` + `bind zygiskd64→/system/bin/bc`，并让 `/system/bin/zygiskd64` 指向 bc（symlink 要生效），
+  `/system/module.prop` 也要有（否则 `open original prop failed`）→ 再 monitor + trace。
+
+## A829（round 252）软链接方案走上路了：zygiskd64 能跑；但还差 module.prop.orig，之后 trace 又软狗
+- 13:57:33 fresh boot（uptime>300）→ 14:05:31 chain 成功（a55su uid0）→ t9 → 跑 neo_bind5.sh（每步 sync）。
+- 本轮实测（neo_bind4.log）：
+  - 先填好 upper 再挂 overlay 后：`/system/bin/zygiskd64 -> /system/bin/bc`（symlink）✓、`/system/module.prop` ✓
+  - `bind zygisk-ptrace64 → /system/bin/vdc` ✓，`bind zygiskd64 → /system/bin/bc` ✓
+  - **`/system/bin/zygiskd64 version` → `NeoZygisk daemon v2.4-289-08080ef-debug`（rc=0）** ← 说明 get_module_dir=/system + symlink→bc 这条路真能把 daemon 跑起来
+  - monitor 起来（pid 25996）但报 **`open original prop failed with 2`** —— 缺 `/system/module.prop.orig`（customize.sh 会 `cp module.prop module.prop.orig`，我们手工拼的没带）。
+  - `trace 906 --standalone` → 日志 `attaching to zygote (PID: 906)` / `attempting trace_seize on PID 906`，之后无进展；
+    14:06 左右 offline → **14:08:06 重启，bootreason=kernel_panic,sgfdwarm_watchdog_toomr_ephardt_100s**（第 11 次）。
+- 待办（下一轮）：① upper 里补 `/system/module.prop.orig`（= module.prop 的拷贝）；② ps 过滤别用 `bc`（会匹配 bcl-lvl、abc 等），改用 `ps -A | grep -E "zygisk| vdc$"` 或查 `zygiskd64`；
+  ③ 再看 daemon 是否真的起来（pid/进程名 zygiskd64）、trace 是否过 seize。
+
+## A830（round 253）neo_bind6：symlink/两个 bind 都成，但 monitor 一启动就退出（open original prop failed），trace 后又 offline
+- 14:16:32 跑（chain 14:16:26 成功，t9 load_rc=1）。日志（neo_bind6.log，已 sync）：
+  - `/system/module.prop` ✓、`/system/module.prop.orig` ✓、`/system/bin/zygiskd64 -> /system/bin/bc` ✓、
+    `bind_vdc_ok`、`bind_bc_ok`、`/system/bin/zygiskd64 version` → `NeoZygisk daemon v2.4-289-08080ef-debug` rc=0 ✓
+  - monitor（pid 26339）自己打了 `NeoZygisk v2.4-289-08080ef-debug` 后立刻
+    `E zygisk-core64: open original prop failed with 2: No such file or directory`；**ps 里已经没有 monitor 了**（3 秒后）→ monitor 因这句失败退出。
+    （源码 `prepare_environment()` 就读 `get_module_dir()+"/module.prop"`；我们有 /system/module.prop，说明 **get_module_dir 不是 /system**。
+      v2.4 的 `open original prop` 可能是另一个文件或路径；下次要用 a55su 先 `readlink /proc/<monitor>/exe` 确认 exe 路径再定。）
+  - `trace 905 --standalone`（pid 26473，ps 里名字叫 vdc）→ 日志停在 `attempting trace_seize on PID 905`；14:16:5x offline → 重启（第 12 次）。
+- 设备 ~14:17:5x fresh boot。
+
+## A831（round 255）清掉旧 socket 后 monitor+daemon 起来了；子代理 35 分钟调研结论
+- 14:41:41 neo_bind8（`cd /system` 后再起 monitor）：
+  - `open original prop failed` 消失（原因：v2.4 的 `prepare_environment()` 读的是相对路径 `./module.prop`，cwd 不对才失败）。
+  - 新报错 `bind socket failed with 98: Address already in use` —— `/data/adb/neozygisk/init_monitor` 是上次失败留下的旧 socket，跨重启仍在。
+  - `trace 906` 后 TracerPid=18899，设备这次**活着超过 50s**（之前 ~10s 就 offline）——monitor 活着与不死似乎相关。
+- 14:42:54 neo_bind9：`rm -f /data/adb/neozygisk/init_monitor` + 杀旧 tracer(18899)/monitor(18694) → 重开 monitor：
+  - monitor 23234 正常、**daemon `zygiskd64`(23531) 终于起来了**（ps: `23531 zygiskd64`）；monitor 打出 verbose：`parent 1 forked ... new process ... discovered and attached` / `detaching irrelevant process`。
+  - 但 `pidof zygote64` 当时为空（`z=`）→ 杀掉持着 zygote 的 tracer 18899 之后 zygote64 没了 → 后一条 trace 传空 pid 失败；14:43 设备 offline → **14:43:47 重启（kernel_panic,bug）**。
+- ⇒ 下一轮（fresh boot）：chain → t9 → overlay(=system,module.prop+orig+bin/zygiskd64→bc) + bind vdc/bc → **rm init_monitor** → cd /system 起 monitor → 确认 zygiskd64 在 → `trace $(pidof zygote64) --standalone` → 看是否过 seize。
+- ★ 子代理调研要点（详见 `tmp/root/ZYGISK_RESTART_RESEARCH.md`）：
+  1) 「不重启 zygote 装 libzygisk」无成熟方案；NeoZygisk 作者自己在三星（#149）明确避开 standalone，改「monitor 挂 init + 等一次 Soft Reboot」。
+  2) 100s 软狗三机制：B-1 `ctl.stop` 置 SVC_DISABLED/`ctl.start` 可能被 SELinux 拒；B-2 standalone tracer 拿住 zygote 不放；B-3 三星 DEFEX 的 `/data/adb` ruleset：
+     zygote 打开 `/data/adb/.../zygisk/*.so` 会被 `[DEFEX] Immutable root violation` 杀 → 绕法是搬到 `/dev/.neozygisk`（#149）。
+  3) 症状 A 无 4.19 现成修法；可用 `/sys/fs/selinux/access` 只读查 `file:receive`。
+  4) 新三星上 `ctl.restart zygote` 有把系统打进 `Device Services Uninstalled` 的前科；`kill -9 zygote64` 是本机唯一有成功前科的（10:54/10:57/10:58）。
+
+## A832（round 256-259）恢复成功 + 注入重大突破：zygote maps 首次出现 libzygisk.so；expected=2 actual=0 已复现并锁定到 zygote 域
+- 15:24:03 chain 成功（同一 boot 第二次点击）→ t9（load_rc=0）→ `gl_rollback.sh`：mv gltest.bak→modules/gltest + chmod 644
+  → `gl_prekill.sh`：mv zygisksu→/data/adb/zygisksu.mod.bak + chmod755 so + redo.sh + chcon magisk_file
+  （modules 结果：gltest + zygisk_lsposed = 2，= 10:52 成功时的集合）。
+- 15:25:13 `kill -9 zygote64` → **15:26:24 恢复，t+71s**（uptime 连续 1008、没重启；zygote64=31184、system_server=31399、magiskd=29173 都在）。
+  ⇒ 之前 12 次 softdog panic 的根因 = **modules 集合**（gltest 被移出 modules / zygisksu 被加进 modules）。
+- **zygote maps 首次出现 libzygisk.so**：`grep -ac libzygisk /proc/31184/maps`=3（/system/lib64/libzygisk.so ×3 段）；
+  system_server 31399 的 maps **无** zygisk 模块（模块 so 未注入）。
+- magiskd fd 14/15 = 两个 module so；`expected=2` = module 数=2（gltest z64=-1 → `STDOUT_FILENO`=fd1=/dev/null；zygisk_lsposed z64=14）
+  → 实际发的是 [1, 14]（源码 module.rs:704-790 collect_modules 把非 zygisk 模块也 push；daemon.rs:182 get_module_fds 把 <0 换成 STDOUT_FILENO）。
+- ★★ 复现（artifacts/t_zyg3.c，真协议真 socket）：setcon `u:r:zygote:s0` → connect /debug_ramdisk/.magisk/device/socket
+  → 写 int RequestCode::ZYGISK=10 → read resp=0(OK) → 写 int ZygiskRequest::GetInfo=0, uid, len+process, u8 is64
+  → read flags=0x0 → recvmsg(4B iov, 4096 ctrl) → **recvmsg=4 cnt=2 msg_flags=0x8(MSG_CTRUNC) got_fds=0** ⇒ 与系统日志 expected=2 actual=0 一致。
+- 对照（全部 OK，无 CTRUNC）：u:r:untrusted_app:s0 收到 fd（t_rcv2/t_rcv3/t_rcv4: got_fds=1/2, CTRUNC=0）；
+  magisk域↔magisk域 OK；magisk→untrusted_app 传 [null,so] 两个 fd OK；先 write(flags) 再 sendmsg 的时序也 OK。
+  ⇒ **失败只在接收方 = zygote 域**。daemon 的 `handle_requests` 有 `RequestCode::ZYGISK if !is_zygote` 检查（SO_PEERSEC 严格== "u:r:zygote:s0"）
+  → 所以真实客户端正是 zygote 域（app 进程 specialize/setcon 之前调 GetInfo）。
+- audit：用 netlink AUDIT_SET 程序（artifacts/t_audit.c，AUDIT_STATUS_RATE_LIMIT+backlog）成功设 rate_limit=0/backlog=16384（nl_error=0），
+  之后拉 Settings 触发再 `dmesg|grep avc` 仍 **无 avc 输出** → 疑似不是 SELinux avc（可能是 Samsung DEFEX 等别的 LSM，或约束）——待查。
+- 坑：`/system/bin/bc`、`/system/bin/blkid` 上重复 `mount --bind` 叠多层后，新 bind **不生效**（`magiskpolicy: applet not found` 就是绑的 magiskpolicy 没上去、还跑的是旧 magisk）；
+  见 /proc/mounts 里同目标多条 f2fs userdata bind。
+- 新脚本/件（artifacts/）：gl_rollback.sh、gl_prekill.sh、gl_kill.sh、t_rcv2..5.c（+bin）、t_zyg3.c、t_audit.c、addzyg.sh。
+- 现状（15:40+）：设备 uptime ~1900，root 可用（/system_ext/bin/su → magisk 域 uid0），zygote 有 libzygisk.so，`expected=2 actual=0` 依旧。
+- 下一步：查 zygote 域为什么 security_file_receive 失败（对比 untrusted_app 通过）——可试给 zygote 加 规则、查 Samsung LSM、或直接看 4.19+三星补丁。
+
+## A833（round 259 续）排除 SELinux：规则已进 live policy，但 zygote 收 fd 仍 CTRUNC；随后 adb 通道彻底 down
+- 真 magiskpolicy = 186 的 native/out/arm64-v8a/magiskpolicy（2628640，md5 e39f0410…），推到 /data/local/tmp/gl/magiskpolicy_real。
+  注意：/data/local/tmp/gl/v32/magiskpolicy 与 v32/magisk md5 相同（8d7a03e4…）——那是同一个 multicall 二进制（applets 只有 su/resetprop/zygisk；没有 magiskpolicy applet），
+  `exec -a magiskpolicy` 会报 "applet not found"。**真正的 magiskpolicy** 是上面那个 2628640 的独立二进制。重做时用 v31/p_a2（2628640，02:34）也行。
+- 用真 magiskpolicy `--live` 往 live policy 加了：`allow zygote magisk fd use`、`allow zygote magisk_file file { read write ioctl open getattr map }`、
+  `allow zygote magisk_file dir { read getattr open search }`（rc 全 0）；`--print-rules` dump（92598 行）确认这 3 条已在 live policy 里。
+  但 t_zyg3 复现（setcon zygote → connect daemon → GetInfo → recvmsg）**仍是 msg_flags=0x8 msg_fds=0 CTRUNC=1**。
+  ⇒ **不是 SELinux 的 fd use / file read 权限**。
+- zygote 上下文 `open(so)` 之前 EACCES（推测 dir search），加了 dir 规则后（t_diag 重跑，rc=0）还没看到结果就掉线了。
+- kallsyms 里 file_receive 的 LSM 只有 selinux_file_receive、smack_file_receive（无 defex/samsung hook）。
+- ⚠ 15:50 起 adb 通道出问题：ping 通、5555 时开时闭、现在开着但 get-state 一直 `device offline`（kill-server/重连都不行）；
+  t_zyg3 / t_diag 跑完（zygote 域进程）后必掉 adb 的规律又出现（15:47 那次 1 分钟内恢复；这次没恢复）。**待轮询恢复**。
+- 另外：/system/bin/vdc 上 bind 前要先 `umount` 清干净（多叠层时新 bind 看似生效实际不换）；/data/local/tmp/gl/t_zyg3 曾被 t_audit 覆盖(6856)，已重推(8600)。
+
+## A834（round 260）「5555 offline」根因 = adbkeep 采信过期 mDNS 端口；已修复重装，5555 恢复 device
+- 现象：adbkeep 进程在、无线调试开着（截图 192.168.31.142:34543）、`/proc/net/tcp` 里 5555 有 LISTEN，但 host `adb connect 5555` 永远 offline。
+- 取证（logcat -s adbkeep）：`nsd upstream :46661` → `upstream 46661 dead, rescan` → 反复；
+  `pipe: ConnectException failed to connect to /192.168.31.142 (port 46661)`。
+  `cat /proc/net/tcp | grep :B645`（46661）为空 → 该端口没人听。实际无线调试端口 34543（0x86EF）。
+  根因：ProxyService.findUpstream() 拿到 nsdLookup 的端口就 `return p`（不验证），mDNS 缓存过期值 46661 永远不变 →
+  不落到 scanUpstream（30000-61000 能扫到 34543）。5555 其实在听，只是转发目标已死 → host 见 offline。
+- 修复（src-net/com/yg/adbkeep/ProxyService.java）：findUpstream 里 nsd 端口先 `probePort(p)`（TCP connect 800ms），
+  失败则 log `nsd upstream X stale(connect fail), discard` 并继续 legacy 5555 → scanUpstream 回退。
+- 构建：本机 212 `cd tmp/adbkeep/src-net && bash build.sh`（javac/d8/aapt2/zipalign/apksigner，debug.keystore SHA1 6da9fa34…）
+  → adbkeep-fixed.apk md5 bb3d7ddd5030a356b594292d566b18a8；`adb install -r` Success（经 34543）。
+- 验证：重启后 logcat `stale…discard` → `listening :5555 -> 192.168.31.142:40038`；host `adb connect 192.168.31.142:5555` → **device**（uptime 4749）。
+- 附：设备自 15:09 起没重启（uptime 4499@16:24、4749@16:30 连续）→ 15:50「掉线」只是 adb 通道问题，不是重启；
+  期间 magiskd 29173、zygote64 31184、system_server 31399、/system_ext/bin/su(uid0,magisk域) 一直在。
+
+## A835（round 260 续）adbkeep 5555 offline 的最终根因与修复（已实测 device）
+- 根因链（全部实测）：
+  1) Android 13 无线调试的 mDNS 同时广播**同名两条** `_adb-tls-connect._tcp`：
+     `adb-RFCN809QRTJ-so3iFT` → SRV **46661**（旧）；`adb-RFCN809QRTJ-so3iFT (2)` → SRV **34543**（当前）。
+     host 侧 python mDNS 查询可同时看到两条 SRV（46661 / 34543）。
+  2) 原 nsdLookup 在 onServiceFound 里**并发**对两条调 `nsd.resolveService()`；`NsdManager` 同一时刻只允许一个 resolve →
+     第二条拿到 `onResolveFailed err=3`（FAILURE_ALREADY_ACTIVE）→ 只解析到 46661（旧）→ 采信 → pipe connect 46661 失败 → 5555 转发死端口 → host offline。
+  3) 另：findUpstream 对 nsd 结果不探活；scanUpstream 兜底会捡到别人 app 的端口（53601 uid 10241）当 adb → 用户明确禁止。
+- 修复（tmp/adbkeep/src-net/com/yg/adbkeep/ProxyService.java）：
+  - nsdLookup 改成 pending 队列 + `pump` 串行 resolve（一个完成再下一个）；onServiceResolved 里 `probePort(rp)` 探活成功才 accept；加日志 nsd found/resolved/resolveFailed；
+  - findUpstream：nsd 结果先 probePort，失败 discard 继续；**删掉 scanUpstream 调用**（返回 -1，不再扫端口）→ findUpstream 回退顺序：nsd（探活）→ legacy 5555 maybe(自行 probe) → -1（等 5s 重试）；
+  - 试过的 prop `service.adb.tls.port`：shell 读得到 34543，但 app 里 getprop 返回 empty（属性 SELinux adbd_prop 无权）→ 弃用。
+- 验证日志（16:42:01，pid 24803）：
+  nsd found: adb-RFCN809QRTJ-so3iFT / adb-RFCN809QRTJ-so3iFT (2)
+  nsd resolved :46661 → connect fail, skip → nsd resolved :34543 name=...(2) → nsd upstream :34543 → listening :5555 -> 192.168.31.142:34543
+  host: `adb connect 192.168.31.142:5555` → get-state=device，`shell echo ok` OK（16:43）。
+- 构建：186 /root/tmpwork/adbkeep_build/src-net（build.sh 已加 -encoding UTF-8），产物 md5 2188cf93…；
+  本机只做传输安装（装完删），无 build 残留。
+
+## A836（round 260 末）ad 断的真因 = Broadcom Wi-Fi 固件 chip crash（0x8015）→ WifiSelfRecovery → 系统自动关无线调试
+- 事件链（dmesg + logcat，全带原文）：
+  - 16:47:45.974 wpa_supplicant: nl80211 BRCM_NL80211_VENDOR_HANGED_EVENT / HANGED msg length:628 → CTRL-EVENT-DRIVER-STATE HANGED。
+  - 16:47:46.126 WirelessDebuggingEnabler: ADB_WIFI_ENABLED=false（系统按设计：Wi-Fi 断→关无线调试）
+  - 16:47:46.704 WifiActiveModeWarden: One of the native daemons died. Triggering recovery
+  - 16:47:46.704 WifiSelfRecovery: Triggering recovery for reason: WifiNative Failure
+  - 16:47:46.712 WifiController: Recovery triggered, disable wifi
+  - 16:47:48.879 WifiController: Recovery in progress, start wifi（2s 后自启）
+  - dmesg: [5882.505528] dhd_os_send_hang_message: set force reg on
+    [5883.787655] wl_cfg80211_hang: chip crash eventing, reason=0x8015 (hang reason: 32789)
+    [5883.7877] wl_cfgvendor_send_hang_event hang info cnt:69 len:625 ... 期间 WifiHAL FileDump 各 buf（EXT_TRAP 等）= 固件 memdump。
+- 0x8015 是 Broadcom 固件内部 hang reason 码（公开资料查不到含义）。
+  旁证：PINE64 论坛「Wifi dies under high cpu load」同款 `wl_cfg80211_hang: chip crash eventing`（reason=0x80），CPU 高负载结束后恢复。
+  我们 16:46:08 起 t_zyg4 在用户态死循环烧满一个核 ~60s（utime 4951→5167），16:47:45.9 固件 crash —— **时间对得上，推断是 CPU 饱和诱发**。
+- 修复（adbkeep src-net/ProxyService.java）：onNetChange("onAvailable") 时调 Keeper.poke(this) → 立刻把 adb_wifi_enabled 设回 1。
+  之前缺口：poke 只靠 BootReceiver 的延迟 post（3s..300s，16:47:01 就发完）和 15 分钟 JobService；Wi-Fi 回来后没人把系统关掉的无线调试开回去 → 16:47–16:52 一直断（直到用户手动开）。
+- 验证（掉线恢复真测）：shell 域（uid2000）跑 `svc wifi disable` → 15s → `svc wifi enable`（注：su/magisk 域跑 svc 会被 DEFEX 杀 rc=137，shell 域可以，disable_rc=0/enable_rc=0）
+  → 15 秒后 Wi-Fi 期间 Wi-Fi 停、无线调试被系统关；Wi-Fi 回来 adbkeep onAvailable→poke→ADB_WIFI_ENABLED=true→nsd 串行 resolve 到 utf 新实例 34685 → `listening :5555 -> 192.168.31.142:34685`
+  → host `adb connect 5555` **16:58:26 恢复 device**（RECOVERED）。
+- 规避：别让设备长时间 CPU 满载（我们的死循环测试进程要限时/timeout）；Wi-Fi 固件级 hang 本身只能靠系统更新；adb 侧已自愈。
+
+## A837（round 260 收尾→新开）zygote 域收 fd 的判定实验链 + 19:xx 设备被 magiskpolicy --live 搞掉线两次
+### 1) 设备状态与重启（真实时间）
+- 17:06 前：zygote64 31184/magiskd 29173；17:07 与 17:10 两次在 `magiskpolicy --live` 之后立刻「adb device offline + ping 不通」：
+  第一次 ~1 分钟后自回（新端口 34655，uptime 7153 连续，**未重启**）；第二次 10+ 分钟不回 → 17:22 用户手动重启。
+- 重启后（新 boot）：zygote64=902，magiskd **无**（需重跑链）；adbkeep 自启，`adb_wifi_enabled=1`；
+  mDNS 新端口 41287 → 跑 n981u_chain.sh OK（CHAIN_DONE, a55su uid=0 shell）→ t9 load_rc=0 → v32/redo.sh →
+  magiskd=26756 → `magisk -v`=0972f67d:MAGISK:R(31100) → su 域 u:r:magisk:s0 → chcon 两 so magisk_file（重启后被还原 adb_data_file，已再 chcon）。
+- 17:29:5x 本 boot kill zygote64(902) → 新 zygote64=28953、system_server=29193（magiskd 26756 活着）。
+  uptime 505 连续 → **没有重启**；adb 短暂断后新端口 35883。
+
+### 2) 实质实验（全在本轮实测，可复跑）
+- t_zyg5（fork + 退出码回传）：zygote 域 recvmsg → **errno=13 EACCES**（当时 socketpair 由 magisk 域建）。
+- t_zyg6（三组隔离）：A 无 fd / B /dev/null / C .so → 全部 213（errno 13）。⇒ 那个 EACCES 与 fd 无关，是**收端 socket 属于 magisk 域**导致。
+- t_zyg7（复刻真实链路：父(magisk域) listen，子 setcon zygote 后**自己 socket+connect**再 recvmsg）→ **got=2 ctrunc=0 成功**。
+  内容 [null(O_WRONLY), arm64-v8a.so(O_RDONLY)] 均通过 security_file_receive。
+- t_zyg9（同链路，三类 fd 各一次）：null→got=1；so 文件→got=1；**memfd→got=1**（memfd 标签 `u:object_r:tmpfs:s0`）全成功。
+  ⇒ zygote 域能正常收 fd，**SELinux 不是"zygote 收 fd"这个动作的瓶颈**。
+- t_zyg8（真协议 /debug_ramdisk/.magisk/device/socket, 真 handshake，fork+mmap 回传）
+  → `resp=0 flags=0x0 recvmsg=4 cnt=2 msg_flags=0x8 got=0 CTRUNC=1`（与系统日志 expected=2 actual=0 一致）。
+  ⇒ 合成的成功 vs 真协议失败，差异只剩「magiskd 发的 fd 到底是哪些」。
+- magiskd fdinfo：fd1/2 `/dev/null` flags 0400001(O_WRONLY|O_NOFOLLOW)；fd14 armeabi-v7a.so / fd15 arm64-v8a.so flags 02400000(O_RDONLY|O_CLOEXEC|O_NOFOLLOW)；
+  两个 so 标签都是 magisk_file（du 确认）。 => 与 t_zyg7/9 发的东西一致，**仍解释不了 CTRUNC**（待解）。
+- 策略：dump 确认 live policy 里有
+  `allow zygote magisk_file file { ioctl read write getattr map open }`(10281)、`allow zygote magisk_file dir { read getattr open search }`(38688)、
+  `allow zygote magisk fd { use }`(73684/73683)、`allow zygote magisk file { ioctl read write getattr map open }`(38759, 本轮新加)。
+  `--print-rules` 输出 92599 行；`allow zygote null_device` 10 条。
+- `/sys/fs/selinux/access` 写进查询后读回空（同 fd 也一样）→ 该接口本机不可用，别再用。
+- kallsyms `file_receive` hook 只有 security_file_receive/selinux_file_receive/smack_file_receive（无 defex hook）；enforce=1，policyvers=31。
+- zygote fd 数 70、RLIMIT_NOFILE 32768 → 排除 get_unused_fd 失败。
+- 加完 4 条规则 + chcon 后 kill zygote：`libzygisk.so` 仍出现在 zygote maps（3 段）但 logcat 仍 334 条
+  `W Magisk: Received unexpected number of fds: expected=2 actual=0` → **问题未解决**。
+
+### 3) 教训（已写 AGENTS） 
+- **`magiskpolicy --live` 在本机两次都伴随 ~1min 网络消失/新端口**（怀疑与 SELinux reload 相关），第 2 次连用户手动重启才回；能不用就别用/要挑时机，并先记下"必要时告诉我"的口径。
+- `exec -a magiskpolicy` 在 sh 脚本顶层会替换脚本进程 → 后续行不执行；要包在子 shell `( exec -a ... )` 里。
+- 多条规则一起 `--live` 时若其中一条语法错，**整批都没进去**（实测 3 条坏规则把 2 条好规则一起搞没了，dump 验证过）。
+- `/system/bin/vdc` 上重复 bind 前先 `umount -l`；`--print-rules` 输出 ~7.9MB，导到 /data/local/tmp 再 grep。
+
+## A838（round 279-280）★ fd 问题解决 + zygiskd companion 修好 + lspd 起来；剩 LSPosed system service（startBridge NPE）
+### 1) fd 问题最终解：`allow zygote domain fd use`（17:37）
+- 之前 A833 加的 `allow zygote magisk fd use` 不生效：magiskd 那 2 个模块 fd 的 fsec->sid **不是 magisk 域**（具体是哪个域未知）。
+- 加通配 `allow zygote domain fd use` 后，t_zyg8（真协议）**got=2 CTRUNC=0**，logcat `Received unexpected number of fds` 归零（过滤 adbd 自匹配后计数 0）。
+- 同时验证：t_zyg7/t_zyg9 证明 zygote 域自建 socket 能收 null/so/memfd（之前 t_zyg5/6 的 EACCES 是因为收端 socket 属于 magisk 域，测试方法不对）。
+- 相关命令：`magiskpolicy --live 'allow zygote domain fd use'`（用 /data/local/tmp/gl/magiskpolicy_real bind 到 /system/bin/vdc 跑）。
+
+### 2) zygiskd companion 被 DEFEX 杀 → magiskd 卡死 → 所有 app start timeout
+- 现象：加完 fd use 后，app 进程 fork 后 10s 内 `failed to attach` 被杀；maps 里有 lsposed so。
+- 根因链：app 子进程里 LSPosed 模块 `connectCompanion` → magiskd `connect_zygiskd` fork 后 `exec /debug_ramdisk/magisk zygisk companion`
+  → dmesg `defex: safeplace violation [task=magiskd (/system/bin/blkid), child=/debug_ramdisk/magisk, uid=0]` → 子进程被 SIGKILL
+  → magiskd 在 `self.zygisk.lock()` 里 `local.read_decodable()` 永久阻塞（Rust 父进程仍持有 remote 端，无 EOF）
+  → 之后所有 ConnectCompanion 卡在锁上 → app 卡死。
+- **修法（已验证）**：`umount -l /debug_ramdisk/magisk; rm -f /debug_ramdisk/magisk; ln -s /system/bin/blkid /debug_ramdisk/magisk`
+  （/system/bin/blkid 已 bind 成 magisk 二进制=白名单路径）。判定实验：`ln -s /system/bin/vdc /data/local/tmp/gl/link_vdc` 用 su 执行成功
+  → **DEFEX 看解析后的真实路径，不看 exec 字符串**（symlink 可过）。
+- 已卡死的 magiskd 必须重启才恢复：su 里 `kill -9 $(pidof magiskd)` → `( exec -a magisk /system/bin/blkid --post-fs-data )`
+  → 新 magiskd 起来；`( exec -a magisk /system/bin/blkid --service )`。
+
+### 3) magiskd 重启副作用：NBPROP 重复 → 必须先修再 kill zygote
+- 重启后 zygisk set_prop 又把 `libzygisk.so` 拼到已有值 → `ro.dalvik.vm.native.bridge=libzygisk.solibzygisk.so`（坏的）。
+- 修：`resetprop ro.dalvik.vm.native.bridge libzygisk.so`，然后再 kill zygote64（18:01 那次）。
+- kill zygote64 28953 → 新 zygote 18295（framework 软重启，uptime 连续）→ maps 有 libzygisk×3 ✓
+- 注意：zygisk 设计上 **app 子进程 specialize 后会 dlclose 自己**（~ZygiskContext → should_unmap → dlclose），
+  所以 app 进程 maps 里没 libzygisk 是正常的；zygote 里应有（除非被 unload）。
+- `is_child()` = pid<=0；zygote 父进程不该 unload。
+
+### 4) lspd 起来了
+- 用 `lspd_fixed3` bind /system/bin/vdc → `setsid /system/bin/vdc` 起 lspd（18:04:39 首个；18:11:55 重启后 15461）。
+- 版本日志：`LSPosedService: starting server... version 2.2.3 (7982)`。
+- 关键机制：lspd 写 `/data/adb/lspd/monitor` = `lspbridge-<uuid>`（每次重启 lspd UUID 变）并在 /proc/net/unix 里 listen
+  `@lspbridge-<uuid>`；zygiskd64 里的模块要读 monitor 连它。**lspd 重启后旧 zygiskd64 用旧 UUID 连不上** →
+  必须 `kill -9 $(pidof zygiskd64)` 再触发 app fork 让 magiskd 重 spawn（新 zygiskd64 读新 monitor）。
+- 18:05:45 起 zygiskd64 32072/15605 能连上：lspd 日志从 `no response from bridge` 变为 `system service is not ready, skip scope request`。
+
+### 5) 当前唯一阻塞：LSPosed system service 起不来（startBridge NPE）
+- 每次 system_server 启动时：lspd 日志
+  `LSPSystemServerService: starting new bridge` → `startBridge:` + 
+  `java.lang.NullPointerException: Attempt to invoke interface method 'void android.os.IBinder.linkToDeath(...)' on a null object reference`
+  （栈：LSPSystemServerService.d:46 ← e9.a ← d9.run ← Thread.run）
+  同时 lspd 主线程正在 `Waited one second for activity (is service started? ...)`（activity 服务还没注册）。
+- system_server 侧：`LSPosedFramework [framework,Native] Fail to get bridge for system server, try again in 1s` ×4
+  → `Failed to get system server binder, system server initialization failed`。
+- 已试：重启 lspd（15461）+ 重启 zygiskd64（15605）+ 两次重启 system_server（16083/16521）→ 同样 NPE。
+- 相关：Vector 的 RCA（github AbelDuan/LSP-Fix docs/rca-vector-mount.md）讲软重启后 daemon 与 zygote 世代错位、
+  配方是「杀 daemon → 从模块目录重启 daemon → daemon 自己杀一次 system_server 重试」；但我们的 LSPosed 2.2.3 没看到
+  `Restarting system_server...` 日志（那是 Vector 的行为）。
+- 其它事实：system_server 1150 的 maps 有 lsposed so×3（说明模块注入 system_server 成功）；lspd 仍报 system service not ready。
+- 下一步思路：① 反编译 daemon.apk 的 LSPSystemServerService（dex 610KB，obfuscated）看 startBridge 的 null 是什么；
+  ② 或想办法让 startBridge 时 activity 服务已就绪（时机/重试）；③ 或升级/换 LSPosed 版本。
+
+### 6) 设备状态（18:16）
+- uptime ~3200 连续（自 17:24 那次重启后没再整机重启；18:01 kill zygote、18:06/18:12 kill system_server 都是软重启）。
+- 当前端口 46525（mDNS），zygote 16287，system_server 16521，lspd 15461，magiskd 17125，zygiskd64 15605。
+- magiskd 17125 的 zygisk_enabled=1（db settings: zygisk=1）；/debug_ramdisk/magisk → /system/bin/blkid 软链仍在。
+
+## A839（round 281）★ 解出 LSPosed 2.2.3 的 startBridge NPE 根因：等 `serial` 服务，但它在 system_server 启动 ~22s 后才注册
+### 1) 反编译解字符串（daemon.apk 的 dex）
+- daemon.apk 里 LSPSystemServerService 的字符串用 `Lbb.h(J,[Ljava/lang/String;)Ljava/lang/String;` 解密：
+  `Lbb.a` 是 5 个 8191 字符的加密串（string_ids 0x0d0a/0x0d07/0x0d08/0x0d06/0x0d05），
+  `Lbb.h` 调 `n7.j(J)J` 做 16 位状态变换（shl/ushr 旋转 + short 截断 + **int-to-long 符号扩展**）。
+  Python 复刻（tmp/root/artifacts/lspdapk/dec4.py）解出：
+  - 0xffffdff6000003fb → 'LSPosedService'
+  - 0xffffdfe7000003fb → 'LSPSystemServerService: starting new bridge'
+  - 0xffffdfbb000003fb → **'serial'**  ← getService 的服务名
+  - 0xffffdfa5000003fb → 'LSPSystemServerService: startBridge: '
+- 坑：Dalvik `const-wide/32 0xffff0000` 是符号扩展成 0xffffffffffff0000；`int-to-long` 对 short 也符号扩展——
+  不按这个做，解密下标会越界（我先踩了）。
+
+### 2) LSPSystemServerService.d() 的字节码（dexdump 05c634）
+```
+synchronized(this):
+  if (this.b == null):
+     Log.i("LSPosedService","LSPSystemServerService: starting new bridge")
+     nativeStartBridge()
+     IBinder b = ServiceManager.getService("serial")
+     b.linkToDeath(this, 0)          ← b==null 时 NPE（就是日志里那行）
+     this.b = b
+     Parcel p = obtain(); p.writeStrongBinder(this)
+     this.b.transact(2, p, null, 0)
+  else: Log.w(...)
+```
+- 每次有 LocalSocket 连接进来（lspbridge 服务端线程，见 dump 0x4e5d8 调用 d()）就会调一次 d()。
+- 也就是：system_server 侧的 LSPosedFramework 在 fork 后 ~0.3s 来要 bridge → lspd 的 d() 去 getService("serial")。
+
+### 3) 实测时间线（18:12，本轮原始日志）
+- 18:12:40.808 lspd `starting new bridge` → 18:12:40.966 startBridge NPE（serial=null）
+- 18:12:41.381 system_server 16083 `Fail to get bridge for system server, try again in 1s`
+- 18:12:45.407 又一次 `starting new bridge` → NPE（system_server 16521 换代）
+- 18:12:45.722 / 46.723 / 47.724 `try again in 1s` ×3 → 18:12:48.725 `Fail to get bridge` + `Failed to get system server binder, system server initialization failed`
+- **18:13:07.163 SystemServerTiming: StartSerialService** ← serial 服务比 LSPosedFramework 的 4 次重试晚 ~22 秒
+⇒ **竞态**：LSPosedFramework 在 system_server fork 后立刻要 bridge；lspd 的 d() 要 getService("serial")；
+   而 serial 是 system_server 的 SystemServiceManager 在 startOtherServices 里才注册的（晚 ~22s）。
+- 排除：lspd 域 u:r:magisk:s0、enforce=1、dmesg 无 lspd 的 avc 拒绝；`service list` 里 serial 现在是
+  `serial: [android.hardware.ISerialManager]`。
+- 另：zygote64 16287 maps 有 libzygisk×3 ✓；32 位 zygote 16634 报
+  `nativebridge: Unsupported native bridge API in libzygisk.so: NativeBridgeItf not found`（32 位 libzygisk 缺失，老问题，不影响 64 位）。
+- 结果：lspd 15461 仍活着（>60s），但 `system service is not ready` 持续；LSPosedFramework 已放弃且不再重试。
+- 下一步可试：① 让 `serial` 提前存在（在 system_server 启动前抢注，或让 LSPosed 先 addService 代理）；
+  ② 改 lspd（daemon.apk 的 dex）让 d() 对 serial 做重试/等待；③ 等 system_server 完全起来后（serial 已注册）
+  再触发一次 d()（目前没找到能再次触发 LSPosedFramework 重试的入口）。
+
+### 4) 设备状态（18:23）
+- uptime 3557 连续；zygote64 16287，system_server 16521，lspd 15461，magiskd 17125，zygiskd64 15605；
+  monitor=lspbridge-87501666-…；adb 端口 46525。
+
+## A840（round 282-284）★★ 目标达成：LSPosed 管理器「已激活」2.2.3 (7982) API 102
+### 1) 决定性修复：RegSerial 抢注 `serial` 代理 + code=1 回复 daemon binder
+- 背景（A839）：lspd 的 LSPSystemServerService.d() 需要 `ServiceManager.getService("serial")`，
+  但 serial 要等 system_server fork 后 ~22s 才由 StartSerialService 注册 → NPE → framework 4 次重试失败。
+- 修法：写 Java 程序 RegSerial（app_process 跑，su 启动不被 DEFEX 杀），反射 `ServiceManager.addService("serial", stub)` 抢注。
+  stub 的 onTransact：
+  - code=2：`readStrongBinder()` 存下 lspd 发来的 daemon binder（lspd d() 的 transact(2, this)）
+  - code=1：把存下的 daemon binder `writeStrongBinder()` 写进 reply（framework 的 serial.transact(1) 来取）
+- 源码：tmp/root/artifacts/regserial/RegSerial.java（v2，含 uid/pid/dataSize 日志与 mode 开关）
+  编译：186 javac -source 8 -target 8 -classpath android-35/android.jar → d8 两个 class → zip regserial.jar
+  运行：`su -c 'setsid /system/bin/app_process -Djava.class.path=/data/local/tmp/gl/regserial.jar /system/bin RegSerial >/dev/null 2>&1 < /dev/null &'`
+- 实测（18:40:43，system_server 16916）：
+  ```
+  RegSerial: onTransact code=1 uid=1000 pid=16916 flags=18 dataSize=0
+  RegSerial: code1 replied binder mode=raw
+  LSPosedFramework: [framework,Native] skipped system server      ← 不再 Fail to get binder
+  ```
+  随后 18:40:57 lspd 日志：
+  ```
+  LSPosedService: system restarted...
+  LSPosedBridge: system server context dispatched
+  LSPosedBridge: binder received
+  LSPosedService: sent service to bridge
+  ```
+  → **lspd ↔ system_server 桥接正式打通**（之前一直是 "system service is not ready, skip scope request"）。
+- 附：uid=0 pid=0 的 code=3 调用 4 次（未知调用者，不阻塞）。
+
+### 2) 管理器安装 → 界面确认「已激活」
+- 管理器 apk 在模块目录：`/data/adb/modules/zygisk_lsposed/manager.apk`（7557220 字节）。
+  su cp 到 /data/local/tmp/gl/manager.apk → `pm install -r` → **Success**；包名 org.lsposed.manager。
+- `am start -n org.lsposed.manager/.ui.activity.MainActivity` → pid 27166 → 截图 lspmgr.png：
+  - **已激活 2.2.3 (7982)**，API 102
+  - Dex 优化器包装器：支持（已挂载）
+  - Xposed API 调用保护：已启用
+  - 系统架构 arm64-v8a (4K)
+  - 弹窗「推荐使用寄生管理器」（提示可从通知打开寄生管理器；说明新版特性，非错误）
+
+### 3) 验收清单（全达成，证据）
+| 验收项 | 状态 | 证据 |
+|---|---|---|
+| zygote 拿模块 fd | ✅ | A838：allow zygote domain fd use → t_zyg8 got=2 CTRUNC=0 |
+| zygote maps 出现模块 | ✅ | 18:43 zygote64 16640 maps libzygisk=3；system_server 16916 maps 有 zygisk_lsposed/zygisk/arm64-v8a.so ×3 |
+| lspd 存活 >60s | ✅ | lspd 15461 自 18:11 活到 18:43+（32 分钟） |
+| LSPosed 管理器激活 | ✅ | 截图 lspmgr.png：已激活 2.2.3 (7982) API 102 |
+| adbkeep 修复版已装 + 掉线恢复 | ✅ | com.yg.adbkeep 已装（16:56）；A834-A836：Wi-Fi disable→enable 后 16s `adb connect 5555` 恢复 device；当前进程 18541 运行中（put adb_enabled → readback=1） |
+
+### 4) 设备状态（18:44）
+- uptime 4774 连续（未整机重启）；zygote64 16640，system_server 16916，lspd 15461，magiskd 17125，zygiskd64 15605，RegSerial(app_process) 16103，adbkeep 18541
+- adb 端口 39123（mDNS）；serial 由 RegSerial 代理持有（原 SerialService 注册会被占名）
+- 备注：RegSerial 是常驻进程（Thread.sleep 3600s 循环），设备重启后需重新拉起；重启后序列见 A838 的重启链。
+
+## A841（round 285）遗留事项记录：RegSerial 常驻进程，整机重启后需重新拉起
+### 1) 当前（18:46，boot uptime 4955）LSPosed 激活状态
+- 管理器截图确认：已激活 2.2.3 (7982) API 102；Dex 优化器包装器「支持（已挂载）」；Xposed API 调用保护「已启用」。
+- 进程：zygote64 16640、system_server 16916、lspd 15461（>35 分钟）、magiskd 17125、zygiskd64 15605、RegSerial(app_process) 16103、adbkeep 18541。
+- `service check serial` → found（serial 由 RegSerial 的 stub 持有）。
+- 验收全达成（A840）：fd 授权、zygote maps libzygisk=3、system_server maps lsposed so×3、lspd 存活、管理器激活、adbkeep 掉线恢复。
+
+### 2) 遗留事项（必须记住）
+- **RegSerial 是常驻进程（app_process 16103，su 启动，Thread.sleep 3600s）**，整机重启后**不会自动启动**。
+  - 重启后 /data/local/tmp/gl/regserial.jar 仍在（/data 分区持久化），只需重新拉起进程。
+  - 重启后若不拉起 RegSerial：serial 会被真 SerialService 正常占用 → lspd 的 LSPSystemServerService.d() 在 system_server 启动早期
+    getService("serial")=null → NPE → framework 4 次重试失败 → LSPosed 未激活（回到 A839 状态）。
+- **重启后恢复 LSPosed 的完整步骤**：
+  1) 重跑临时 root 链（n981u_chain.sh → t9 → v32/redo.sh）→ magiskd 起来 → chcon 两 so 为 magisk_file → kill zygote64 一次
+     （A838 重启链；注意 A837 的 17:22 重启后就是这样恢复的）
+  2) 重推 regserial.jar 到 /data/local/tmp/gl/（如果没了）
+  3) 拉起 RegSerial：`su -c 'setsid /system/bin/app_process -Djava.class.path=/data/local/tmp/gl/regserial.jar /system/bin RegSerial >/dev/null 2>&1 < /dev/null &'`
+  4) 确认 lspd 起来（`lspd_fixed3` bind /system/bin/vdc 启动）→ 若 monitor UUID 变了杀 zygiskd64 重 spawn
+  5) kill system_server 一次让新一代走桥接（serial 已被 stub 占 → d() 成功 → code=1 回复 daemon binder）
+  6) 验证：管理器截图「已激活」、lspd 存活 >60s、zygote maps libzygisk
+- 副作用：serial 被 RegSerial stub 占名 → 真 SerialService 注册同名被拒（USB 串口功能受影响，对手机无影响）。
+
+## A842（round 286）★ 整机重启验证：重启后 LSPosed 丢失，按 A841 流程手动恢复成功
+### 1) 重启（18:47:27 `adb reboot`，bootreason=reboot,shell）
+- 重启前：uptime 4999；lspd 15461、system_server 16916、zygote64 16640、magiskd 17125、RegSerial 16103。
+- 重启后（18:48:21，uptime 54，新 adb 端口 40107）：
+  - **lspd 无、magiskd 无、zygiskd64 无、RegSerial 无**（临时 root 链是内存态，重启即丢）
+  - `service check serial` → found（真 SerialService 正常注册，说明 serial 代理也丢了）
+  - adbkeep 自启（pid 3609，`put adb_enabled -> readback=1`）；adb_wifi_enabled=1
+  - org.lsposed.manager 包还在（/data 持久化）；5555 当时未起
+  - 结论：**整机重启后 LSPosed 未激活**（lspd 不在）
+
+### 2) 按 A841 流程手动恢复（18:48–18:57，实测成功）
+| 步骤 | 命令/动作 | 结果 |
+|---|---|---|
+| 1 | `D=...:40107 bash n981u_chain.sh` | CHAIN_DONE，a55su uid=0（18:51:59） |
+| 2 | `a55su sh /data/local/tmp/gl/t9.sh` | load_rc=0 |
+| 3 | `a55su sh /data/local/tmp/gl/v32/redo.sh` | magiskd 24933，su u:r:magisk:s0，magisk -v=0972f67d:MAGISK:R |
+| 4 | chcon 两 so → magisk_file | 成功（重启后是 adb_data_file） |
+| 5 | DEFEX 软链：`umount -l /debug_ramdisk/magisk; rm -f ...; ln -s /system/bin/blkid /debug_ramdisk/magisk` | 成功（blkid 已 bind=v32 magisk，sha256 b7cff558…） |
+| 6 | live policy 5 条（`allow zygote domain fd use` 等）rc=0 | 成功 |
+| 7 | kill zygote64 905 | 新 zygote 28537，system_server 28752；libzygisk=3 |
+| 8 | 拉起 lspd（lspd_fixed3 bind /system/bin/vdc） | lspd 4859，monitor=lspbridge-b06fa375-… |
+| 9 | 拉起 RegSerial（app_process） | pid 6801，`serial registered (stub v2)` |
+| 10 | kill zygiskd64 28329 → 触发 fork | 重 spawn zygiskd64 8349（`* Launching zygiskd64`） |
+| 11 | kill system_server 28752 | 新 system_server 10807（18:56:12） |
+| 12 | 桥接 | RegSerial code=2 (lspd 4859) → code=1 (ss 10807) → replied binder；LSPosedBridge `binder received` + `sent service to bridge`（18:56:26） |
+| 13 | 启动管理器截图 | **已激活 2.2.3 (7982) API 102**（18:57，lspmgr3.png） |
+
+### 3) 结论
+- **整机重启后 LSPosed 不在**（lspd/magiskd/zygiskd64/RegSerial 全丢，serial 回到真 SerialService）。
+- **恢复可行**：按 A841 的 13 步流程 9 分钟恢复，桥接与激活状态与重启前一致。
+- 待办（可选）：把 A841 流程脚本化（chain+t9+redo+chcon+软链+policy+kill zygote → 等 → lspd+RegSerial+kill zygiskd → kill ss → 验证），一键恢复。
+- 设备状态（18:57）：uptime ~600 连续（zygote/system_server 是软重启），zygote64 28537、system_server 10807、lspd 4859、magiskd 24933、zygiskd64 8349、RegSerial 6801、adbkeep 3609；adb 端口 39065。

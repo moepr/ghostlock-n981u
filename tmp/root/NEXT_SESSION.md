@@ -1,3 +1,18 @@
+# 当前状态速览（2027-01-02 更新）
+
+- **LSPosed 已激活（Zygisk + LSPosed 2.2.3 (7982) API 102）**：管理器截图确认「已激活」。
+  恢复链（重启后）：`n981u_chain.sh` → `t9.sh` → `v32/redo.sh` → chcon 两 so magisk_file →
+  DEFEX 软链 `/debug_ramdisk/magisk`→`/system/bin/blkid` → live policy 5 条（含 `allow zygote domain fd use`）→
+  kill zygote64 → 拉起 lspd（`lspd_fixed3` bind `/system/bin/vdc`）→ 拉起 RegSerial（app_process）→
+  kill zygiskd64 → kill system_server → LSPosedBridge 桥接成功。
+- **关键突破**：lspd 的 `LSPSystemServerService.d()` 要 `ServiceManager.getService("serial")`
+  （serial 在 system_server fork 后 ~22s 才注册）→ NPE；用 RegSerial（app_process 跑）抢注 serial stub，
+  code=2 存 lspd 的 daemon binder、code=1 回给 system_server。
+- **整机重启后 LSPosed 不在**（临时 root 链内存态）；按 A841/A842 的 13 步流程实测 9 分钟可恢复。
+- 详见 `DO_NOT_REDERIVE.md` A840–A842。
+
+---
+
 # 当前状态速览（2027-01-01 更新）
 
 - **临时 root 已成功**：a59 taskwork-native-setexec-shell-root → service-proof ok=1、
