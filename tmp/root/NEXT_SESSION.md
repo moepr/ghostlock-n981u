@@ -1,3 +1,26 @@
+# 当前状态速览（2027-01-03 更新）
+
+- **一键 root 全自动链路已通**：重启 → ~6.5–7 分钟到 LSPosed 已激活（实测 reboot#7–#16）。
+  链路：开机 → adbkeep 起 Shizuku → 广播 `N981U_ONECLICK` → Magisk app 的 N981uJobService
+  → `N981uAuto.runAll`：① Shizuku 就绪 → ② 内置 exploit（`N981uExploit`，已从 PhantomSU 搬进
+  Magisk app：payload/profile/gl 脚本都在 app 的 assets+jniLibs 里）→ ③ 等 a55su → ④ t9.sh + redo.sh
+  → ⑤ 一键脚本（chcon → `nsenter -t 1 -m` 做 DEFEX 软链 → policy_live.sh → kill zygote64 →
+  等 system_server 换新 + boot_completed + sleep 45 → lspd → RegSerial → kill zygiskd64 →
+  `am force-stop/start com.android.settings` 触发 fork → kill system_server → done）。
+- **PhantomSU 已卸载、不再需要**：exploit 在 Magisk app（`moepr/Magisk` 分支 `n981u`）。
+  卸载后再重启验证一次成功。
+- **LSPosed 已激活（2.2.3 (7982) API 102）**：寄生管理器（包名 com.android.shell，从通知
+  「LSPosed 已加载」点开）；system_server maps `lsposed ×3`、zygote maps `libzygisk ×3`。
+- 测试：reboot 多轮成功 8/10（2 次失败：1 次 adbkeep 广播竞态已修 `synchronized` + runAll
+  `AtomicBoolean`，1 次 exploit 概率性 kernel panic，重试成功）。
+- 本轮修的坑（A845/A846）：Shizuku 13.6.0 旧 starter（改用 `lib/arm64/libshizuku.so`）；
+  BAL 拦 PhantomSU（改 Shizuku am start，后又换成内置 exploit）；缺 policy_live.sh；
+  DEFEX 软链在 app mount namespace 里 rm EBUSY（改 nsenter -t 1 -m）；kill zygote 后时序；
+  `bootreason=kernel_panic` 不自动触发；boot_id 守卫；adbkeep 广播竞态；runAll 互斥。
+- 详情：`DO_NOT_REDERIVE.md` A845/A846；英文 `WRITEUP.md`；`tmp/root/a59/README.md`（helper 文件表）。
+
+---
+
 # 当前状态速览（2027-01-02 更新）
 
 - **LSPosed 已激活（Zygisk + LSPosed 2.2.3 (7982) API 102）**：管理器截图确认「已激活」。

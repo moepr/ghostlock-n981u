@@ -14074,3 +14074,41 @@ synchronized(this):
   - `N981uAuto.runAll` 加 `AtomicBoolean running` 互斥（JobScheduler 重复投递时直接 skip，日志 `runAll already running -> skip`）。
   - 产物：`adbkeep_trigger5.apk`（md5 7033a020…）、`magisk_n981u_v6.apk`。
 - 测试方法备忘：kill zygote 后 adb 端口会变 → 轮询脚本在 adb 失败时用 `mdnsq.py` 重新找端口再连；用 `grep -c "oneclick start"` 计数判断新一轮，不要用 `tail -1`（旧 oneclick_end 会误判）。
+
+## A846（round 295+）把 PhantomSU 的 exploit 搬进 Magisk app（N981uExploit）+ 卸载 PhantomSU + 补齐 a59 helper 文件
+
+### 1) 搬运（186 `/root/mk311/Magisk-31.1git`）
+- 从 PhantomSU 拷到 Magisk app（`app/apk/src/main/`）：
+  - `assets/kernel_profiles/4.19.113-27095354.conf`（payload 块：binary/sha256/command/env）
+  - `assets/gl/{app_run_g49.sh,avc_client.sh,g49_wrapper.sh}`
+  - `jniLibs/arm64-v8a/{libghostlock_s20.so, liba59_server.so, liba55_root_client.so, libperf_target.so, libhybrid_exp32.so}`
+- `app/build-logic/.../Setup.kt` 的 `packaging { jniLibs { ... } }` 加
+  `keepDebugSymbols += "**/libghostlock_s20.so"` —— 不加会被 AGP strip（458392B，sha256 `88a6dcdb…`），
+  与 conf 里的 `d3f2a38f…` 不符；加了之后 APK 内 sha256 = `d3f2a38f…`（499368B，原样）。
+- 新增 `app/apk/src/main/java/com/topjohnwu/magisk/ui/n981u/N981uExploit.kt`：
+  读 conf 的 payload 块（正则 binary/sha256 + `command = [...]` 用 org.json 解析 + env 块）
+  → 校验 nativeLibraryDir 里 payload 的 sha256 → Shizuku `newProcess`（反射）stage
+  payload+4 helpers 到 `/data/local/tmp/ghostlock-app`（chmod 644）→ assets/gl 逐个写进去（chmod 755）
+  → `LD_PRELOAD=<remote>` + env 跑 `payload.command` → stdout 逐行 log → 返回 exit==0。
+- `N981uAuto.runAll` 第②步：`am start PhantomSU ... RUN_NOW` → `N981uExploit.run(context) { log(it) }`。
+- 构建：186 `JAVA_HOME=/root/jdk25 ... python3 build.py app` → `out/app-debug.apk`（30709482B，v7）。
+
+### 2) 测试
+- 装 v7（`magisk_n981u_v7.apk`）→ 重启：内置 exploit 跑通（`/data/local/tmp/ghostlock-app` 有
+  payload+helpers+gl，`app_run_g49.log` 有 `leaker stopped` → `[gl] done` → a55su uid=0）→
+  n=15 `=== done ss=689 lspd=30665 zygiskd=31618 oneclick_end`；maps lsposed 3 / libzygisk 3。
+- `adb uninstall com.phantomsu.app` → Success；**卸载 PhantomSU 后再重启**：n=16
+  `=== done ss=1034 lspd=30821 zygiskd=31796 oneclick_end` → 流程不依赖 PhantomSU。
+
+### 3) issue #1（Shinjgami）补文件
+- 他说仓库缺 `ionstack_perf_target`、`smg781w_hybrid_exp32`（只有 preload）→ 对：ghostlock 仓库
+  `tmp/root/a59/` 只有 a55_root_client / a59_server.so。
+- 从 PhantomSU release APK（`v0.1-n981u`，`lib/arm64-v8a/libperf_target.so` / `libhybrid_exp32.so`）
+  提取，补进 `tmp/root/a59/`：
+  - `ionstack_perf_target` 15640B sha256 `74820e1a77713d268185c405acde3c69dd9b891588ea403aa10e24a28b41923b`
+  - `smg781w_hybrid_exp32` 14592B sha256 `0be24b81d99be78d33b078a222bfd9d674528497a56dd2d68120c8b4c2c7ab91`
+  - 加 `tmp/root/a59/README.md`（文件↔设备名对照、来源、sha256）
+- 回复说明：**不是 moepr 漏提交** —— PhantomSU 的 jniLibs 只提交 libghostlock_s20.so，
+  另 4 个 helper 被 .gitignore 当 external prerequisites（README 写明），谁 clone 都没有；
+  它们在 release APK 里（lib/arm64-v8a/）。commit `09f6d18`，回复 comment 8310856256。
+- 文档同步：README 当前状态/下一步重写、NEXT_SESSION 顶部加快览。
