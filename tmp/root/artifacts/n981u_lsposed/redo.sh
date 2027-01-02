@@ -12,6 +12,7 @@ cp -f $V/magisk $TMP/magisk
 cp -f $V/magiskpolicy $TMP/magiskpolicy
 chmod 755 $TMP/magisk $TMP/magiskpolicy
 mkdir -p $TMP/.magisk/device $TMP/.magisk/worker
+mknod $TMP/.magisk/device/preinit b 1 1 2>/dev/null
 touch $TMP/.magisk/config $TMP/.magisk/live
 export MAGISKTMP=$TMP
 mount --bind $V/magiskpolicy /system/bin/blkid
@@ -34,5 +35,6 @@ ln -sf /system/bin/blkid /system_ext/bin/resetprop
 ln -sf /system/bin/blkid /system_ext/bin/magiskpolicy
 chcon u:object_r:system_file:s0 $V/magisk $V/magiskpolicy 2>/dev/null
 chcon -R u:object_r:system_file:s0 /system_ext/bin 2>/dev/null
+sed -i "s/^MAGISK_VER=.*/MAGISK_VER='0972f67d'/" $BIN/util_functions.sh 2>/dev/null
 umount -l /product/bin 2>/dev/null
 echo done

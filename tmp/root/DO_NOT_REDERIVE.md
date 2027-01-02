@@ -13967,3 +13967,52 @@ synchronized(this):
 - 3 处补丁：daemon.rs 去掉「/proc/self/exe 必须在 magisk tmpfs」检查；module.rs `use_memfd=false`；
   module.rs 禁用 magisk bin injection（PATH 目录不在 DEFEX 白名单）。
 - 文档同步：README.md「当前状态」改 2027-01-02（LSPosed 已激活 + 改版 magisk 归档）；NEXT_SESSION.md 旧 2027-01-01 段标「历史」。
+
+## A844（round 292-293）Shizuku 升级 / 改版 Magisk 独立 fork + release / env_check 修复 / 卸两个包
+### 1) Shizuku 升级 13.5.4.r1049 → 13.6.0.r1086
+- 设备原：13.5.4.r1049.0e53409（2024-10-03 装）。最新 GitHub release：v13.6.0（2025-05-25）
+  `shizuku-v13.6.0.r1086.2650830c-release.apk`（2571773B，sha256 6e273ab0…）。
+- `adb install -r` Success；杀旧 shizuku_server → `sh .../moe.shizuku.privileged.api/start.sh` 重启 server（info: starting server... exit 0）。
+- 注意：升级后 app 组件/权限不变（Shizuku 权限按包名存）。
+
+### 2) 改版 Magisk：独立 fork + 更新通道改自己 + release
+- fork：`moepr/Magisk`（从 topjohnwu/Magisk fork，未向上游推任何东西、无 PR）。
+  186 上 `/root/mk311/Magisk-31.1git` remote 改：origin→`https://github.com/moepr/Magisk.git`，upstream 只留引用。
+  分支 `n981u` = v31.1（0972f67）+ 17eab9a（no-memfd 补丁 + N981U UI/一键/广播 + 更新通道改 moepr）
+  + 50e5b7e（删 `.github/workflows` + `.github/actions`，fork 里不要 CI 构建）；fork 默认分支设为 n981u；Actions 禁用（`enabled:false`）。
+- 更新通道：`core/.../RetrofitInterfaces.kt` owner 默认 `topjohnwu`→`moepr`（2 处），`Const.kt` SOURCE_CODE_URL→`moepr/Magisk`。
+- 发 release：`moepr/Magisk` tag `v31.1`，asset `Magisk-v31.1-n981u.apk`（= app-debug.apk 改名，文件名不带 debug）。
+  发完 app「最新」从 `(-1)` → `31.1 (31100)`（之前 404 因为 fork 没有 release）。
+- 构建：186 `JAVA_HOME=/root/jdk25 PATH=/root/jdk25/bin:$PATH ANDROID_HOME=/opt/android-sdk python3 build.py app`
+  （Magisk app 要求 JDK25：`javac -version` 必须 `javac 25`；JDK25 从清华 Adoptium 镜像下到 /root/jdk25）。
+- 安装：官方签名 Magisk app 与 debug 签名不匹配 → `adb uninstall com.topjohnwu.magisk` 再装我们的
+  → **uid 10394 → 10396**；给新 uid 加 su allow：`magisk --sqlite "insert or replace into policies values (10396,2,0,1,1)"`。
+
+### 3) N981U UI（改版 Magisk app 里的新 tab）
+- 底部导航第 6 个 tab `N981U`（MainScreen.kt 加 Tab.N981U；R.string.n981u_tab；icon ic_restart）。
+- 页面（N981uScreen.kt）：顶部「一键 root（全自动）」+「一键执行」按钮；下面 13 张步骤卡片（① Shizuku → ② PhantomSU →
+  ③ t9.sh → ④ redo.sh → ⑤ chcon → ⑥ DEFEX 软链 → ⑦ live policy → ⑧ kill zygote64 → ⑨ lspd → ⑩ RegSerial →
+  ⑪ kill zygiskd64 → ⑫ kill system_server → ⑬ 验证），每张有提示文字 + 按钮。
+- 一键（N981uAuto.runAll）：Shizuku 就绪 → 启动 PhantomSU（`com.phantomsu.app.extra.RUN_NOW=true` 到
+  `com.phantomsu.app/com.ghostlock.app.ui.MainActivity`）→ 等 a55su → t9 → redo → 写 `/data/local/tmp/gl/n981u_oneclick.sh`
+  并 `su -c setsid sh ...` 跑（⑤–⑬：chcon/软链/policy/kill zygote→等/ lspd / RegSerial / kill zygiskd64→kill systemui 触发 fork / kill system_server）。
+- 外部触发：导出 receiver `com.topjohnwu.magisk.ui.n981u.N981uTriggerReceiver`，
+  action `com.topjohnwu.magisk.action.N981U_ONECLICK`；adbkeep 在 `activateShizuku()` 成功后发该广播（`setPackage`）。
+  → 开机后 adbkeep 起 Shizuku → 广播 → Magisk app 的 JobService（JobScheduler, latency 0）→ runAll。
+- 构建坑：Kotlin raw string 里 `\$` 不是转义 → `$LOG` 被当模板编译错（UNRESOLVED_REFERENCE）→ 改成 `${'$'}`；
+  多行脚本不能 `const val`。
+
+### 4) 「需要修复运行环境」弹窗（env_check 非 0）修复
+- 现象：app 主页弹「需要修复运行环境…请在应用内重新安装」。
+- 根因：`scripts/app_functions.sh` env_check() 三项：`[ -b $MAGISKTMP/.magisk/device/preinit ]`（不存在 → rc=2）；
+  `grep MAGISK_VER='$1' util_functions.sh`（文件是 `'31.1'`，`magisk -v` 是 `0972f67d` → rc=3）。
+- 修：`mknod /debug_ramdisk/.magisk/device/preinit b 1 1`；`util_functions.sh` 第 5 行 `MAGISK_VER='0972f67d'`。
+  → 手测 env_check 0972f67d 31100 → **rc=0**，重启 app 弹窗消失。
+- 持久化：`redo.sh` 里加 `mknod $TMP/.magisk/device/preinit b 1 1` + `sed -i "s/^MAGISK_VER=.*/MAGISK_VER='0972f67d'/" $BIN/util_functions.sh`
+  （设备 /data/local/tmp/gl/v32/redo.sh 与仓库 artifacts/v32_redo.sh、n981u_lsposed/redo.sh 同步）。
+
+### 5) 卸载不需要的包（142）
+- `org.lsposed.manager`（LSPosed 管理器 APK，界面自己提示用寄生管理器/建议卸载）
+- `com.sukisu.nova`（SukiSU/KernelSU 管理器，KernelSU 路线已弃）
+- 保留：com.topjohnwu.magisk、com.phantomsu.app（GhostLock/PhantomSU，exploit 触发）、com.yg.adbkeep、moe.shizuku.privileged.api。
+- 卸完确认 lspd=4859/zygiskd=8349/ss=10807 仍在，通知「LSPosed 已加载」在。
